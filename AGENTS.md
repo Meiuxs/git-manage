@@ -72,6 +72,7 @@ corepack pnpm run test:blackbox     # 真实 service 进程 + HTTP
 | --- | --- | --- |
 | `ci.yml` | push `dev`/`main`、PR、手动 | lint → build → typecheck → 单测 → 黑盒 → xvfb 集成测试 |
 | `release.yml` | tag `v*`、手动 | 来源必须是 main；tag 与包版本一致；产物上传并同步 `release` |
+| `package.yml` | push `pkg-*` tag | fork 预览包：build + zip/vsix，挂到同名 prerelease；不校验 main、不写 `release` 分支 |
 | `pages.yml` | `main` 上 `website/**` 变更、手动 | 部署 `website/` 到 GitHub Pages |
 
 除上述工作流之外：`dependabot.yml` 每周提依赖与 GitHub Actions 升级 PR，合并前同样要过 CI。
