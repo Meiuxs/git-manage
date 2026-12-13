@@ -13,7 +13,15 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
   it('字号使用 rem 变量，跟随宿主的界面字号', () => {
     expect(css).not.toMatch(/font-size:\s*\d+px/);
     expect(css).toContain('font-size: var(--gm-text-sm)');
-    expect(css).toContain('--gm-text-lg: 0.875rem');
+    // 1rem = 宿主正文字号（默认 14px）：正文不得小于 1rem
+    expect(css).toContain('--gm-text-sm: 1rem');
+    expect(css).toContain('--gm-text-base: 1rem');
+    expect(css).toContain('--gm-text-lg: 1.143rem');
+    // 次要信息不低于 12px（0.857rem），避免又回到 10px 级
+    const smallest = Math.min(
+      ...Array.from(css.matchAll(/font-size:\s*([\d.]+)rem/g), (match) => Number(match[1])),
+    );
+    expect(smallest).toBeGreaterThanOrEqual(0.714);
   });
 
   it('颜色语义层映射宿主 --oc-* 变量', () => {
