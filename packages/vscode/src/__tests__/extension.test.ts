@@ -28,6 +28,10 @@ const core = {
   addWorktree: vi.fn(),
   removeWorktree: vi.fn(),
   pruneWorktrees: vi.fn(),
+  // 激活时会读取 git 版本并据此提示过低版本，统一给一个满足下限的替身
+  getGitVersion: vi.fn(),
+  isGitVersionAtLeast: vi.fn(),
+  MIN_GIT_VERSION: '2.20.0',
 };
 
 vi.mock('@git-manage/core', () => core);
@@ -47,6 +51,8 @@ describe('扩展入口', () => {
     core.getRepositoryRoot.mockResolvedValue('/repo');
     core.getBranches.mockResolvedValue([]);
     core.getCommitLog.mockResolvedValue([]);
+    core.getGitVersion.mockResolvedValue({ major: 2, minor: 39, patch: 0, raw: 'git version 2.39.0' });
+    core.isGitVersionAtLeast.mockReturnValue(true);
   });
 
   it('激活后应注册两个视图与全部命令', async () => {

@@ -140,8 +140,9 @@ describe('仓库探测', () => {
     const sub = join(repoDir, 'src', 'nested');
     mkdirSync(sub, { recursive: true });
     const root = await getRepositoryRoot(sub);
-    // macOS 临时目录存在 /var → /private/var 符号链接，统一按真实路径比较
-    expect(root).toBe(realpathSync(repoDir));
+    // 统一按系统真实路径比较：
+    // macOS 的 /var → /private/var 符号链接、Windows 的 8.3 短名与正斜杠都会让字符串直接比较失败
+    expect(realpathSync.native(root)).toBe(realpathSync.native(repoDir));
   });
 });
 

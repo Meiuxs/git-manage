@@ -108,8 +108,38 @@ async function bootPanel() {
   return { window, document: window.document, sent };
 }
 
-/** 等待异步完成 */
-const settle = (ms = 200) => new Promise(r => setTimeout(r, ms));
+/**
+ * 轮询等待条件成立，替代固定 sleep
+ *
+ * 真实 git 命令在 Windows 上启动开销明显更大，固定等待在慢机器或并行跑测试时
+ * 会偶发超时；统一改成「条件成立即继续」，只在超时后返回，由断言给出具体失败信息。
+ *
+ * @param predicate 条件，返回 true 表示已就绪
+ * @param timeout 超时毫秒
+ */
+async function waitFor(predicate: () => boolean, timeout = 8000): Promise<void> {
+  const deadline = Date.now() + timeout;
+  while (!predicate()) {
+    if (Date.now() > deadline) return;
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+}
+
+/** 读取分支面板文本 */
+function branchText(doc: Document): string {
+  return doc.getElementById('branches')?.textContent ?? '';
+}
+
+/** 读取提交列表文本 */
+function commitText(doc: Document): string {
+  return doc.getElementById('commits')?.textContent ?? '';
+}
+
+/** 等待面板首次加载完成：分支列表出现 main，且提交列表已有条目 */
+async function waitForPanelLoaded(doc: Document): Promise<void> {
+  await waitFor(() => branchText(doc).includes('main'));
+  await waitFor(() => doc.querySelectorAll('.commit-item').length > 0);
+}
 
 describe('端到端：真实仓库完整流程', () => {
   beforeAll(async () => {
@@ -122,27 +152,26 @@ describe('端到端：真实仓库完整流程', () => {
 
   it('启动后应加载真实的分支与提交数据', async () => {
     const { document } = await bootPanel();
-    await settle(400);
+    await waitForPanelLoaded(document);
+    await waitFor(() => commitText(document).includes('feat: 添加 b.ts'));
 
-    const branchText = document.getElementById('branches')!.textContent ?? '';
     // 真实仓库里有 main 与 feature/x
-    expect(branchText).toContain('main');
-    expect(branchText).toContain('feature/x');
+    expect(branchText(document)).toContain('main');
+    expect(branchText(document)).toContain('feature/x');
 
-    const commitText = document.getElementById('commits')!.textContent ?? '';
-    expect(commitText).toContain('feat: 添加 b.ts');
-    expect(commitText).toContain('init: 初始提交');
+    expect(commitText(document)).toContain('feat: 添加 b.ts');
+    expect(commitText(document)).toContain('init: 初始提交');
   }, 20000);
 
   it('按作者过滤应真正筛选出该作者的提交', async () => {
     const { document } = await bootPanel();
-    await settle(400);
+    await waitForPanelLoaded(document);
 
     // 打开用户下拉
     const userBtn = [...document.querySelectorAll('#toolbar .tb-btn')]
       .find(b => b.textContent === '用户') as HTMLElement;
     userBtn.click();
-    await settle(60);
+    await waitFor(() => document.querySelectorAll('.dd-item').length > 0);
 
     // 应列出真实作者
     const labels = [...document.querySelectorAll('.dd-label')].map(el => el.textContent);
@@ -153,7 +182,11 @@ describe('端到端：真实仓库完整流程', () => {
     const bob = [...document.querySelectorAll('.dd-item')]
       .find(it => it.textContent?.includes('Bob')) as HTMLElement;
     bob.click();
-    await settle(150);
+    // 等到列表整体切换成只剩 Bob 的提交（避免在旧渲染上断言）
+    await waitFor(() => {
+      const rows = [...document.querySelectorAll('.commit-item')];
+      return rows.length > 0 && rows.every(r => r.textContent?.includes('添加 b.ts'));
+    });
 
     const rows = [...document.querySelectorAll('.commit-item')] as HTMLElement[];
     expect(rows.length).toBeGreaterThan(0);
@@ -165,16 +198,16 @@ describe('端到端：真实仓库完整流程', () => {
 
   it('按路径过滤应只返回触碰该路径的提交', async () => {
     const { document, sent } = await bootPanel();
-    await settle(400);
+    await waitForPanelLoaded(document);
 
     const pathBtn = [...document.querySelectorAll('#toolbar .tb-btn')]
       .find(b => b.textContent === '路径') as HTMLElement;
     pathBtn.click();
-    await settle(60);
+    await waitFor(() => document.querySelectorAll('.dd-item').length > 0);
 
     ([...document.querySelectorAll('.dd-item')]
       .find(it => it.textContent?.includes('选择文件夹…')) as HTMLElement).click();
-    await settle(200);
+    await waitFor(() => document.querySelector('.ptree') !== null);
 
     // 真实文件树应包含仓库中的文件
     const treeText = document.querySelector('.ptree')!.textContent ?? '';
@@ -185,10 +218,23 @@ describe('端到端：真实仓库完整流程', () => {
     const srcRow = [...document.querySelectorAll('.ptree-row')]
       .find(r => r.querySelector('.ptree-name')?.textContent === 'src') as HTMLElement;
     srcRow.click();
-    await settle(40);
+    // 点击后行会重新渲染，等到勾选标记出现在 src 行
+    await waitFor(() => {
+      const row = [...document.querySelectorAll('.ptree-row')]
+        .find(r => r.querySelector('.ptree-name')?.textContent === 'src');
+      return row?.querySelector('.ptree-check')?.textContent === '✓';
+    });
 
     ([...document.querySelectorAll('.dlg-btn')].at(-1) as HTMLElement).click();
-    await settle(250);
+    // 等到带 paths 的请求真正发出并完成渲染
+    await waitFor(() => {
+      const last = sent.filter(m => m.method === 'getCommitLog').at(-1);
+      return Boolean((last?.params as { paths?: string[] } | undefined)?.paths?.length);
+    });
+    await waitFor(() => {
+      const rows = [...document.querySelectorAll('.commit-item')];
+      return rows.length > 0 && rows.every(r => !r.textContent?.includes('init: 初始提交'));
+    });
 
     // 路径交给 git：请求里应带 paths
     const call = sent.filter(m => m.method === 'getCommitLog').at(-1)!;
@@ -204,33 +250,36 @@ describe('端到端：真实仓库完整流程', () => {
 
   it('按分支过滤应返回该分支的提交', async () => {
     const { document, sent } = await bootPanel();
-    await settle(400);
+    await waitForPanelLoaded(document);
 
     const branchBtn = [...document.querySelectorAll('#toolbar .tb-btn')]
       .find(b => b.textContent === '分支') as HTMLElement;
     branchBtn.click();
-    await settle(60);
+    await waitFor(() => document.querySelectorAll('.dd-item').length > 0);
 
     const featItem = [...document.querySelectorAll('.dd-item')]
       .find(it => it.textContent?.includes('feature/x')) as HTMLElement;
     featItem.click();
-    await settle(250);
+    await waitFor(() => {
+      const last = sent.filter(m => m.method === 'getCommitLog').at(-1);
+      return (last?.params as { branch?: string } | undefined)?.branch === 'feature/x';
+    });
+    await waitFor(() => commitText(document).includes('特性分支提交'));
 
     const call = sent.filter(m => m.method === 'getCommitLog').at(-1)!;
     expect((call.params as { branch?: string }).branch).toBe('feature/x');
 
-    const text = document.getElementById('commits')!.textContent ?? '';
-    expect(text).toContain('特性分支提交');
+    expect(commitText(document)).toContain('特性分支提交');
   }, 20000);
 
   it('点击提交应加载真实的详情与差异', async () => {
     const { document } = await bootPanel();
-    await settle(400);
+    await waitForPanelLoaded(document);
 
     // 选中第一条提交
     const row = document.querySelector('.commit-item') as HTMLElement;
     row.click();
-    await settle(300);
+    await waitFor(() => (document.getElementById('detail')?.textContent ?? '').includes('bob@example.com'));
 
     const detail = document.getElementById('detail')!.textContent ?? '';
     // 第一条是最新提交（Bob 的 b.ts），作者与文件都来自真实仓库
@@ -242,7 +291,7 @@ describe('端到端：真实仓库完整流程', () => {
     const fileRow = document.querySelector('.file-row') as HTMLElement;
     expect(fileRow).toBeTruthy();
     fileRow.click();
-    await settle(60);
+    await waitFor(() => document.querySelector('.diff-lines') !== null);
     expect(document.querySelector('.diff-lines')).toBeTruthy();
   }, 20000);
 });
