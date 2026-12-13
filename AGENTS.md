@@ -6,10 +6,26 @@
 ## 仓库边界（最重要）
 
 - 本仓库是个人 fork：`Meiuxs/git-manage`，上游为 `GuoChen-thlg/git-manage`。
-- **只推 fork**：`origin` 指向 `https://github.com/Meiuxs/git-manage`，所有 `git push`、tag、Release、GitHub Pages 都在 fork 上完成。
+- **只推 fork**：`origin` 指向 `https://github.com/Meiuxs/git-manage`（第二条 push URL 是本机 GitLab 写镜像，见下节），所有 `git push`、tag、Release、GitHub Pages 都在 fork 上完成。
 - **禁止**向上游 push、开 PR、改上游配置；也不要擅自 `git remote add upstream` 或向同名远端推送。
 - 需要把改动回馈上游时，先在本仓完成并在 PR 描述里说明，由维护者自行决定是否提交上游。
 - 网址、徽章、扩展元数据统一指向 fork（`Meiuxs/git-manage`、`meiuxs.github.io/git-manage`）；版权与上游致谢保留原样，不要改成 fork。
+
+## 双源端（fork + 自建 GitLab）
+
+`origin` 挂了两条 push URL，顺序固定：先 GitHub `git@github.com:Meiuxs/git-manage.git`，
+再本机 GitLab `http://localhost:8929/root/git-manage.git`。fetch 仍只走 GitHub。
+
+- `git push origin <ref>`（含 tag）会顺序推两个远端，一次把两边同步；不要给两边各建一个 remote 名。
+- 两边的推送互不中断：GitLab 没起或没权限时退出码非 0，但 GitHub 那条已经推完。
+  判断结果看输出里每条 URL 的段落，别只看 `$LASTEXITCODE`。
+- GitLab 是**写镜像**：分支、提交、MR 一律以 GitHub 为准，不要在 GitLab 上改完当来源，
+  也不要只推一边。要从 GitLab 取内容就显式 `git fetch http://localhost:8929/root/git-manage.git`。
+- CI / Release / GitHub Pages 只在 GitHub（`.github/workflows`）；GitLab 侧不跑流水线，不承担任何发布门禁。
+- 认证：GitLab 凭据存在 Windows 凭据管理器（`git:http://localhost:8929`），失效时
+  `glab auth login --hostname localhost:8929` 或重新输入用户名 + Personal Access Token。
+- GitLab 地址保留 `localhost` 是为了命中已存的凭据；本机用浏览器 / `Invoke-WebRequest` 访问时改用
+  `127.0.0.1:8929`（`localhost` 先解析到 `::1` 会超时），git 走 curl 会自动回退到 IPv4。
 
 ## 项目结构
 
