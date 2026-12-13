@@ -4,14 +4,22 @@ on:
   push:
     branches: [dev, main]
   pull_request:
+  workflow_dispatch:
 
 # 最小权限：CI 只需读取代码执行构建与测试
 permissions:
   contents: read
 
+# 同一引用只保留最新一次运行：PR 推送新提交时取消旧任务，主干分支保留完整历史
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   verify:
     runs-on: ubuntu-latest
+    # 全流程实测约 2 分钟，30 分钟足够覆盖集成测试下载 VS Code 偶发变慢的情况
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -25,6 +33,10 @@ jobs:
 
       - name: 安装依赖
         run: pnpm install --frozen-lockfile
+
+      # 规范检查不依赖构建产物，放在最前面以便最早暴露问题
+      - name: 代码规范检查
+        run: pnpm lint
 
       # 构建必须先于类型检查：openchamber service 引用 core 的构建产物 dist，类型解析依赖它
       - name: 构建
