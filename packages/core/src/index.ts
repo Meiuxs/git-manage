@@ -14,6 +14,17 @@ export {
 } from './git/executor.js';
 export type { GitCommandLog } from './git/executor.js';
 
+// 版本与环境（用于启动时校验 git 是否满足最低版本，兼容 UOS 自带 2.20.1）
+export {
+  MIN_GIT_VERSION,
+  parseGitVersion,
+  compareGitVersion,
+  isGitVersionAtLeast,
+  getGitVersion,
+} from './git/version.js';
+export type { GitVersion } from './git/version.js';
+export { resolveCurrentBranch } from './git/current-branch.js';
+
 // 分支管理
 export {
   listBranches,

@@ -11,6 +11,76 @@ import { gitExec, gitExecStrict } from './executor.js';
 import type { GitCommandOptions } from './types.js';
 
 /**
+ * 组装交给 git 的编辑器命令
+ *
+ * git 通过 shell 执行 GIT_SEQUENCE_EDITOR / GIT_EDITOR，直接传裸路径在 Windows 上会被
+ * shell 吃掉反斜杠（C:\Users\... 变成 C:Users...），脚本根本执行不到。
+ * 这里显式用运行本进程的 node 加引号调用：
+ * - 路径含空格、反斜杠都能正确传递；
+ * - 不依赖 PATH 里是否有 node（OpenChamber 宿主可能没有全局 node）。
+ *
+ * @param scriptPath - 脚本绝对路径
+ * @returns 可直接交给 git 的命令字符串
+ */
+function editorCommand(scriptPath: string): string {
+  return `"${process.execPath}" "${scriptPath}"`;
+}
+
+/**
+ * 生成交互式 rebase 的待办列表编辑器脚本
+ *
+ * 不复用 `core.abbrev` / `rebase.abbreviateCommands` / `rebase.instructionFormat`
+ * 的默认值，避免用户配置不同导致匹配不到目标提交（改写会静默失效）：
+ * - 拿到的哈希只要求是目标哈希的前缀（缩写长度任意）；
+ * - 动作词兼容 pick/p 以及 fixup/squash 等缩写形式，统一替换为目标动作。
+ *
+ * @param targetHash - 目标提交完整哈希
+ * @param action - 要替换成的动作：reword 或 drop
+ * @returns 脚本内容
+ */
+function sequenceEditorScript(targetHash: string, action: 'reword' | 'drop'): string {
+  return `#!/usr/bin/env node
+import { readFileSync, writeFileSync } from 'node:fs';
+const file = process.argv[2];
+const target = ${JSON.stringify(targetHash)};
+const action = ${JSON.stringify(action)};
+const lines = readFileSync(file, 'utf8').split('\\n');
+const pattern = /^(pick|p|reword|r|edit|e|squash|s|fixup|f|drop|d)\\s+([0-9a-fA-F]+)\\b/;
+let done = false;
+for (let i = 0; i < lines.length; i++) {
+  const matched = pattern.exec(lines[i]);
+  if (!matched || matched[2].length < 4) continue;
+  if (!done && target.startsWith(matched[2].toLowerCase())) {
+    lines[i] = lines[i].replace(/^\\S+/, action);
+    done = true;
+  }
+}
+writeFileSync(file, lines.join('\\n'));
+`;
+}
+
+/**
+ * 交互式 rebase 的公共参数
+ *
+ * 固定 abbrev=40 且关闭动作缩写，保证待办列表里是 `pick <完整哈希>`，
+ * 与序列编辑器脚本的匹配规则一致。
+ *
+ * @param hash - 目标提交哈希
+ * @returns git 参数数组
+ */
+function rebaseArgs(hash: string): string[] {
+  return [
+    '-c',
+    'core.abbrev=40',
+    '-c',
+    'rebase.abbreviateCommands=false',
+    'rebase',
+    '-i',
+    `${hash}^`,
+  ];
+}
+
+/**
  * 检查工作区与暂存区是否干净
  * 改写历史（rebase / reset）前必须无未提交改动，否则 git 会拒绝执行
  * @param options Git 命令选项
@@ -108,28 +178,10 @@ export async function rewordCommit(
   }
 
   await withTempDir(async (dir) => {
-    const short = hash.slice(0, 7);
     // 序列编辑器：把目标提交的 pick 行改为 reword
     // 用 node 脚本而非 sed：BSD sed 不支持 `0,/re/` 地址形式，macOS 上会静默失败
     const sequenceScript = join(dir, 'sequence-editor.mjs');
-    await writeFile(
-      sequenceScript,
-      `#!/usr/bin/env node
-import { readFileSync, writeFileSync } from 'node:fs';
-const file = process.argv[2];
-const short = ${JSON.stringify(short)};
-const lines = readFileSync(file, 'utf8').split('\\n');
-let done = false;
-for (let i = 0; i < lines.length; i++) {
-  if (!done && lines[i].startsWith('pick ' + short)) {
-    lines[i] = lines[i].replace(/^pick /, 'reword ');
-    done = true;
-  }
-}
-writeFileSync(file, lines.join('\\n'));
-`,
-      { mode: 0o755 },
-    );
+    await writeFile(sequenceScript, sequenceEditorScript(hash, 'reword'), { mode: 0o755 });
 
     // 提交信息编辑器：用预设文本覆盖提交信息文件
     const messageFile = join(dir, 'message.txt');
@@ -144,12 +196,12 @@ writeFileSync(process.argv[2], readFileSync(${JSON.stringify(messageFile)}, 'utf
       { mode: 0o755 },
     );
 
-    await gitExecStrict(['rebase', '-i', `${hash}^`], {
+    await gitExecStrict(rebaseArgs(hash), {
       ...options,
       env: {
         ...options.env,
-        GIT_SEQUENCE_EDITOR: sequenceScript,
-        GIT_EDITOR: editorScript,
+        GIT_SEQUENCE_EDITOR: editorCommand(sequenceScript),
+        GIT_EDITOR: editorCommand(editorScript),
       },
     });
   });
@@ -170,32 +222,14 @@ export async function dropCommit(hash: string, options: GitCommandOptions): Prom
   }
 
   await withTempDir(async (dir) => {
-    const short = hash.slice(0, 7);
     const sequenceScript = join(dir, 'sequence-editor.mjs');
-    await writeFile(
-      sequenceScript,
-      `#!/usr/bin/env node
-import { readFileSync, writeFileSync } from 'node:fs';
-const file = process.argv[2];
-const short = ${JSON.stringify(short)};
-const lines = readFileSync(file, 'utf8').split('\\n');
-let done = false;
-for (let i = 0; i < lines.length; i++) {
-  if (!done && lines[i].startsWith('pick ' + short)) {
-    lines[i] = lines[i].replace(/^pick /, 'drop ');
-    done = true;
-  }
-}
-writeFileSync(file, lines.join('\\n'));
-`,
-      { mode: 0o755 },
-    );
+    await writeFile(sequenceScript, sequenceEditorScript(hash, 'drop'), { mode: 0o755 });
 
-    await gitExecStrict(['rebase', '-i', `${hash}^`], {
+    await gitExecStrict(rebaseArgs(hash), {
       ...options,
       env: {
         ...options.env,
-        GIT_SEQUENCE_EDITOR: sequenceScript,
+        GIT_SEQUENCE_EDITOR: editorCommand(sequenceScript),
       },
     });
   });

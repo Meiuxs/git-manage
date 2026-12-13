@@ -45,6 +45,9 @@ import {
   getGitCommandLogs,
   clearGitCommandLogs,
   GitError,
+  getGitVersion,
+  isGitVersionAtLeast,
+  MIN_GIT_VERSION,
 } from "../../core/dist/index.js";
 
 /** 获取环境变量 */
@@ -154,6 +157,15 @@ export async function handleRequest(request: Request): Promise<Response> {
     const directory = body.directory as string;
 
     switch (path) {
+      case "/git-version": {
+        // 供面板核对本机 git 是否满足最低版本（UOS 自带 2.20.1）
+        const version = await getGitVersion({ cwd: directory });
+        return Response.json({
+          version: version?.raw ?? null,
+          supported: isGitVersionAtLeast(version),
+          minimum: MIN_GIT_VERSION,
+        });
+      }
       case "/git-status": {
         const status = await getStatus({ cwd: directory });
         return Response.json(status);
@@ -528,6 +540,15 @@ const isMainModule =
   (typeof require !== 'undefined' && typeof module !== 'undefined' && require.main === module);
 
 if (isMainModule) {
+  // 启动时核对 git 版本：低于下限时提前告警，而不是等到某个命令报 unknown option
+  void getGitVersion().then((version) => {
+    if (!isGitVersionAtLeast(version)) {
+      console.warn(
+        `[git-manager-service] git ${version?.raw ?? 'not found'}; minimum supported is ${MIN_GIT_VERSION}`
+      );
+    }
+  });
+
   if (typeof Bun !== 'undefined') {
     Bun.serve({ port: PORT, fetch: handleRequest });
     console.log(`Service running on port ${PORT}`);

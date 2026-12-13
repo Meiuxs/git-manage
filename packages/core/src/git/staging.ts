@@ -1,4 +1,6 @@
 import { gitExec, gitExecStrict } from './executor.js';
+import { resolveCurrentBranch } from './current-branch.js';
+import { splitNul } from './paths.js';
 import type { GitCommandOptions, FileChange, FileStatus, StatusResult } from './types.js';
 
 /**
@@ -35,7 +37,8 @@ function parseFileStatus(indexStatus: string, worktreeStatus: string): FileStatu
 export async function getStatus(options: GitCommandOptions): Promise<StatusResult> {
   const currentBranch = await getCurrentBranchName(options);
   
-  const result = await gitExec('status --porcelain=v1', options);
+  // -z：NUL 分隔且不做 C 风格转义，含空格/中文/引号的文件名可原样拿到
+  const result = await gitExec(['status', '--porcelain=v1', '-z'], options);
   
   if (result.exitCode !== 0) {
     return {
@@ -51,15 +54,22 @@ export async function getStatus(options: GitCommandOptions): Promise<StatusResul
   let hasUnstagedChanges = false;
   let hasStagedChanges = false;
 
-  for (const line of result.stdout.split('\n')) {
-    if (!line.trim()) continue;
+  const entries = splitNul(result.stdout);
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    if (!entry.trim()) continue;
 
-    const indexStatus = line[0];
-    const worktreeStatus = line[1];
-    const path = line.substring(3).trim();
+    const indexStatus = entry[0]!;
+    const worktreeStatus = entry[1]!;
+    const path = entry.slice(3);
 
     // 跳过空行
     if (!path) continue;
+
+    // 重命名/复制：`R  <新路径>` 之后紧跟一项 `<旧路径>`，跳过它避免被当成独立文件
+    if (indexStatus === 'R' || indexStatus === 'C') {
+      i += 1;
+    }
 
     const staged = indexStatus !== ' ' && indexStatus !== '?';
     const status = parseFileStatus(indexStatus, worktreeStatus);
@@ -89,8 +99,7 @@ export async function getStatus(options: GitCommandOptions): Promise<StatusResul
  * @returns 分支名称
  */
 async function getCurrentBranchName(options: GitCommandOptions): Promise<string> {
-  const result = await gitExec('branch --show-current', options);
-  return result.stdout || 'HEAD';
+  return resolveCurrentBranch(options);
 }
 
 /**
@@ -100,7 +109,8 @@ async function getCurrentBranchName(options: GitCommandOptions): Promise<string>
  */
 export async function add(paths: string[], options: GitCommandOptions): Promise<void> {
   if (paths.length === 0) return;
-  await gitExecStrict(`add ${paths.join(' ')}`, options);
+  // 数组传参保留路径边界：含空格的路径不会被拆成多个 pathspec
+  await gitExecStrict(['add', '--', ...paths], options);
 }
 
 /**
@@ -118,7 +128,7 @@ export async function addAll(options: GitCommandOptions): Promise<void> {
  */
 export async function unstage(paths: string[], options: GitCommandOptions): Promise<void> {
   if (paths.length === 0) return;
-  await gitExecStrict(`reset HEAD -- ${paths.join(' ')}`, options);
+  await gitExecStrict(['reset', 'HEAD', '--', ...paths], options);
 }
 
 /**
@@ -135,7 +145,7 @@ export async function unstageAll(options: GitCommandOptions): Promise<void> {
  * @param options - Git 命令选项
  */
 export async function discard(path: string, options: GitCommandOptions): Promise<void> {
-  await gitExecStrict(`checkout -- ${path}`, options);
+  await gitExecStrict(['checkout', '--', path], options);
 }
 
 /**
@@ -208,6 +218,6 @@ export async function amendCommit(message: string, options: GitCommandOptions): 
  * @returns 文件内容
  */
 export async function getFileContent(path: string, options: GitCommandOptions): Promise<string> {
-  const result = await gitExec(`show HEAD:${path}`, options);
+  const result = await gitExec(['show', `HEAD:${path}`], options);
   return result.stdout;
 }

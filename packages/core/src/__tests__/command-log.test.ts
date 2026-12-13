@@ -115,8 +115,9 @@ describe('git 命令日志', () => {
     for (let i = 1; i < logs.length; i += 1) {
       expect(logs[i]!.id).toBe(logs[i - 1]!.id + 1);
     }
-    // 需串行拉起 210 个 git 进程，并行负载下会超过默认 5s
-  }, 20000);
+    // 需串行拉起 210 个 git 进程：并发跑满的 Windows 机器上会超过 20s，
+    // 在 CI 里保留更大余量，避免把性能抖动当成逻辑失败
+  }, 60000);
 
   it('clearGitCommandLogs 应清空缓冲', async () => {
     await gitExec('status --porcelain', { cwd: repoDir });

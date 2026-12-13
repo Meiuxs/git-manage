@@ -99,13 +99,19 @@ export async function gitExec(
 
   // 字符串命令按空白拆分为参数数组；数组命令复制新数组：
   // 既避免执行期间被调用方修改，也不让外部输入直接成为执行参数
-  const args = typeof command === 'string' ? command.split(/\s+/).filter(Boolean) : [...command];
+  const rawArgs = typeof command === 'string' ? command.split(/\s+/).filter(Boolean) : [...command];
   const commandText = Array.isArray(command) ? command.join(' ') : command;
+
+  // 统一关闭 core.quotepath：该配置默认把非 ASCII 路径转义成 \344\270\255 形式，
+  // 中文文件名（UOS 等中文环境常见）在面板里只能看到转义串。
+  // 用 `git -c key=value <子命令>` 传入，git 1.7+ 均支持，不影响 2.20。
+  // 日志里仍记录调用方原始命令，避免控制台被 -c 前缀淹没。
+  const args = ['-c', 'core.quotepath=false', ...rawArgs];
 
   // 危险选项校验（防二阶命令注入）：--upload-pack / --receive-pack / --exec 可让 git 执行
   // 外部程序，命中（选项本身或 --xxx=值 形式）即拒绝。放在 try 之外：
   // 校验失败不是命令执行失败，不进入执行流程，也不记入命令日志
-  const forbidden = args.find(
+  const forbidden = rawArgs.find(
     arg => FORBIDDEN_GIT_OPTIONS.some(opt => arg === opt || arg.startsWith(`${opt}=`))
   );
   if (forbidden) {

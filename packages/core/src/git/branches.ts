@@ -1,4 +1,6 @@
 import { gitExec, gitExecStrict } from './executor.js';
+import { resolveCurrentBranch } from './current-branch.js';
+import { splitNul } from './paths.js';
 import { GitError, type GitCommandOptions, type Branch } from './types.js';
 
 /**
@@ -115,13 +117,15 @@ async function getUnpushedBranches(options: GitCommandOptions): Promise<Map<stri
     
     for (const branch of localBranches) {
       try {
-        // 检查本地分支相对于远程分支的提交数
+        // 检查本地分支相对于远程分支的提交数。
+        // 不能用 `log ... | wc -l`：gitExec 走 execFile，不经过 shell，
+        // 管道符会被 git 当成路径参数而报 "ambiguous argument"。
         const unpushedResult = await gitExec(
-          `log --oneline origin/${branch}..${branch} 2>/dev/null | wc -l | tr -d ' '`,
+          ['rev-list', '--count', `origin/${branch}..${branch}`],
           options
         );
-        
-        const count = parseInt(unpushedResult.stdout || '0', 10);
+
+        const count = parseInt(unpushedResult.stdout.trim() || '0', 10);
         if (count > 0) {
           map.set(branch, { hasUnpushed: true, unpushedCount: count });
         }
@@ -152,13 +156,14 @@ async function getUnpulledBranches(options: GitCommandOptions): Promise<Map<stri
     
     for (const branch of localBranches) {
       try {
-        // 检查远程分支相对于本地分支的提交数（未拉取的）
+        // 检查远程分支相对于本地分支的提交数（未拉取的）。
+        // 同样不能用 shell 管道，原因见 getUnpushedBranches。
         const unpulledResult = await gitExec(
-          `log --oneline ${branch}..origin/${branch} 2>/dev/null | wc -l | tr -d ' '`,
+          ['rev-list', '--count', `${branch}..origin/${branch}`],
           options
         );
-        
-        const count = parseInt(unpulledResult.stdout || '0', 10);
+
+        const count = parseInt(unpulledResult.stdout.trim() || '0', 10);
         if (count > 0) {
           map.set(branch, { hasUnpulled: true, unpulledCount: count });
         }
@@ -179,8 +184,7 @@ async function getUnpulledBranches(options: GitCommandOptions): Promise<Map<stri
  * @returns 当前分支名称
  */
 export async function getCurrentBranch(options: GitCommandOptions): Promise<string> {
-  const result = await gitExecStrict('branch --show-current', options);
-  return result.stdout || 'HEAD';
+  return resolveCurrentBranch(options);
 }
 
 /**
@@ -207,7 +211,7 @@ export async function createBranch(
  */
 export async function deleteBranch(name: string, options: GitCommandOptions, force = false): Promise<void> {
   const flag = force ? '-D' : '-d';
-  await gitExecStrict(`branch ${flag} ${name}`, options);
+  await gitExecStrict(['branch', flag, name], options);
 }
 
 /**
@@ -362,7 +366,7 @@ export async function setBranchUpstream(
  * @param options - Git 命令选项
  */
 export async function renameBranch(oldName: string, newName: string, options: GitCommandOptions): Promise<void> {
-  await gitExecStrict(`branch -m ${oldName} ${newName}`, options);
+  await gitExecStrict(['branch', '-m', oldName, newName], options);
 }
 
 /**
@@ -371,7 +375,7 @@ export async function renameBranch(oldName: string, newName: string, options: Gi
  * @param options - Git 命令选项
  */
 export async function checkout(branch: string, options: GitCommandOptions): Promise<void> {
-  await gitExecStrict(`checkout ${branch}`, options);
+  await gitExecStrict(['checkout', branch], options);
 }
 
 /**
@@ -396,7 +400,7 @@ export async function checkoutNew(
  * @param options - Git 命令选项
  */
 export async function merge(branch: string, options: GitCommandOptions): Promise<void> {
-  await gitExecStrict(`merge ${branch}`, options);
+  await gitExecStrict(['merge', branch], options);
 }
 
 /**
@@ -405,7 +409,7 @@ export async function merge(branch: string, options: GitCommandOptions): Promise
  * @param options - Git 命令选项
  */
 export async function rebase(branch: string, options: GitCommandOptions): Promise<void> {
-  await gitExecStrict(`rebase ${branch}`, options);
+  await gitExecStrict(['rebase', branch], options);
 }
 
 /**
@@ -436,8 +440,9 @@ export async function getBranchDiff(
   base: string,
   options: GitCommandOptions
 ): Promise<string[]> {
-  const result = await gitExecStrict(`diff --name-only ${base}...${branch}`, options);
-  return result.stdout ? result.stdout.split('\n').filter(Boolean) : [];
+  // -z 避免含空格/中文的路径被转义或按行拆断
+  const result = await gitExecStrict(['diff', '--name-only', '-z', `${base}...${branch}`], options);
+  return result.stdout ? splitNul(result.stdout).filter(Boolean) : [];
 }
 
 /**

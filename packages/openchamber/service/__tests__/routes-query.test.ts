@@ -193,3 +193,18 @@ describe('service 路由：查询类', () => {
     });
   });
 });
+
+describe('service 路由：git 版本', () => {
+  it('/git-version 应返回版本号、最低要求与是否受支持', async () => {
+    // 该 describe 独立于上面的 fixture，token 与目录在这里自行准备
+    process.env.OPENCHAMBER_SERVICE_TOKEN = TOKEN;
+    // 版本探测只读，不依赖仓库状态；UOS 自带 2.20.1 也在支持范围内
+    const res = await call('git-version', { directory: process.cwd() });
+    expect(res.status).toBe(200);
+
+    const data = res.data as { version: string | null; supported: boolean; minimum: string };
+    expect(data.minimum).toBe('2.20.0');
+    expect(typeof data.supported).toBe('boolean');
+    expect(data.version).toContain('git version');
+  });
+});

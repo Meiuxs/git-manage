@@ -1,4 +1,5 @@
 import { gitExec, gitExecStrict } from './executor.js';
+import { resolveCurrentBranch } from './current-branch.js';
 import type { GitCommandOptions, Remote } from './types.js';
 
 /**
@@ -48,7 +49,7 @@ export async function addRemote(
   url: string,
   options: GitCommandOptions
 ): Promise<void> {
-  await gitExecStrict(`remote add ${name} ${url}`, options);
+  await gitExecStrict(['remote', 'add', name, url], options);
 }
 
 /**
@@ -57,7 +58,7 @@ export async function addRemote(
  * @param options - Git 命令选项
  */
 export async function removeRemote(name: string, options: GitCommandOptions): Promise<void> {
-  await gitExecStrict(`remote remove ${name}`, options);
+  await gitExecStrict(['remote', 'remove', name], options);
 }
 
 /**
@@ -71,7 +72,7 @@ export async function renameRemote(
   newName: string,
   options: GitCommandOptions
 ): Promise<void> {
-  await gitExecStrict(`remote rename ${oldName} ${newName}`, options);
+  await gitExecStrict(['remote', 'rename', oldName, newName], options);
 }
 
 /**
@@ -81,7 +82,7 @@ export async function renameRemote(
  * @returns 远程 URL
  */
 export async function getRemoteUrl(name: string, options: GitCommandOptions): Promise<string> {
-  const result = await gitExecStrict(`remote get-url ${name}`, options);
+  const result = await gitExecStrict(['remote', 'get-url', name], options);
   return result.stdout;
 }
 
@@ -96,7 +97,7 @@ export async function setRemoteUrl(
   url: string,
   options: GitCommandOptions
 ): Promise<void> {
-  await gitExecStrict(`remote set-url ${name} ${url}`, options);
+  await gitExecStrict(['remote', 'set-url', name, url], options);
 }
 
 /**
@@ -109,20 +110,16 @@ export async function getRemoteInfo(
   name: string,
   options: GitCommandOptions
 ): Promise<{ url: string; pushUrl?: string }> {
-  const result = await gitExec(`remote show ${name}`, options);
+  // 不再解析 `remote show` 的英文输出（"Fetch URL:"/"Push URL:"）：
+  // 该输出随 LOCALE 本地化，zh_CN 环境下解析不到 URL。
+  // `remote get-url` 自 git 2.7 起可用，2.20.1 已支持。
+  const urlResult = await gitExec(['remote', 'get-url', name], options);
+  const url = urlResult.stdout.trim();
 
-  let url = '';
-  let pushUrl: string | undefined;
+  const pushResult = await gitExec(['remote', 'get-url', '--push', name], options);
+  const pushUrl = pushResult.stdout.trim();
 
-  for (const line of result.stdout.split('\n')) {
-    if (line.includes('Fetch URL:')) {
-      url = line.split('Fetch URL:')[1].trim();
-    } else if (line.includes('Push URL:')) {
-      pushUrl = line.split('Push URL:')[1].trim();
-    }
-  }
-
-  return { url, pushUrl };
+  return { url, pushUrl: pushUrl && pushUrl !== url ? pushUrl : undefined };
 }
 
 /**
@@ -204,6 +201,9 @@ export async function setUpstream(
   remote: string = 'origin',
   branch?: string
 ): Promise<void> {
-  const currentBranch = branch || (await gitExec('branch --show-current', options)).stdout;
-  await gitExecStrict(`branch --set-upstream-to=${remote}/${currentBranch} ${currentBranch}`, options);
+  const currentBranch = branch || await resolveCurrentBranch(options);
+  await gitExecStrict(
+    ['branch', `--set-upstream-to=${remote}/${currentBranch}`, currentBranch],
+    options
+  );
 }

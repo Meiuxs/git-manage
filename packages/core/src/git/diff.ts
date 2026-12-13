@@ -1,4 +1,5 @@
 import { gitExec } from './executor.js';
+import { parsePatchSections } from './paths.js';
 import type { GitCommandOptions, FileDiff, DiffLine } from './types.js';
 
 /**
@@ -67,13 +68,123 @@ function parseUnifiedDiff(diffOutput: string): DiffLine[] {
 }
 
 /**
+ * 把完整 patch 拆成按文件的差异列表
+ *
+ * 路径由 `parsePatchSections` 从 `diff --git` 头部还原（支持含空格/特殊字符的路径），
+ * 不再用正则从 `b/` 后面硬切。
+ *
+ * @param output - `git diff` 输出
+ * @returns 文件差异列表
+ */
+function toFileDiffs(output: string, stats: DiffFileStat[]): FileDiff[] {
+  return parsePatchSections(output).map((section, index) => {
+    const lines = parseUnifiedDiff(section.body);
+    return {
+      // 路径以 --numstat -z 的结果为准：`diff --git` 头部在路径含空格时
+      // 是 `a/a b.txt b/a b.txt`，无法无歧义地切出两段
+      path: stats[index]?.path ?? section.path,
+      additions: lines.filter((line) => line.type === 'add').length,
+      deletions: lines.filter((line) => line.type === 'delete').length,
+      lines,
+    };
+  });
+}
+
+/** `--numstat -z` 解析结果：一个文件的路径与增删行数 */
+interface DiffFileStat {
+  /** 仓库内相对路径 */
+  path: string;
+  /** 新增行数（二进制文件为 0） */
+  additions: number;
+  /** 删除行数（二进制文件为 0） */
+  deletions: number;
+}
+
+/**
+ * 解析 `git diff --numstat -z` 输出
+ *
+ * 普通条目为 `增\t删\t路径\0`；重命名条目为 `增\t删\t\0旧路径\0新路径\0`，
+ * 即路径字段为空，随后两个 NUL 片段分别是旧、新路径。
+ *
+ * @param output - numstat -z 原始输出
+ * @returns 按 diff 顺序排列的文件统计
+ */
+function parseNumstat(output: string): DiffFileStat[] {
+  const tokens = output.split('\0');
+  const stats: DiffFileStat[] = [];
+
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i]!;
+    if (!token) continue;
+
+    const matched = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(token);
+    if (!matched) continue;
+
+    const additions = matched[1] === '-' ? 0 : Number(matched[1]);
+    const deletions = matched[2] === '-' ? 0 : Number(matched[2]);
+    let path = matched[3]!;
+
+    if (path === '') {
+      // 重命名：后面两个片段依次是旧路径、新路径
+      path = tokens[i + 2] ?? '';
+      i += 2;
+    }
+
+    if (path) stats.push({ path, additions, deletions });
+  }
+
+  return stats;
+}
+
+/**
+ * 取一次 diff 的文件统计
+ *
+ * @param args - 不含 --numstat 的 diff 参数
+ * @param options - Git 命令选项
+ * @returns 文件统计
+ */
+async function getDiffFileStats(
+  args: string[],
+  options: GitCommandOptions
+): Promise<DiffFileStat[]> {
+  const result = await gitExec([...args, '--numstat', '-z'], options);
+  return result.stdout ? parseNumstat(result.stdout) : [];
+}
+
+/**
+ * 执行 diff 并组装成文件差异列表
+ *
+ * patch 与 numstat 用同一组参数各跑一次：patch 提供逐行内容，
+ * numstat 提供无歧义的路径与行数统计。
+ *
+ * @param patchArgs - 输出 patch 的参数
+ * @param statsArgs - 输出 numstat 的参数
+ * @param options - Git 命令选项
+ * @returns 文件差异列表
+ */
+async function diffFiles(
+  patchArgs: string[],
+  statsArgs: string[],
+  options: GitCommandOptions
+): Promise<FileDiff[]> {
+  const [patch, stats] = await Promise.all([
+    gitExec(patchArgs, options),
+    getDiffFileStats(statsArgs, options),
+  ]);
+
+  if (!patch.stdout) return [];
+  return toFileDiffs(patch.stdout, stats);
+}
+
+/**
  * 获取文件差异
  * @param path - 文件路径
  * @param options - Git 命令选项
  * @returns 文件差异
  */
 export async function getFileDiff(path: string, options: GitCommandOptions): Promise<FileDiff> {
-  const result = await gitExec(`diff -- ${path}`, options);
+  // 用数组传参：路径含空格时字符串形式会被 gitExec 按空白拆成多个 pathspec
+  const result = await gitExec(['diff', '--', path], options);
   
   const lines = parseUnifiedDiff(result.stdout);
   const additions = lines.filter(l => l.type === 'add').length;
@@ -93,37 +204,7 @@ export async function getFileDiff(path: string, options: GitCommandOptions): Pro
  * @returns 文件差异列表
  */
 export async function getStagedDiff(options: GitCommandOptions): Promise<FileDiff[]> {
-  const result = await gitExec('diff --cached', options);
-  
-  if (!result.stdout) {
-    return [];
-  }
-
-  // 按文件分割差异
-  const fileDiffs: FileDiff[] = [];
-  const fileSections = result.stdout.split('diff --git ');
-
-  for (const section of fileSections) {
-    if (!section.trim()) continue;
-
-    // 提取文件路径
-    const pathMatch = section.match(/b\/(.+)$/m);
-    if (!pathMatch) continue;
-
-    const path = pathMatch[1];
-    const lines = parseUnifiedDiff('diff --git ' + section);
-    const additions = lines.filter(l => l.type === 'add').length;
-    const deletions = lines.filter(l => l.type === 'delete').length;
-
-    fileDiffs.push({
-      path,
-      additions,
-      deletions,
-      lines,
-    });
-  }
-
-  return fileDiffs;
+  return diffFiles(['diff', '--cached'], ['diff', '--cached'], options);
 }
 
 /**
@@ -132,35 +213,7 @@ export async function getStagedDiff(options: GitCommandOptions): Promise<FileDif
  * @returns 文件差异列表
  */
 export async function getWorkingDiff(options: GitCommandOptions): Promise<FileDiff[]> {
-  const result = await gitExec('diff', options);
-  
-  if (!result.stdout) {
-    return [];
-  }
-
-  const fileDiffs: FileDiff[] = [];
-  const fileSections = result.stdout.split('diff --git ');
-
-  for (const section of fileSections) {
-    if (!section.trim()) continue;
-
-    const pathMatch = section.match(/b\/(.+)$/m);
-    if (!pathMatch) continue;
-
-    const path = pathMatch[1];
-    const lines = parseUnifiedDiff('diff --git ' + section);
-    const additions = lines.filter(l => l.type === 'add').length;
-    const deletions = lines.filter(l => l.type === 'delete').length;
-
-    fileDiffs.push({
-      path,
-      additions,
-      deletions,
-      lines,
-    });
-  }
-
-  return fileDiffs;
+  return diffFiles(['diff'], ['diff'], options);
 }
 
 /**
@@ -175,35 +228,19 @@ export async function getCommitDiff(
   to: string,
   options: GitCommandOptions
 ): Promise<FileDiff[]> {
-  const result = await gitExec(`diff ${from} ${to}`, options);
-  
-  if (!result.stdout) {
-    return [];
+  // 根提交没有父提交：`diff '' <hash>` 会退化成「工作区 vs 提交」，改用 show 取补丁
+  if (!from) {
+    if (!to) return [];
+    return diffFiles(
+      ['show', '--format=', '--patch', to],
+      ['show', '--format=', to],
+      options
+    );
   }
 
-  const fileDiffs: FileDiff[] = [];
-  const fileSections = result.stdout.split('diff --git ');
-
-  for (const section of fileSections) {
-    if (!section.trim()) continue;
-
-    const pathMatch = section.match(/b\/(.+)$/m);
-    if (!pathMatch) continue;
-
-    const path = pathMatch[1];
-    const lines = parseUnifiedDiff('diff --git ' + section);
-    const additions = lines.filter(l => l.type === 'add').length;
-    const deletions = lines.filter(l => l.type === 'delete').length;
-
-    fileDiffs.push({
-      path,
-      additions,
-      deletions,
-      lines,
-    });
-  }
-
-  return fileDiffs;
+  // to 为空表示与工作区比较（`git diff <commit>`），不能把空串当参数传给 git
+  const args = to ? ['diff', from, to] : ['diff', from];
+  return diffFiles(args, args, options);
 }
 
 /**
@@ -218,7 +255,7 @@ export async function getFileDiffAtCommit(
   commit: string = 'HEAD',
   options: GitCommandOptions
 ): Promise<FileDiff> {
-  const result = await gitExec(`diff ${commit} -- ${path}`, options);
+  const result = await gitExec(['diff', commit, '--', path], options);
   
   const lines = parseUnifiedDiff(result.stdout);
   const additions = lines.filter(l => l.type === 'add').length;
@@ -244,33 +281,5 @@ export async function getBranchDiffFiles(
   to: string,
   options: GitCommandOptions
 ): Promise<FileDiff[]> {
-  const result = await gitExec(`diff ${from}...${to}`, options);
-  
-  if (!result.stdout) {
-    return [];
-  }
-
-  const fileDiffs: FileDiff[] = [];
-  const fileSections = result.stdout.split('diff --git ');
-
-  for (const section of fileSections) {
-    if (!section.trim()) continue;
-
-    const pathMatch = section.match(/b\/(.+)$/m);
-    if (!pathMatch) continue;
-
-    const path = pathMatch[1];
-    const lines = parseUnifiedDiff('diff --git ' + section);
-    const additions = lines.filter(l => l.type === 'add').length;
-    const deletions = lines.filter(l => l.type === 'delete').length;
-
-    fileDiffs.push({
-      path,
-      additions,
-      deletions,
-      lines,
-    });
-  }
-
-  return fileDiffs;
+  return diffFiles(['diff', `${from}...${to}`], ['diff', `${from}...${to}`], options);
 }

@@ -1,4 +1,5 @@
 import { gitExec, gitExecStrict } from './executor.js';
+import { splitNul } from './paths.js';
 import type { GitCommandOptions, Conflict } from './types.js';
 
 /**
@@ -7,7 +8,8 @@ import type { GitCommandOptions, Conflict } from './types.js';
  * @returns 冲突文件列表
  */
 export async function getConflicts(options: GitCommandOptions): Promise<Conflict[]> {
-  const result = await gitExec('diff --name-only --diff-filter=U', options);
+  // -z：冲突文件名含空格/中文时不会被转义或拆行
+  const result = await gitExec(['diff', '--name-only', '--diff-filter=U', '-z'], options);
 
   if (!result.stdout) {
     return [];
@@ -15,7 +17,7 @@ export async function getConflicts(options: GitCommandOptions): Promise<Conflict
 
   const conflicts: Conflict[] = [];
 
-  for (const path of result.stdout.split('\n')) {
+  for (const path of splitNul(result.stdout)) {
     if (!path.trim()) continue;
 
     // 简单判断冲突类型
@@ -40,7 +42,7 @@ async function detectConflictType(
   path: string,
   options: GitCommandOptions
 ): Promise<Conflict['type']> {
-  const result = await gitExec(`status --porcelain ${path}`, options);
+  const result = await gitExec(['status', '--porcelain', '--', path], options);
   
   if (!result.stdout) return 'both-modified';
 
@@ -60,8 +62,8 @@ async function detectConflictType(
  * @param options - Git 命令选项
  */
 export async function resolveWithCurrent(path: string, options: GitCommandOptions): Promise<void> {
-  await gitExecStrict(`checkout --ours ${path}`, options);
-  await gitExecStrict(`add ${path}`, options);
+  await gitExecStrict(['checkout', '--ours', '--', path], options);
+  await gitExecStrict(['add', '--', path], options);
 }
 
 /**
@@ -70,8 +72,8 @@ export async function resolveWithCurrent(path: string, options: GitCommandOption
  * @param options - Git 命令选项
  */
 export async function resolveWithIncoming(path: string, options: GitCommandOptions): Promise<void> {
-  await gitExecStrict(`checkout --theirs ${path}`, options);
-  await gitExecStrict(`add ${path}`, options);
+  await gitExecStrict(['checkout', '--theirs', '--', path], options);
+  await gitExecStrict(['add', '--', path], options);
 }
 
 /**
@@ -80,7 +82,7 @@ export async function resolveWithIncoming(path: string, options: GitCommandOptio
  * @param options - Git 命令选项
  */
 export async function markResolved(path: string, options: GitCommandOptions): Promise<void> {
-  await gitExecStrict(`add ${path}`, options);
+  await gitExecStrict(['add', '--', path], options);
 }
 
 /**
@@ -122,7 +124,7 @@ export async function continueRebase(options: GitCommandOptions): Promise<void> 
  * @returns 文件内容
  */
 export async function getConflictContent(path: string, options: GitCommandOptions): Promise<string> {
-  const result = await gitExec(`show :2:${path}`, options);
+  const result = await gitExec(['show', `:2:${path}`], options);
   return result.stdout;
 }
 
@@ -133,7 +135,7 @@ export async function getConflictContent(path: string, options: GitCommandOption
  * @returns 文件内容
  */
 export async function getOursContent(path: string, options: GitCommandOptions): Promise<string> {
-  const result = await gitExec(`show :2:${path}`, options);
+  const result = await gitExec(['show', `:2:${path}`], options);
   return result.stdout;
 }
 
@@ -144,7 +146,7 @@ export async function getOursContent(path: string, options: GitCommandOptions): 
  * @returns 文件内容
  */
 export async function getTheirsContent(path: string, options: GitCommandOptions): Promise<string> {
-  const result = await gitExec(`show :3:${path}`, options);
+  const result = await gitExec(['show', `:3:${path}`], options);
   return result.stdout;
 }
 

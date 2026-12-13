@@ -139,7 +139,7 @@ export async function showCommit(
 ): Promise<CommitDetail | null> {
   // 获取提交基本信息
   const format = '%H%n%s%n%an%n%ae%n%ai%n%cI%n%P';
-  const result = await gitExec(`show --format=${format} --stat ${hash}`, options);
+  const result = await gitExec(['show', `--format=${format}`, '--stat', hash], options);
 
   if (!result.stdout) {
     return null;
@@ -178,42 +178,54 @@ export async function getBlame(
   path: string,
   options: GitCommandOptions
 ): Promise<BlameLine[]> {
-  const format = '%H|%an|%ae|%ai|%s|%OI|%CN';
-  const result = await gitExec(`blame --porcelain --format=${format} ${path}`, options);
+  // `git blame` 不支持 --format，且 --porcelain 的元信息是多行块：
+  // 用 --line-porcelain 让每一行都带完整头信息，逐块解析
+  // 数组传参：路径含空格时不会被拆成多个参数
+  const result = await gitExec(['blame', '--line-porcelain', '--', path], options);
 
-  if (!result.stdout) {
+  if (result.exitCode !== 0 || !result.stdout) {
     return [];
   }
 
   const lines: BlameLine[] = [];
-  const rawLines = result.stdout.split('\n');
-  let currentLine = 0;
+  let current: BlameLine | null = null;
 
-  for (let i = 0; i < rawLines.length; i++) {
-    const line = rawLines[i];
-    
-    // 解析 blame 信息行
-    if (line.includes('|')) {
-      const parts = line.split('|');
-      if (parts.length >= 7) {
-        currentLine++;
-        lines.push({
-          hash: parts[0],
-          authorName: parts[1],
-          authorEmail: parts[2],
-          date: parts[3],
-          message: parts[4],
-          originalLine: parseInt(parts[5], 10) || currentLine,
-          currentLine,
-          content: '', // 内容在后续行
-        });
-      }
-    } else if (currentLine > 0 && lines.length > 0 && !line.startsWith('\t')) {
-      // 这是代码内容行
-      const lastLine = lines[lines.length - 1];
-      if (!lastLine.content) {
-        lastLine.content = line;
-      }
+  for (const raw of result.stdout.split('\n')) {
+    // 头部形如 `<sha> <原始行号> <当前行号> [<重复行数>]`
+    const header = /^([0-9a-f]{40}) (\d+) (\d+)(?: \d+)?$/.exec(raw);
+    if (header) {
+      current = {
+        hash: header[1]!,
+        authorName: '',
+        authorEmail: '',
+        date: '',
+        message: '',
+        originalLine: Number(header[2]),
+        currentLine: Number(header[3]),
+        content: '',
+      };
+      continue;
+    }
+
+    if (!current) continue;
+
+    // 内容行以制表符开头，出现即表示当前行解析完成
+    if (raw.startsWith('\t')) {
+      current.content = raw.slice(1);
+      lines.push(current);
+      current = null;
+      continue;
+    }
+
+    if (raw.startsWith('author ')) {
+      current.authorName = raw.slice('author '.length);
+    } else if (raw.startsWith('author-mail ')) {
+      current.authorEmail = raw.slice('author-mail '.length).replace(/[<>]/g, '');
+    } else if (raw.startsWith('author-time ')) {
+      const seconds = Number(raw.slice('author-time '.length));
+      current.date = Number.isFinite(seconds) ? new Date(seconds * 1000).toISOString() : '';
+    } else if (raw.startsWith('summary ')) {
+      current.message = raw.slice('summary '.length);
     }
   }
 
@@ -233,7 +245,7 @@ export async function getCommitRange(
   options: GitCommandOptions
 ): Promise<Commit[]> {
   const format = '%H%n%s%n%an%n%ae%n%ai%n%cI%n%P';
-  const result = await gitExec(`log --format=${format} ${from}..${to}`, options);
+  const result = await gitExec(['log', `--format=${format}`, `${from}..${to}`], options);
 
   if (!result.stdout) {
     return [];

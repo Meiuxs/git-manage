@@ -14,6 +14,7 @@ import { GitPanelView, setPanelRoot, setPanelStore, focusPanel } from './webview
 import { handleRequest as handlePanelRequest } from './webview/handler';
 import { initLogger, info, warn, getLogChannel } from './logger';
 import { ensureGitAvailable } from './git-locator';
+import { getGitVersion, isGitVersionAtLeast, MIN_GIT_VERSION } from '@git-manage/core';
 import {
   checkoutBranchCommand,
   createBranchCommand,
@@ -50,6 +51,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   const gitPath = ensureGitAvailable();
   if (!gitPath) {
     void vscode.window.showErrorMessage('未找到 git，请先安装 git 后重试');
+  } else {
+    // UOS 等发行版自带的 git 可能偏旧：提前提示，避免后续命令报 unknown option
+    const gitVersion = await getGitVersion({ cwd: process.cwd() });
+    info('extension', 'git_version', {
+      version: gitVersion?.raw ?? 'unknown',
+      minimum: MIN_GIT_VERSION,
+    });
+    if (gitVersion && !isGitVersionAtLeast(gitVersion)) {
+      void vscode.window.showWarningMessage(
+        `当前 git 版本 ${gitVersion.raw} 低于最低要求 ${MIN_GIT_VERSION}，部分 Git 功能可能不可用，请升级 git`
+      );
+    }
   }
   // 注册「显示日志」命令，便于用户与排查者直接打开
   context.subscriptions.push(
