@@ -40,7 +40,6 @@ packages/vscode/test-fixture/.tmp-integration/
 .env.*.local
 
 PLAN.md
-AGENTS.md
 CLAUDE.md
 .planning/
 .gsd/
