@@ -905,12 +905,28 @@
 
 /* 标题栏 */
 .gm-file-diff-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 6px 10px;
   background: transparent;
   box-shadow: inset 0 -0.5px 0 var(--gm-hairline);
   font-size: var(--gm-text-sm);
   color: var(--gm-fg);
   flex-shrink: 0;
+}
+
+.gm-file-diff-title-stats {
+  margin-left: auto;
+  display: inline-flex;
+  gap: 6px;
+  font-size: var(--gm-text-xs);
+}
+
+.gm-file-diff-title-stats .gm-file-diff-additions,
+.gm-file-diff-title-stats .gm-file-diff-deletions {
+  margin-left: 0;
+  font-size: inherit;
 }
 
 /* 标题计数 */
@@ -928,10 +944,38 @@
 
 /* 文件列表 */
 .gm-file-diff-list {
-  flex: 1;
+  flex: 0 0 34%;
+  min-height: 64px;
+  max-height: 70%;
   overflow-y: auto;
   overflow-x: hidden;
-  border-bottom: 1px solid var(--gm-hairline);
+  border-bottom: none;
+}
+
+/* 列表 / 差异分隔条：可拖动、可键盘调整 */
+.gm-file-diff-resizer {
+  flex: 0 0 9px;
+  position: relative;
+  cursor: row-resize;
+  touch-action: none;
+}
+.gm-file-diff-resizer::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 4px;
+  height: 1px;
+  background: var(--gm-hairline);
+  transition: background-color 120ms ease-out;
+}
+.gm-file-diff-resizer:hover::before,
+.gm-file-diff-resizer:focus-visible::before {
+  background: var(--gm-focus);
+}
+body.gm-resizing-v {
+  cursor: row-resize;
+  user-select: none;
 }
 
 /* 文件条目 */
@@ -1009,8 +1053,9 @@
 
 /* 预览容器 */
 .gm-file-diff-preview {
-  height: 120px;
-  min-height: 60px;
+  flex: 1 1 auto;
+  min-height: 180px;
+  height: auto;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1020,17 +1065,67 @@
 
 /* 预览标题 */
 .gm-file-diff-preview-title {
-  padding: 4px 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 4px 10px;
   background: transparent;
   box-shadow: inset 0 -0.5px 0 var(--gm-hairline);
   font-size: var(--gm-text-xs);
   color: var(--gm-fg);
 }
 
+.gm-file-diff-preview-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--gm-mono);
+  font-size: var(--gm-text-xs);
+  color: var(--gm-fg);
+}
+
+.gm-file-diff-preview-stats {
+  display: inline-flex;
+  gap: 6px;
+  flex-shrink: 0;
+  font-size: var(--gm-text-xs);
+}
+
+.gm-file-diff-preview-stats .gm-file-diff-additions,
+.gm-file-diff-preview-stats .gm-file-diff-deletions {
+  margin-left: 0;
+  font-size: inherit;
+}
+
+.gm-file-diff-wrap {
+  flex-shrink: 0;
+  height: 24px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--gm-control-radius);
+  background: transparent;
+  color: var(--gm-muted);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-xs);
+  cursor: pointer;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+.gm-file-diff-wrap:hover {
+  background: var(--gm-hover);
+  color: var(--gm-fg);
+}
+.gm-file-diff-wrap[aria-pressed="true"] {
+  background: var(--gm-selection);
+  color: var(--gm-selection-fg);
+}
+
 /* 差异内容容器 */
 .gm-file-diff-content {
   flex: 1;
-  overflow-y: auto;
+  overflow: auto;
   font-family: var(--gm-mono);
   font-size: var(--gm-text-sm);
 }
@@ -1038,42 +1133,53 @@
 /* 差异行 */
 .gm-diff-line {
   display: flex;
+  width: max-content;
+  min-width: 100%;
   font-size: var(--gm-text-sm);
-  line-height: 1.4;
+  line-height: 1.5;
 }
 
 /* 上下文行 */
 .gm-diff-line-context {
-  background: transparent;
+  background: var(--gm-bg);
   color: var(--gm-fg);
 }
 
 /* 新增行 */
 .gm-diff-line-add {
-  background: var(--gm-success);
-  background: color-mix(in srgb, var(--gm-success) 12%, transparent);
+  background: color-mix(in srgb, var(--gm-success) 12%, var(--gm-bg));
   color: var(--gm-success-text);
 }
 
 /* 删除行 */
 .gm-diff-line-delete {
-  background: color-mix(in srgb, var(--gm-error) 12%, transparent);
+  background: color-mix(in srgb, var(--gm-error) 12%, var(--gm-bg));
   color: var(--gm-error-text);
 }
 
 /* 行号 */
 .gm-diff-line-num {
-  width: 36px;
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: 44px;
   text-align: right;
-  padding: 0 4px;
+  padding: 0 6px;
+  background: inherit;
   color: var(--gm-subtle);
   user-select: none;
   flex-shrink: 0;
 }
 
+.gm-diff-line-num + .gm-diff-line-num {
+  left: 44px;
+  border-right: 1px solid var(--gm-hairline);
+}
+
 /* 行前缀 */
 .gm-diff-line-prefix {
-  width: 14px;
+  width: 16px;
+  padding-left: 4px;
   text-align: center;
   user-select: none;
   flex-shrink: 0;
@@ -1081,20 +1187,39 @@
 
 /* 行内容 */
 .gm-diff-line-content {
-  flex: 1;
-  padding: 0 4px;
+  flex: 0 0 auto;
+  padding: 0 16px 0 4px;
   white-space: pre;
-  overflow-x: auto;
+  overflow: visible;
+}
+
+/* 自动换行：长行折行，不再横向截断 */
+.gm-file-diff-content.gm-wrap-lines .gm-diff-line {
+  width: auto;
+  min-width: 100%;
+}
+.gm-file-diff-content.gm-wrap-lines .gm-diff-line-content {
+  flex: 1 1 auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* 空态文本 */
 .gm-file-diff-empty {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 6px;
   height: 100%;
   color: var(--gm-muted);
   font-size: var(--gm-text-sm);
+}
+
+.gm-file-diff-empty-mark {
+  font-size: 1.5rem;
+  line-height: 1;
+  color: var(--gm-subtle);
 }
 
 /* 空态文本（内联变体） */
@@ -2320,7 +2445,8 @@
 
 /* C1：变更文件 */
 .gm-pane-filediff {
-  flex: 1;
+  flex: 3 1 0;
+  min-height: 240px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -2329,7 +2455,8 @@
 
 /* C2：提交详情 */
 .gm-pane-commitdetail {
-  flex: 1;
+  flex: 1 1 0;
+  min-height: 150px;
   display: flex;
   flex-direction: column;
   overflow: hidden;

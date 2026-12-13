@@ -37,9 +37,9 @@ function getListContainer(container: HTMLElement): HTMLElement {
   return (container.children[1] as HTMLElement).children[0] as HTMLElement;
 }
 
-/** 获取差异预览容器（splitArea 第二个子元素） */
+/** 获取差异预览容器（splitArea 第三个子元素：列表、分隔条、预览） */
 function getPreviewContainer(container: HTMLElement): HTMLElement {
-  return (container.children[1] as HTMLElement).children[1] as HTMLElement;
+  return (container.children[1] as HTMLElement).children[2] as HTMLElement;
 }
 
 /** 创建面板并登记清理 */
@@ -260,6 +260,42 @@ describe('file-diff', () => {
       const preview = getPreviewContainer(container);
       expect(preview.textContent).toContain('src/util.new.ts');
       expect(preview.textContent).toContain('无差异内容');
+    });
+
+    it('自动换行按钮切换差异内容的换行类与 pressed 状态', () => {
+      const { container } = createPanel();
+      setState(s => {
+        s.diffs = sampleDiffs;
+      });
+      (getListContainer(container).querySelector('[data-path="src/app.ts"]') as HTMLElement).click();
+
+      const preview = getPreviewContainer(container);
+      const wrapBtn = preview.querySelector('[data-action="wrap"]') as HTMLElement;
+      const content = preview.children[1] as HTMLElement;
+      expect(wrapBtn).not.toBeNull();
+      expect(content.classList.contains('gm-wrap-lines')).toBe(false);
+
+      wrapBtn.click();
+      expect(content.classList.contains('gm-wrap-lines')).toBe(true);
+      expect(wrapBtn.getAttribute('aria-pressed')).toBe('true');
+
+      wrapBtn.click();
+      expect(content.classList.contains('gm-wrap-lines')).toBe(false);
+      expect(wrapBtn.getAttribute('aria-pressed')).toBe('false');
+    });
+
+    it('分隔条支持键盘调整列表高度，Home 复位', () => {
+      const { container } = createPanel();
+      const split = container.children[1] as HTMLElement;
+      const list = getListContainer(container);
+      const resizer = split.children[1] as HTMLElement;
+
+      expect(parseFloat(list.style.flexBasis)).toBe(34);
+      resizer.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+      expect(parseFloat(list.style.flexBasis)).toBeGreaterThan(34);
+
+      resizer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+      expect(parseFloat(list.style.flexBasis)).toBe(34);
     });
 
     it('diffs 再次变化时预览应该重置回空态', () => {

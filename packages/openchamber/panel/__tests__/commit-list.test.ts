@@ -457,6 +457,30 @@ describe('commit-list', () => {
     expect(getState().selectedCommit?.hash.slice(0, 7).replace(/0+$/, '')).toBe('h1');
   });
 
+  it('↑/↓/Home/End 应该在提交间移动当前选中项', () => {
+    const commits = setupCommits();
+    const { onCommitSelect } = createPanel();
+    const list = container.querySelector('.gm-commit-list') as HTMLElement;
+    const press = (key: string) => list.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+
+    press('ArrowDown');
+    expect(getState().selectedCommit).toBe(commits[0]);
+    expect(selectedHashes()).toEqual(['h1']);
+
+    press('ArrowDown');
+    expect(selectedHashes()).toEqual(['h2']);
+
+    press('ArrowUp');
+    expect(selectedHashes()).toEqual(['h1']);
+
+    press('End');
+    expect(selectedHashes()).toEqual(['h4']);
+
+    press('Home');
+    expect(selectedHashes()).toEqual(['h1']);
+    expect(onCommitSelect).toHaveBeenCalledTimes(5);
+  });
+
   it('无锚点时 Shift 点击应该退化为单选', () => {
     setupCommits();
     createPanel();

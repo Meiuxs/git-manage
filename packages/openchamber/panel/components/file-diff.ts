@@ -9,6 +9,12 @@ import { showFileContextMenu } from './file-context-menu';
 import { t } from '../i18n';
 import { tokenize } from '../syntax';
 
+/** 变更文件列表默认占差异区的比例（拖动分隔条后保持本次会话内生效） */
+const DEFAULT_LIST_RATIO = 0.34;
+let listRatio = DEFAULT_LIST_RATIO;
+/** 差异行是否自动换行（长行不再被横向截断） */
+let wrapLines = false;
+
 export function createFileDiffPanel(
   container: HTMLElement,
   service: ServiceClient,
@@ -20,6 +26,64 @@ export function createFileDiffPanel(
   let selectedPath: string | null = null;
   let unsubscribe: (() => void) | null = null;
   let titleEl: HTMLElement | null = null;
+
+  /** 把列表比例写到内联 flex-basis（布局由 CSS 兜底默认值） */
+  const applyListRatio = (): void => {
+    if (!listContainer) return;
+    listContainer.style.flexBasis = `${(listRatio * 100).toFixed(1)}%`;
+  };
+
+  const setListRatio = (next: number): void => {
+    listRatio = Math.min(0.7, Math.max(0.15, next));
+    applyListRatio();
+  };
+
+  /**
+   * 列表/差异分隔条：拖动调整高度，双击复位；
+   * 键盘 ↑/↓ 每次 4%，Home 回到默认比例。
+   */
+  const bindResizer = (split: HTMLElement, handle: HTMLElement): void => {
+    let dragging = false;
+    let startRatio = listRatio;
+    let startY = 0;
+    let height = 1;
+
+    handle.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      dragging = true;
+      startRatio = listRatio;
+      startY = event.clientY;
+      height = split.getBoundingClientRect().height || 1;
+      handle.setPointerCapture?.(event.pointerId);
+      document.body.classList.add('gm-resizing-v');
+    });
+    handle.addEventListener('pointermove', (event) => {
+      if (!dragging) return;
+      setListRatio(startRatio + (event.clientY - startY) / height);
+    });
+    const stop = (event: PointerEvent): void => {
+      if (!dragging) return;
+      dragging = false;
+      handle.releasePointerCapture?.(event.pointerId);
+      document.body.classList.remove('gm-resizing-v');
+    };
+    handle.addEventListener('pointerup', stop);
+    handle.addEventListener('pointercancel', stop);
+    handle.addEventListener('dblclick', () => setListRatio(DEFAULT_LIST_RATIO));
+    handle.addEventListener('keydown', (event) => {
+      if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        setListRatio(listRatio - 0.04);
+      } else if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        setListRatio(listRatio + 0.04);
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        setListRatio(DEFAULT_LIST_RATIO);
+      }
+    });
+  };
 
   const findPathFromEvent = (e: Event): string | null => {
     const target = e.target as HTMLElement;
@@ -33,20 +97,39 @@ export function createFileDiffPanel(
     previewContainer.innerHTML = '';
 
     if (!diff) {
-      previewContainer.innerHTML = `<div class="gm-file-diff-empty">${t('file.selectDiff')}</div>`;
+      previewContainer.innerHTML = `
+        <div class="gm-file-diff-empty">
+          <span class="gm-file-diff-empty-mark" aria-hidden="true">±</span>
+          <span>${t('file.selectDiff')}</span>
+        </div>`;
       return;
     }
 
+    const diffContent = html`
+      <div class="gm-file-diff-content ${wrapLines ? 'gm-wrap-lines' : ''}"></div>
+    `;
+
     const title = html`
       <div class="gm-file-diff-preview-title">
-        ${diff.path}
+        <span class="gm-file-diff-preview-path" title="${diff.path}">${diff.path}</span>
+        <span class="gm-file-diff-preview-stats" aria-hidden="true">
+          <span class="gm-file-diff-additions">+${diff.additions}</span>
+          <span class="gm-file-diff-deletions">-${diff.deletions}</span>
+        </span>
+        <button type="button" class="gm-file-diff-wrap" data-action="wrap"
+          aria-pressed="${wrapLines ? 'true' : 'false'}" title="${t('file.wrapLines')}">
+          ${t('file.wrapLines')}
+        </button>
       </div>
     `;
+    title.querySelector('[data-action="wrap"]')?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      wrapLines = !wrapLines;
+      diffContent.classList.toggle('gm-wrap-lines', wrapLines);
+      title.querySelector('[data-action="wrap"]')?.setAttribute('aria-pressed', wrapLines ? 'true' : 'false');
+      console.debug(JSON.stringify({ prefix: '[file-diff]', event: 'wrap_toggle', wrapLines }));
+    });
     previewContainer.appendChild(title);
-
-    const diffContent = html`
-      <div class="gm-file-diff-content"></div>
-    `;
 
     if (diff.lines && diff.lines.length > 0) {
       for (const line of diff.lines) {
@@ -68,6 +151,10 @@ export function createFileDiffPanel(
     titleEl = html`
       <div class="gm-file-diff-title">
         ${t('file.changedFiles')} <span class="gm-file-diff-title-count">${state.diffs.length}</span>
+        <span class="gm-file-diff-title-stats">
+          <span class="gm-file-diff-additions" data-role="additions">+0</span>
+          <span class="gm-file-diff-deletions" data-role="deletions">-0</span>
+        </span>
       </div>
     `;
     container.appendChild(titleEl);
@@ -120,6 +207,14 @@ export function createFileDiffPanel(
 
     splitArea.appendChild(listContainer);
 
+    // 列表与差异之间的分隔条
+    const resizer = html`
+      <div class="gm-file-diff-resizer" role="separator" aria-orientation="horizontal"
+        tabindex="0" aria-label="${t('file.resizeList')}" title="${t('file.resizeList')}"></div>
+    `;
+    bindResizer(splitArea, resizer);
+    splitArea.appendChild(resizer);
+
     // 差异预览
     previewContainer = html`
       <div class="gm-file-diff-preview"></div>
@@ -130,6 +225,8 @@ export function createFileDiffPanel(
 
     // 渲染文件列表
     renderFileList();
+    applyListRatio();
+    updateTitleCount();
 
     renderPreview(null);
 
@@ -146,9 +243,17 @@ export function createFileDiffPanel(
 
   const updateTitleCount = () => {
     if (!titleEl) return;
-    const count = getState().diffs.length;
-    const span = titleEl.querySelector('span');
-    if (span) span.textContent = String(count);
+    const diffs = getState().diffs;
+    const countSpan = titleEl.querySelector('.gm-file-diff-title-count');
+    if (countSpan) countSpan.textContent = String(diffs.length);
+    const additions = diffs.reduce((sum, diff) => sum + diff.additions, 0);
+    const deletions = diffs.reduce((sum, diff) => sum + diff.deletions, 0);
+    const addEl = titleEl.querySelector('[data-role="additions"]');
+    const delEl = titleEl.querySelector('[data-role="deletions"]');
+    if (addEl) addEl.textContent = `+${additions}`;
+    if (delEl) delEl.textContent = `-${deletions}`;
+    const statsEl = titleEl.querySelector('[data-role="additions"]')?.parentElement as HTMLElement | null;
+    if (statsEl) statsEl.style.display = diffs.length === 0 ? 'none' : '';
   };
 
   const renderFileList = () => {
@@ -233,6 +338,7 @@ function createFileDiffItem(diff: FileDiff): HTMLElement {
     <div 
       class="gm-file-diff-item"
       data-path="${diff.path}"
+      title="${diff.path}"
     >
       <span class="gm-file-diff-status ${statusClass}">${statusLabel}</span>
       <span class="gm-file-diff-path">${diff.path}</span>

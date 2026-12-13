@@ -321,14 +321,45 @@ export function createCommitListPanel(
       <div tabindex="0" class="gm-commit-list"></div>
     `;
 
-    // Ctrl/Cmd+A 全选提交（列表获得焦点时生效，对齐 IDEA）
+    // 键盘：Ctrl/Cmd+A 全选；↑/↓/Home/End 移动当前提交（对齐 IDEA 列表）
     listContainer.addEventListener('keydown', (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
         e.preventDefault();
         const all = getState().filteredCommits.map(c => c.hash);
         setState(s => { s.selectedCommits = new Set(all); });
         console.debug(JSON.stringify({ prefix: '[commit-list]', event: 'select_all', count: all.length }));
+        return;
       }
+
+      const navigationKeys = ['ArrowUp', 'ArrowDown', 'Home', 'End'];
+      if (!navigationKeys.includes(e.key) || e.altKey || e.ctrlKey || e.metaKey) return;
+      const commits = getState().filteredCommits;
+      if (commits.length === 0) return;
+      e.preventDefault();
+
+      const currentHash = getState().selectedCommit?.hash;
+      const currentIndex = currentHash ? commits.findIndex(c => c.hash === currentHash) : -1;
+      let nextIndex: number;
+      if (e.key === 'Home') {
+        nextIndex = 0;
+      } else if (e.key === 'End') {
+        nextIndex = commits.length - 1;
+      } else if (e.key === 'ArrowUp') {
+        nextIndex = currentIndex <= 0 ? 0 : currentIndex - 1;
+      } else {
+        nextIndex = currentIndex < 0 ? 0 : Math.min(commits.length - 1, currentIndex + 1);
+      }
+
+      const commit = commits[nextIndex];
+      setState(s => {
+        s.selectedCommits = new Set([commit.hash]);
+        s.selectedCommit = commit;
+      });
+      lastClickIndex = nextIndex;
+      onCommitSelect(commit);
+
+      const row = listContainer?.querySelector<HTMLElement>(`[data-hash="${commit.hash}"]`);
+      if (row && typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'nearest' });
     });
 
     // 鼠标拖拽连续选中：按下记录锚点，移动时按范围更新选择
