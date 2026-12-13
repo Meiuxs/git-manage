@@ -59,6 +59,13 @@ let directory: string | null = null;
 let rendering = false;
 /** loadData 进行中标志：防止连点刷新等并发触发重复加载 */
 let loadingData = false;
+/** 首次进入的加载提示（骨架 + 步骤 + 超时重试） */
+let bootStepEl: HTMLElement | null = null;
+let bootStepKey = 'boot.connecting';
+let bootSlowTimer: ReturnType<typeof setTimeout> | null = null;
+let bootTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
+/** 最近一次仓库探测结果：reset 流程与 render 复用，避免重复 git 往返 */
+let lastProbe: 'repo' | 'not-repo' | 'service-unavailable' | null = null;
 /** clearBranchFilter 进行中标志：清除分支过滤期间重复点击空白直接跳过 */
 let clearingBranchFilter = false;
 
@@ -68,11 +75,77 @@ function getDir(): string {
 }
 
 function clearAll(): void {
+  clearBootTimers();
+  bootStepEl = null;
   for (const d of disposables) {
     d.dispose();
   }
   disposables = [];
   root.innerHTML = '';
+}
+
+/** 清理首屏加载提示的计时器 */
+function clearBootTimers(): void {
+  if (bootSlowTimer !== null) {
+    clearTimeout(bootSlowTimer);
+    bootSlowTimer = null;
+  }
+  if (bootTimeoutTimer !== null) {
+    clearTimeout(bootTimeoutTimer);
+    bootTimeoutTimer = null;
+  }
+}
+
+/** 更新首屏加载提示的步骤文案 */
+function updateBootStep(key: string): void {
+  bootStepKey = key;
+  if (bootStepEl) bootStepEl.textContent = t(key);
+}
+
+/** 渲染首屏加载提示：先给用户一个明确的“正在加载”，避免误以为卡死 */
+function renderBootScreen(): void {
+  clearBootTimers();
+  // 非页面入口（例如单测直接 import 本模块）没有 #root，跳过首屏提示
+  if (!root) return;
+  root.innerHTML = '';
+  const boot = html`
+    <div class="gm-boot" role="status" aria-live="polite">
+      <div class="gm-boot-spinner" aria-hidden="true"></div>
+      <div class="gm-boot-title">${t('boot.title')}</div>
+      <div class="gm-boot-step" data-boot-step>${t('boot.connecting')}</div>
+      <div class="gm-boot-hint" data-boot-hint hidden>${t('boot.slowHint')}</div>
+      <div class="gm-boot-actions" data-boot-actions hidden>
+        <span class="gm-boot-error">${t('boot.timeout')}</span>
+        <button type="button" class="gm-boot-retry" data-action="boot-retry">${t('boot.retry')}</button>
+      </div>
+    </div>
+  `;
+  root.appendChild(boot);
+  bootStepEl = boot.querySelector('[data-boot-step]');
+
+  // 2.5s 后补一句“首次启动本地服务较慢”，解释等待原因
+  bootSlowTimer = setTimeout(() => {
+    const hint = boot.querySelector('[data-boot-hint]');
+    if (hint) (hint as HTMLElement).hidden = false;
+  }, 2500);
+
+  // 20s 仍未完成：给出超时提示与重试（重载扩展页面，避免并发请求状态）
+  bootTimeoutTimer = setTimeout(() => {
+    const actions = boot.querySelector('[data-boot-actions]');
+    if (actions) (actions as HTMLElement).hidden = false;
+    updateBootStep('boot.timeout');
+  }, 20000);
+
+  boot.querySelector('[data-action="boot-retry"]')?.addEventListener('click', () => {
+    window.location.reload();
+  });
+}
+
+/** 宿主 ready 后按当前语言刷新加载提示文案 */
+function refreshBootText(): void {
+  const title = root.querySelector('.gm-boot-title');
+  if (title) title.textContent = t('boot.title');
+  updateBootStep(bootStepKey);
 }
 
 /**
@@ -90,7 +163,8 @@ async function render(): Promise<void> {
       return;
     }
 
-    const probe = await probeGitRepository();
+    const probe = lastProbe ?? await probeGitRepository();
+    lastProbe = probe;
     if (probe === 'service-unavailable') {
       renderEmptyState('main.serviceNotApprovedTitle', 'main.serviceNotApprovedBody');
       return;
@@ -840,7 +914,7 @@ function renderEmptyState(titleKey: string, bodyKey: string): void {
  * 首屏可见性兜底：面板在首个 ready 到达前隐藏，避免以默认配色先闪一下；
  * 若宿主静默（1.5s 内无 ready），强制显示以保证面板可用。
  */
-const FIRST_PAINT_FALLBACK_MS = 1500;
+const FIRST_PAINT_FALLBACK_MS = 800;
 let firstPaintDone = false;
 let firstPaintTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -856,6 +930,9 @@ function revealPanel(): void {
 }
 
 async function init(): Promise<void> {
+  if (!root) return;
+  // 先画加载提示：宿主 ready 与首个 git 往返期间用户能看到明确进度
+  renderBootScreen();
   // 首屏隐藏，等首个 ready 注入主题后再显示；兜底计时器防宿主静默
   document.documentElement.style.visibility = 'hidden';
   firstPaintTimer = setTimeout(revealPanel, FIRST_PAINT_FALLBACK_MS);
@@ -865,6 +942,7 @@ async function init(): Promise<void> {
   host.onReady((context) => {
     setLocale(context.locale);
     applyHostReady(context, document.documentElement);
+    refreshBootText();
     revealPanel();
   });
   host.onDirectory((dir) => {
@@ -877,6 +955,7 @@ async function init(): Promise<void> {
     }));
     const prevDir = directory;
     directory = dir;
+    lastProbe = null;
     if (!dir) return;
     // 同一目录的重复事件不重建：宿主高频推送会把面板反复销毁重建，
     // 表现为「点了页签立刻被重置」
@@ -929,7 +1008,16 @@ async function loadData(options: { reset?: boolean } = {}): Promise<void> {
         s.filterPaths = [];
       });
 
+      updateBootStep('boot.readingRepo');
+      const probeStarted = performance.now();
       const probe = await probeGitRepository();
+      lastProbe = probe;
+      console.debug(JSON.stringify({
+        prefix: '[main]',
+        event: 'load_probe_done',
+        probe,
+        ms: Math.round(performance.now() - probeStarted),
+      }));
       if (probe === 'service-unavailable') {
         renderEmptyState('main.serviceNotApprovedTitle', 'main.serviceNotApprovedBody');
         return;
@@ -941,20 +1029,19 @@ async function loadData(options: { reset?: boolean } = {}): Promise<void> {
     }
     // 刷新场景跳过 checkGitRepository：界面已存在，省一次往返
 
-    await Promise.all([
-      loadBranches(),
-      loadFavorites(),
-    ]);
+    // 分支、收藏、提交互不依赖，并行加载；任一失败都不阻塞其余
+    const dataStarted = performance.now();
+    updateBootStep('boot.loadingCommits');
+    const branch = getState().logBranch || undefined;
+    // reset 分支已在上方清空 filterPaths，此处取值发生在清空之后（刷新场景保留路径过滤）
+    const paths = getState().filterPaths.length ? getState().filterPaths : undefined;
+    const commitTask = fetchCommitPage(service, getDir(), { branch, paths }).catch((e) => {
+      showOperationError(e, 'commit.loadListFailed', '[main]', 'load_data_commits_error');
+      return null;
+    });
+    const [, , page] = await Promise.all([loadBranches(), loadFavorites(), commitTask]);
 
-    // 无条件加载提交历史（不依赖 currentBranch 是否找到）；
-    // 刷新场景保留 logBranch，与 commit-list 的 refreshCommits 同模式以维持分支过滤一致
-    try {
-      const branch = getState().logBranch || undefined;
-      // reset 分支已在上方清空 filterPaths，此处取值发生在清空之后（刷新场景保留路径过滤）
-      const page = await fetchCommitPage(service, getDir(), {
-        branch,
-        paths: getState().filterPaths.length ? getState().filterPaths : undefined,
-      });
+    if (page) {
       const commits = page.commits;
       console.debug(JSON.stringify({ prefix: '[main]', event: 'load_data_commits', count: commits.length }));
       setState(s => {
@@ -974,9 +1061,12 @@ async function loadData(options: { reset?: boolean } = {}): Promise<void> {
       });
       // 重应用活动过滤与排序（reset 场景过滤条件已清空，等价于按当前排序模式输出）
       filterCommits();
-    } catch (e) {
-      showOperationError(e, 'commit.loadListFailed', '[main]', 'load_data_commits_error');
     }
+    console.debug(JSON.stringify({
+      prefix: '[main]',
+      event: 'load_data_timing',
+      ms: Math.round(performance.now() - dataStarted),
+    }));
 
     if (reset) {
       await render();
@@ -991,7 +1081,9 @@ document.addEventListener("click", () => {
   hideContextMenu();
 });
 
-init();
+void init().catch((error) => {
+  console.error(JSON.stringify({ prefix: '[main]', event: 'init_failed', error: String(error) }));
+});
 
 // 调试日志：页面加载新 bundle 即上报（日志文件中出现此条 = 页面已刷新为新版 JS）
 void service.debugLog('panel-loaded', { ts: new Date().toISOString() });

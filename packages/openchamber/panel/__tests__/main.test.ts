@@ -133,6 +133,23 @@ describe('main 底部页签（Kit mountTabs）', () => {
     expect(detailTabs[0].getAttribute('aria-selected')).toBe('false');
   });
 
+  it('未收到目录事件时应显示加载提示与当前步骤', async () => {
+    // beforeEach 已 import main 并 flush；宿主未发送目录事件
+    const boot = root.querySelector('.gm-boot') as HTMLElement | null;
+    expect(boot).toBeTruthy();
+    expect(boot?.textContent).toContain('正在打开 Git Manager');
+    expect(boot?.textContent).toContain('正在连接本地服务');
+    expect(boot?.querySelector('.gm-boot-spinner')).toBeTruthy();
+  });
+
+  it('收到目录事件后加载提示应被真实界面替换', async () => {
+    hostHooks.onDirectory?.('/repo');
+    await flush();
+
+    expect(root.querySelector('.gm-boot')).toBeNull();
+    expect(root.querySelector('.gm-content-area')).toBeTruthy();
+  });
+
   it('点击页签应切换 activeId 并显示对应底部面板', async () => {
     hostHooks.onDirectory?.('/repo');
     await flush();

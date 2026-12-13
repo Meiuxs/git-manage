@@ -31,6 +31,8 @@ async function buildPanel() {
     format: 'iife',
     outfile: path.join(outDir, 'main.js'),
     platform: 'browser',
+    // 面板在沙箱 iframe 里首屏解析，压缩后体积约减半，冷启动更快
+    minify: true,
     logLevel: 'warning',
   });
   await copyFile(path.join(PKG_ROOT, 'panel/index.html'), path.join(outDir, 'index.html'));

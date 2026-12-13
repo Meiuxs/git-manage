@@ -2792,3 +2792,87 @@ body.gm-resizing-v {
 .gm-filter-popover-row.gm-menu-active {
   background: var(--gm-hover);
 }
+
+/* ============ 首屏加载提示 ============ */
+
+.gm-boot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 100%;
+  padding: 32px;
+  text-align: center;
+  background: var(--gm-bg);
+  color: var(--gm-fg);
+}
+
+.gm-boot-spinner {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid var(--gm-border);
+  border-top-color: var(--gm-primary);
+  animation: gm-boot-spin 800ms linear infinite;
+}
+
+@keyframes gm-boot-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gm-boot-spinner {
+    animation-duration: 2s;
+  }
+}
+
+.gm-boot-title {
+  font-size: var(--gm-text-lg);
+  color: var(--gm-fg);
+}
+
+.gm-boot-step {
+  font-size: var(--gm-text-sm);
+  color: var(--gm-muted);
+}
+
+.gm-boot-hint {
+  max-width: 380px;
+  font-size: var(--gm-text-xs);
+  color: var(--gm-subtle);
+}
+
+.gm-boot-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.gm-boot-actions[hidden] {
+  display: none;
+}
+
+.gm-boot-error {
+  font-size: var(--gm-text-xs);
+  color: var(--gm-error-text);
+}
+
+.gm-boot-retry {
+  height: 32px;
+  padding: 0 14px;
+  border: none;
+  border-radius: var(--gm-control-radius);
+  background: var(--oc-sdk-raised-bg, var(--gm-elevated));
+  box-shadow: var(--gm-edge), var(--oc-sdk-lit, var(--gm-lit-line)), var(--oc-sdk-raised-lift, var(--gm-raised-lift));
+  color: var(--gm-fg);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-sm);
+  cursor: pointer;
+}
+
+.gm-boot-retry:hover {
+  background-image: linear-gradient(var(--gm-hover), var(--gm-hover));
+}
