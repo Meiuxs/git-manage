@@ -21,7 +21,7 @@ jobs:
     # 构建 + 打包 + 推 release 分支，30 分钟足够
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -40,9 +40,9 @@ jobs:
           echo "发布来源校验通过：$GITHUB_REF 属于 $MAIN_BRANCH"
 
       # pnpm 版本取自根 package.json 的 packageManager 字段
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm
@@ -81,7 +81,7 @@ jobs:
         run: pnpm --filter git-manager-vscode run package
 
       - name: 上传构建制品
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: git-manager-extension
           path: |
@@ -111,7 +111,7 @@ jobs:
 
       - name: 附加到 Release
         if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             packages/openchamber/release/*.zip
