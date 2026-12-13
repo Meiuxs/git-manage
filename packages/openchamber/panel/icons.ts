@@ -3,6 +3,8 @@
  * 基于 IntelliJ 风格的图标
  */
 
+import { raw, type RawHtml } from './html';
+
 /** 图标类型定义 */
 export interface Icon {
   svg: string;
@@ -167,10 +169,10 @@ export const ICONS: Record<string, Icon> = {
 };
 
 /**
- * 获取图标 HTML 字符串
+ * 获取图标 HTML 字符串（已标记为可信，供 html 模板原样插入）
  */
-export function getIcon(name: string): string {
-  return ICONS[name]?.svg ?? '';
+export function getIcon(name: string): RawHtml {
+  return raw(ICONS[name]?.svg ?? '');
 }
 
 /**

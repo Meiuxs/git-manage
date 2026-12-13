@@ -3,7 +3,7 @@
 # Git Manage
 
 [![CI](https://github.com/Meiuxs/git-manage/actions/workflows/ci.yml/badge.svg)](https://github.com/Meiuxs/git-manage/actions/workflows/ci.yml)
-![version](https://img.shields.io/badge/version-0.0.1-blue)
+![version](https://img.shields.io/badge/version-0.0.5-blue)
 ![license](https://img.shields.io/badge/license-Apache%202.0-blue)
 
 一款跨平台的 Git 图形化管理工具，以 [OpenChamber](https://docs.openchamber.dev/sdk/) 扩展形式提供。在交互设计上深度参考了 IntelliJ IDEA 的 Git 工具窗，让习惯 IDE 式 Git 工作流的开发者可以无缝上手，熟悉的分支管理、提交浏览与差异对比体验随处可用。官网：[meiuxs.github.io/git-manage](https://meiuxs.github.io/git-manage/)
@@ -20,7 +20,7 @@
 
 ## 安装
 
-在 OpenChamber 的 **设置 → 扩展** 中安装，支持三种方式：
+在 OpenChamber 的 **设置 → 扩展** 中安装，支持三种方式。安装完成后，面板首次使用前需要在同一页面批准扩展的本地服务，扩展通过它执行 git 命令；未批准时面板会提示「本地服务未启用」。
 
 ### 1. 从 ZIP 安装
 
@@ -35,7 +35,7 @@ pnpm install
 pnpm dev        # 监听源码变化，自动输出到 packages/openchamber/dist
 ```
 
-安装时选择 `packages/openchamber` 目录。宿主会按 manifest 加载 `dist/` 下的构建产物，因此必须有产物，否则会提示 `missing-build`。
+安装时选择 `packages/openchamber` 目录。宿主只加载 `dist/` 下已构建的文件，源码分支没有这些产物，安装会被当作清单无效拒绝。
 
 若只需一次性构建（不监听）：
 
@@ -51,7 +51,7 @@ pnpm build
 https://github.com/Meiuxs/git-manage.git#release
 ```
 
-`#release` 指向存放构建产物的发布分支。
+`#release` 是发布流程生成的分支，只包含 `package.json` 与 `dist/`。
 
 > 说明：扩展的面板与服务为打包后的产物，不随源码分支提交，因此源码分支无法直接安装。发布仅从主分支（`main`）产出；`dev` 为开发测试分支，功能分支不发布。
 

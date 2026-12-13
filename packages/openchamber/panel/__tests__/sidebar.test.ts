@@ -233,7 +233,7 @@ describe('sidebar', () => {
     };
     for (const key of KEYS) {
       if (key === 'refresh') continue;
-      const expected = getIcon(ICON_OF[key] ?? key);
+      const expected = getIcon(ICON_OF[key] ?? key).value;
       expect(expected, `图标表应包含 ${key}`).not.toBe('');
       const svg = btn(key).querySelector('svg');
       expect(svg, `按钮 ${key} 应包含 svg 元素`).not.toBeNull();
@@ -246,7 +246,7 @@ describe('sidebar', () => {
     const updateSvg = btn('refresh').querySelector('svg');
     expect(updateSvg, 'refresh 按钮应包含 svg 元素').not.toBeNull();
     expect(svgSignature(updateSvg!.outerHTML)).toEqual(
-      svgSignature(getIcon('updateSelected'))
+      svgSignature(getIcon('updateSelected').value)
     );
     expect(updateSvg!.outerHTML).toContain('#6E6E6E');
 
@@ -254,7 +254,7 @@ describe('sidebar', () => {
     const compareSvg = btn('compare').querySelector('svg');
     expect(compareSvg, 'compare 按钮应包含 svg 元素').not.toBeNull();
     expect(svgSignature(compareSvg!.outerHTML)).toEqual(
-      svgSignature(getIcon('compareBranch'))
+      svgSignature(getIcon('compareBranch').value)
     );
   });
 
@@ -438,15 +438,15 @@ describe('sidebar', () => {
     // beforeEach 选中的 develop 未收藏 → 空心星
     createBar();
     const btn = container.querySelector('[data-sidebar="favorite"]') as HTMLElement;
-    expect(svgSignature(btn.innerHTML)).toEqual(svgSignature(getIcon('favoriteOutline')));
+    expect(svgSignature(btn.innerHTML)).toEqual(svgSignature(getIcon('favoriteOutline').value));
 
     // 收藏后 → 实心星
     setState(s => { s.favorites = new Set(['develop']); });
-    expect(svgSignature(btn.innerHTML)).toEqual(svgSignature(getIcon('favorite')));
+    expect(svgSignature(btn.innerHTML)).toEqual(svgSignature(getIcon('favorite').value));
 
     // 取消收藏 → 回到空心
     setState(s => { s.favorites = new Set(); });
-    expect(svgSignature(btn.innerHTML)).toEqual(svgSignature(getIcon('favoriteOutline')));
+    expect(svgSignature(btn.innerHTML)).toEqual(svgSignature(getIcon('favoriteOutline').value));
   });
 
   it('多选分支全部已收藏时收藏按钮才显示实心星', () => {
@@ -458,11 +458,11 @@ describe('sidebar', () => {
     const btn = container.querySelector('[data-sidebar="favorite"]') as HTMLElement;
 
     // 只有部分已收藏 → 空心
-    expect(svgSignature(btn.innerHTML)).toEqual(svgSignature(getIcon('favoriteOutline')));
+    expect(svgSignature(btn.innerHTML)).toEqual(svgSignature(getIcon('favoriteOutline').value));
 
     // 全部已收藏 → 实心
     setState(s => { s.favorites = new Set(['develop', 'main']); });
-    expect(svgSignature(btn.innerHTML)).toEqual(svgSignature(getIcon('favorite')));
+    expect(svgSignature(btn.innerHTML)).toEqual(svgSignature(getIcon('favorite').value));
   });
 
   it('选中分支后定位按钮应解除禁用（回归）', () => {

@@ -94,6 +94,66 @@ export function createServiceClient(host: HostClient) {
     }
   }
 
+  /** 长耗时任务轮询间隔 */
+  const JOB_POLL_INTERVAL_MS = 800;
+  /** 长耗时任务最长等待时间，与 service 进程内超时保持一致 */
+  const JOB_TIMEOUT_MS = 10 * 60 * 1000;
+
+  /** 轮询等待的延时不阻塞面板其他请求 */
+  const delay = (ms: number): Promise<void> => new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
+  /**
+   * 启动 service 侧后台任务并等待完成
+   * 宿主对普通 service 调用的超时是 20 秒，fetch/pull/push/rebase 在慢网络或大仓库上
+   * 会超过该限制；这些操作改为立即返回任务 id，再轮询状态
+   * @param path - 任务路由（不含前导斜杠）
+   * @param body - 任务参数
+   */
+  async function runJob(path: string, body: Record<string, unknown>): Promise<void> {
+    const started = await host.serviceRequest({
+      method: 'POST',
+      path: `/${path}`,
+      body: JSON.stringify(body),
+    });
+    if (started.status !== 202) {
+      throw new Error(started.body);
+    }
+
+    let jobId: string;
+    try {
+      jobId = (JSON.parse(started.body) as { jobId: string }).jobId;
+    } catch {
+      throw new Error(`解析任务响应失败: ${started.body}`);
+    }
+
+    const deadline = Date.now() + JOB_TIMEOUT_MS;
+    for (;;) {
+      const poll = await host.serviceRequest({
+        method: 'POST',
+        path: '/git-job-status',
+        body: JSON.stringify({ jobId }),
+      });
+      if (poll.status !== 200) {
+        throw new Error(poll.body);
+      }
+      let status: { state: 'running' | 'done' | 'failed'; error?: string };
+      try {
+        status = JSON.parse(poll.body) as typeof status;
+      } catch {
+        throw new Error(`解析任务状态失败: ${poll.body}`);
+      }
+      if (status.state === 'done') return;
+      if (status.state === 'failed') {
+        throw new Error(status.error || `git ${path} 执行失败`);
+      }
+      if (Date.now() >= deadline) break;
+      await delay(JOB_POLL_INTERVAL_MS);
+    }
+    throw new Error(`git ${path} 等待超时`);
+  }
+
   // ── 分支相关 API ──
 
   /** 获取「我的分支」（独有提交全部由当前作者创作的分支） */
@@ -203,7 +263,7 @@ export function createServiceClient(host: HostClient) {
 
   /** 变基到指定分支 */
   async function rebaseBranch(directory: string, branch: string) {
-    return serviceCall('git-rebase', { directory, branch });
+    await runJob('git-rebase', { directory, branch });
   }
 
   /** 中止变基 */
@@ -213,7 +273,7 @@ export function createServiceClient(host: HostClient) {
 
   /** 继续变基 */
   async function rebaseContinue(directory: string) {
-    return serviceCall('git-rebase-continue', { directory });
+    await runJob('git-rebase-continue', { directory });
   }
 
   /** Cherry-pick */
@@ -232,22 +292,22 @@ export function createServiceClient(host: HostClient) {
 
   /** 从远程获取最新引用（fetch origin --prune） */
   async function fetch(directory: string) {
-    return serviceCall('git-fetch', { directory });
+    await runJob('git-fetch', { directory });
   }
 
   /** 拉取远程分支 */
   async function pull(directory: string) {
-    return serviceCall('git-pull', { directory });
+    await runJob('git-pull', { directory });
   }
 
   /** 推送到远程 */
   async function push(directory: string) {
-    return serviceCall('git-push', { directory });
+    await runJob('git-push', { directory });
   }
 
   /** 强制推送到远程 */
   async function forcePush(directory: string) {
-    return serviceCall('git-force-push', { directory });
+    await runJob('git-force-push', { directory });
   }
 
   // ── 提交相关 API ──
@@ -258,11 +318,13 @@ export function createServiceClient(host: HostClient) {
    * @param branch - 分支名称（可选）
    * @param paths - 路径过滤（可选，多选时为 pathspec 数组，按并集过滤；
    *   不传时 JSON.stringify 会丢弃该键，请求体不含 path）
+   * @param limit - 单页条数（不传由 service 使用默认值 50）
+   * @param skip - 跳过的条数（分页用，默认 0）
    */
-  async function getLog(directory: string, branch?: string, paths?: string[]) {
+  async function getLog(directory: string, branch?: string, paths?: string[], limit?: number, skip?: number) {
     return serviceCall<{ hash: string; shortHash: string; message: string; authorName: string; authorEmail: string; date: string; parents: string[] }[]>(
       'git-log',
-      { directory, branch, path: paths }
+      { directory, branch, path: paths, limit, skip }
     );
   }
 
@@ -430,14 +492,12 @@ export function createServiceClient(host: HostClient) {
 
   // ── 收藏相关 API ──
 
-  /** 获取收藏列表 */
-  async function getFavorites(directory: string) {
+  /**
+   * 读取旧版本写在仓库 .git 下的收藏（仅用于迁移）
+   * 新版本收藏保存在扩展存储里，不再写仓库元数据
+   */
+  async function getLegacyFavorites(directory: string) {
     return serviceCall<string[]>('git-favorites-get', { directory });
-  }
-
-  /** 保存收藏列表 */
-  async function saveFavorites(directory: string, favorites: string[]) {
-    return serviceCall('git-favorites-set', { directory, favorites });
   }
 
   // ── 仓库信息 API ──
@@ -491,8 +551,7 @@ export function createServiceClient(host: HostClient) {
     pushUpTo,
     getStatus,
     isWorkingTreeClean,
-    getFavorites,
-    saveFavorites,
+    getLegacyFavorites,
     isGitRepository,
   };
 }

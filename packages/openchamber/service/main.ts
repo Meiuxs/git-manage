@@ -26,6 +26,7 @@ import {
   continueMerge,
   getBranchDiffFiles,
   getCommitDiff,
+  fetch as fetchRemote,
   pull,
   push,
   forcePush,
@@ -55,6 +56,70 @@ const PORT = parseInt(process.env.OPENCHAMBER_SERVICE_PORT || "0", 10);
 const TOKEN = process.env.OPENCHAMBER_SERVICE_TOKEN || "";
 /** 调试日志大小上限（字节），超限后截断重写，避免无限增长 */
 const DEBUG_LOG_MAX_BYTES = 1024 * 1024;
+/** 长耗时 git 操作（fetch/pull/push/rebase）的进程内超时 */
+const LONG_OP_TIMEOUT_MS = 10 * 60 * 1000;
+/** 已结束任务在内存中的保留时长，过期后清理 */
+const JOB_RETENTION_MS = 10 * 60 * 1000;
+/** 同时保留的任务上限，防止异常情况下无限增长 */
+const JOB_MAX_ENTRIES = 32;
+
+/** 后台任务状态 */
+interface JobRecord {
+  state: "running" | "done" | "failed";
+  startedAt: number;
+  finishedAt?: number;
+  error?: string;
+  result?: unknown;
+}
+
+const jobs = new Map<string, JobRecord>();
+let jobSeq = 0;
+
+/** 清理过期与超额任务，保持内存占用有界 */
+function pruneJobs(): void {
+  const now = Date.now();
+  for (const [id, job] of jobs) {
+    if (job.state !== "running" && job.finishedAt && now - job.finishedAt > JOB_RETENTION_MS) {
+      jobs.delete(id);
+    }
+  }
+  while (jobs.size > JOB_MAX_ENTRIES) {
+    const oldest = jobs.keys().next().value;
+    if (oldest === undefined) break;
+    jobs.delete(oldest);
+  }
+}
+
+/**
+ * 启动一个后台任务并立即返回任务 id
+ * 长耗时操作在面板的 20 秒请求超时之外继续执行，面板随后轮询状态
+ * @param run - 任务实现
+ * @returns 任务 id
+ */
+function startJob(run: () => Promise<unknown>): string {
+  pruneJobs();
+  jobSeq += 1;
+  const id = `job-${jobSeq}-${Date.now()}`;
+  const job: JobRecord = { state: "running", startedAt: Date.now() };
+  jobs.set(id, job);
+  void run().then(
+    (result) => {
+      const current = jobs.get(id);
+      if (!current) return;
+      current.state = "done";
+      current.result = result;
+      current.finishedAt = Date.now();
+    },
+    (error: unknown) => {
+      const current = jobs.get(id);
+      if (!current) return;
+      current.state = "failed";
+      current.error = error instanceof Error ? error.message : String(error);
+      current.finishedAt = Date.now();
+    },
+  );
+  return id;
+}
 
 /**
  * 调试日志是否开启
@@ -66,7 +131,9 @@ function isDebugLogEnabled(): boolean {
 }
 
 /**
- * 追加一行调试日志（按平台写到用户目录，不依赖本机开发路径）
+ * 追加一行调试日志
+ * 宿主启动服务时会传入 OPENCHAMBER_SERVICE_DATA_DIR，日志留在扩展自己的数据目录里，
+ * 卸载扩展时随目录一起清理；独立运行（如黑盒测试）没有该变量时才回退到平台目录
  * 超过大小上限时截断重写，防止日志无限增长
  * @param line 日志行（含换行符）
  */
@@ -75,18 +142,24 @@ async function appendDebugLog(line: string): Promise<void> {
   const { dirname, join } = await import("path");
   const { homedir } = await import("os");
   const platform = process.platform;
-  let baseDir: string;
-  if (platform === "win32") {
-    // Windows：%APPDATA%\git-manage
-    baseDir = process.env.APPDATA || join(homedir(), "AppData", "Roaming");
-  } else if (platform === "darwin") {
-    // macOS：~/Library/Logs/git-manage
-    baseDir = join(homedir(), "Library", "Logs");
+  const hostDataDir = process.env.OPENCHAMBER_SERVICE_DATA_DIR;
+  let path: string;
+  if (hostDataDir) {
+    path = join(hostDataDir, "gitpanel-debug.log");
   } else {
-    // Linux：$XDG_CONFIG_HOME/git-manage，未设置则 ~/.config/git-manage
-    baseDir = process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
+    let baseDir: string;
+    if (platform === "win32") {
+      // Windows：%APPDATA%\git-manage
+      baseDir = process.env.APPDATA || join(homedir(), "AppData", "Roaming");
+    } else if (platform === "darwin") {
+      // macOS：~/Library/Logs/git-manage
+      baseDir = join(homedir(), "Library", "Logs");
+    } else {
+      // Linux：$XDG_CONFIG_HOME/git-manage，未设置则 ~/.config/git-manage
+      baseDir = process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
+    }
+    path = join(baseDir, "git-manage", "gitpanel-debug.log");
   }
-  const path = join(baseDir, "git-manage", "gitpanel-debug.log");
   await mkdir(dirname(path), { recursive: true });
   // 超限时截断重写，防止日志无限增长
   let overflow = false;
@@ -157,6 +230,19 @@ export async function handleRequest(request: Request): Promise<Response> {
     const directory = body.directory as string;
 
     switch (path) {
+      case "/git-job-status": {
+        // 长耗时任务的轮询入口：未知任务按失败处理，避免面板一直等到超时
+        const jobId = body.jobId as string;
+        const job = jobs.get(jobId);
+        if (!job) {
+          return Response.json({ state: "failed", error: "Job not found." });
+        }
+        return Response.json({
+          state: job.state,
+          ...(job.error ? { error: job.error } : {}),
+          ...(job.state === "done" && job.result !== undefined ? { result: job.result } : {}),
+        });
+      }
       case "/git-version": {
         // 供面板核对本机 git 是否满足最低版本（UOS 自带 2.20.1）
         const version = await getGitVersion({ cwd: directory });
@@ -176,7 +262,6 @@ export async function handleRequest(request: Request): Promise<Response> {
       }
       case "/git-my-branches": {
         const mine = await findMyBranches({ cwd: directory });
-        console.log(`[git-manager-service] ${JSON.stringify({ event: "my-branches", count: mine.length })}`);
         return Response.json(mine);
       }
       case "/git-checkout": {
@@ -195,7 +280,6 @@ export async function handleRequest(request: Request): Promise<Response> {
         const branch = body.branch as string;
         const force = body.force === true;
         const options = { cwd: directory };
-        console.log(`[git-manager-service] ${JSON.stringify({ event: "delete-branch", directory, branch, force })}`);
 
         try {
           // 1) 强制删除且为本地分支：跳过合并预检直接 -D（删除前先捕获还原数据）
@@ -278,7 +362,6 @@ export async function handleRequest(request: Request): Promise<Response> {
         const tip = body.tip as string;
         const upstream = body.upstream as { remote: string; branch: string } | undefined;
         const options = { cwd: directory };
-        console.log(`[git-manager-service] ${JSON.stringify({ event: "restore-branch", directory, branch, tip, upstream })}`);
 
         try {
           // 按删除前捕获的 tip 重建分支
@@ -308,7 +391,6 @@ export async function handleRequest(request: Request): Promise<Response> {
         const remote = body.remote as string;
         const branch = body.branch as string;
         const options = { cwd: directory };
-        console.log(`[git-manager-service] ${JSON.stringify({ event: "delete-remote-branch", directory, remote, branch })}`);
 
         try {
           await deleteRemoteBranch(remote, branch, options);
@@ -333,16 +415,16 @@ export async function handleRequest(request: Request): Promise<Response> {
         return Response.json({ success: true });
       }
       case "/git-rebase": {
-        await rebase(body.branch as string, { cwd: directory });
-        return Response.json({ success: true });
+        const jobId = startJob(() => rebase(body.branch as string, { cwd: directory, timeout: LONG_OP_TIMEOUT_MS }));
+        return Response.json({ jobId }, { status: 202 });
       }
       case "/git-rebase-abort": {
         await rebaseAbort({ cwd: directory });
         return Response.json({ success: true });
       }
       case "/git-rebase-continue": {
-        await rebaseContinue({ cwd: directory });
-        return Response.json({ success: true });
+        const jobId = startJob(() => rebaseContinue({ cwd: directory, timeout: LONG_OP_TIMEOUT_MS }));
+        return Response.json({ jobId }, { status: 202 });
       }
       case "/git-merge-abort": {
         await abortMerge({ cwd: directory });
@@ -366,14 +448,13 @@ export async function handleRequest(request: Request): Promise<Response> {
       case "/git-log": {
         const branch = body.branch as string | undefined;
         const path = body.path as string | string[] | undefined;
-        console.log("[git-manager-service] git-log, directory:", directory, "branch:", branch, "path:", path, "limit:", body.limit);
-        const commits = await getCommitLog(directory, body.limit as number, branch, path);
-        console.log("[git-manager-service] git-log 结果, 数量:", commits.length);
+        const limit = typeof body.limit === "number" ? body.limit : undefined;
+        const skip = typeof body.skip === "number" ? body.skip : 0;
+        const commits = await getCommitLog(directory, limit, branch, path, skip);
         return Response.json(commits);
       }
       case "/git-files": {
         const files = await listTrackedFiles(directory);
-        console.log("[git-manager-service] git-files, directory:", directory, "数量:", files.length);
         return Response.json(files);
       }
       case "/git-show":
@@ -392,18 +473,20 @@ export async function handleRequest(request: Request): Promise<Response> {
         return Response.json(diffs);
       }
       case "/git-pull": {
-        await pull({ cwd: directory });
-        return Response.json({ success: true });
+        const jobId = startJob(() => pull({ cwd: directory, timeout: LONG_OP_TIMEOUT_MS }));
+        return Response.json({ jobId }, { status: 202 });
       }
       case "/git-push": {
-        await push({ cwd: directory });
-        return Response.json({ success: true });
+        const jobId = startJob(() => push({ cwd: directory, timeout: LONG_OP_TIMEOUT_MS }));
+        return Response.json({ jobId }, { status: 202 });
       }
       case "/git-force-push": {
-        await forcePush({ cwd: directory });
-        return Response.json({ success: true });
+        const jobId = startJob(() => forcePush({ cwd: directory, timeout: LONG_OP_TIMEOUT_MS }));
+        return Response.json({ jobId }, { status: 202 });
       }
       case "/git-favorites-get": {
+        // 旧版本把收藏写在仓库 .git 目录下；这里只读一次用于迁移到扩展存储，
+        // 新版本不再写入仓库元数据
         const { readFileSync, existsSync } = await import("fs");
         const { join } = await import("path");
         const favPath = join(directory, ".git", "git-manager-favorites.json");
@@ -413,26 +496,13 @@ export async function handleRequest(request: Request): Promise<Response> {
         }
         return Response.json([]);
       }
-      case "/git-favorites-set": {
-        const { writeFileSync } = await import("fs");
-        const { join } = await import("path");
-        const favPath = join(directory, ".git", "git-manager-favorites.json");
-        writeFileSync(favPath, JSON.stringify(body.favorites, null, 2));
-        return Response.json({ success: true });
-      }
       case "/git-stash-now": {
-        const { execFile } = await import("child_process");
-        const { promisify } = await import("util");
-        const execFileAsync = promisify(execFile);
-        await execFileAsync("git", ["stash"], { cwd: directory });
+        await stash({ cwd: directory });
         return Response.json({ success: true });
       }
       case "/git-fetch": {
-        const { execFile } = await import("child_process");
-        const { promisify } = await import("util");
-        const execFileAsync = promisify(execFile);
-        await execFileAsync("git", ["fetch", "origin", "--prune"], { cwd: directory });
-        return Response.json({ success: true });
+        const jobId = startJob(() => fetchRemote({ cwd: directory, timeout: LONG_OP_TIMEOUT_MS }, "origin", undefined, true));
+        return Response.json({ jobId }, { status: 202 });
       }
       case "/git-reset": {
         const { execFile } = await import("child_process");
@@ -534,10 +604,9 @@ export async function handleRequest(request: Request): Promise<Response> {
 }
 
 // 仅在作为入口脚本直接运行时启动服务器；被测试 import 时不启动
-// Bun 用 import.meta.main，Node（含 esbuild 打包成 cjs 后的产物）用 require.main === module
+// 产物是 CJS，Node 与宿主使用的 Electron RUN_AS_NODE 都按 require.main 判断
 const isMainModule =
-  (import.meta as { main?: boolean }).main === true ||
-  (typeof require !== 'undefined' && typeof module !== 'undefined' && require.main === module);
+  typeof require !== 'undefined' && typeof module !== 'undefined' && require.main === module;
 
 if (isMainModule) {
   // 启动时核对 git 版本：低于下限时提前告警，而不是等到某个命令报 unknown option

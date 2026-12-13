@@ -127,16 +127,18 @@ export async function getRemoteInfo(
  * @param options - Git 命令选项
  * @param remote - 远程名称（默认 origin）
  * @param branch - 分支名称（默认当前分支）
+ * @param prune - 是否删除已不存在的远程跟踪分支（--prune）
  */
 export async function fetch(
   options: GitCommandOptions,
   remote: string = 'origin',
-  branch?: string
+  branch?: string,
+  prune: boolean = false
 ): Promise<void> {
   const args = branch 
     ? `fetch ${remote} ${branch}`
     : `fetch ${remote}`;
-  await gitExecStrict(args, options);
+  await gitExecStrict(prune ? `${args} --prune` : args, options);
 }
 
 /**

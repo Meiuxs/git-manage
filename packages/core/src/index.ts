@@ -188,10 +188,11 @@ export async function getBranches(cwd: string): Promise<Branch[]> {
  * @param branch - 分支名称（可选，按分支过滤日志）
  * @param path - 路径过滤（可选，单个路径或多个路径；多个路径为并集语义，
  *   仅返回触碰任一路径的提交）
+ * @param skip - 跳过最近的若干条提交（分页用，默认 0）
  * @returns 提交列表
  */
-export async function getCommitLog(cwd: string, limit: number = 50, branch?: string, path?: string | string[]): Promise<Commit[]> {
-  return _getLog({ maxCount: limit, branch, path }, { cwd });
+export async function getCommitLog(cwd: string, limit: number = 50, branch?: string, path?: string | string[], skip: number = 0): Promise<Commit[]> {
+  return _getLog({ maxCount: limit, skip, branch, path }, { cwd });
 }
 
 /**

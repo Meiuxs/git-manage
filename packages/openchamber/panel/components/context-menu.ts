@@ -12,6 +12,8 @@ import { showRenameDialog, showDeleteBranchDialog, parseDeleteBranchError, showR
 import { showBranchDeletedNotify } from './notify';
 import { classifyGitError, showOperationError } from './errors';
 import { deleteBranches, resolveDeleteTargets } from './batch-delete';
+import { fetchCommitPage } from '../commits';
+import { saveFavorites as saveFavoritesToStorage } from '../favorites';
 
 /** 隐藏右键菜单 */
 export function hideContextMenu(): void {
@@ -307,7 +309,7 @@ export function showContextMenu(
         }
         setState(s => { s.favorites = next; });
         try {
-          await service.saveFavorites(directory, [...next]);
+          await saveFavoritesToStorage(host, directory, [...next]);
         } catch (e) {
           // 保存失败需回滚本地状态，否则界面显示已收藏但实际未落盘
           setState(s => { s.favorites = previous; });
@@ -502,12 +504,13 @@ async function reloadCommits(service: ServiceClient, directory: string): Promise
   const branch = state.logBranch || undefined;
   const paths = state.filterPaths.length ? [...state.filterPaths] : undefined;
   try {
-    const commits = await service.getLog(directory, branch, paths);
+    const page = await fetchCommitPage(service, directory, { branch, paths });
     setState(s => {
-      s.allCommits = commits;
-      s.filteredCommits = commits;
+      s.allCommits = page.commits;
+      s.filteredCommits = page.commits;
+      s.commitsHasMore = page.hasMore;
     });
-    console.debug(JSON.stringify({ prefix: '[context-menu]', event: 'commits_reloaded', count: commits.length }));
+    console.debug(JSON.stringify({ prefix: '[context-menu]', event: 'commits_reloaded', count: page.commits.length }));
   } catch (e) {
     console.error(JSON.stringify({ prefix: '[context-menu]', event: 'commits_reload_error', error: String(e) }));
   }

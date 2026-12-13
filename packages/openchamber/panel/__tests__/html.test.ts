@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { html, h, map, when, text } from '../html';
+import { html, h, map, when, text, raw } from '../html';
 
 describe('html', () => {
   describe('html 标签模板函数', () => {
@@ -190,15 +190,27 @@ describe('html', () => {
     });
 
     it('应转义 HTML 特殊字符并原样显示', () => {
-      // 以 < 开头的字符串视为原始 HTML，故用不以 < 开头的 'a<b' 覆盖 < 的转义
       const element = html`<div>${'a & b'}${'a<b'}${'a > b'}${'say "hi"'}${"it's"}</div>`;
       expect(element.textContent).toBe('a & ba<ba > bsay "hi"it\'s');
     });
 
-    it('以 < 开头且包含尖括号的字符串应作为原始 HTML 注入', () => {
+    it('以 < 开头的普通字符串也必须转义，不能当作 HTML 注入', () => {
+      // 提交信息、分支名可能来自远端仓库，不可信
       const element = html`<div>${'<b>hi</b>'}</div>`;
+      expect(element.querySelector('b')).toBeNull();
+      expect(element.textContent).toBe('<b>hi</b>');
+    });
+
+    it('只有经 raw() 包装的字符串才作为原始 HTML 注入', () => {
+      const element = html`<div>${raw('<b>hi</b>')}</div>`;
       expect(element.querySelector('b')).not.toBeNull();
       expect(element.querySelector('b')?.textContent).toBe('hi');
+    });
+
+    it('数组中的普通字符串同样转义，raw() 值原样插入', () => {
+      const element = html`<ul>${['<b>x</b>', raw('<li>y</li>')]}</ul>`;
+      expect(element.querySelector('b')).toBeNull();
+      expect(element.querySelector('li')?.textContent).toBe('y');
     });
 
     it('不以 < 开头但包含尖括号的文本应被转义而非当成 HTML', () => {

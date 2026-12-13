@@ -3,7 +3,7 @@
 # Git Manage
 
 [![CI](https://github.com/Meiuxs/git-manage/actions/workflows/ci.yml/badge.svg)](https://github.com/Meiuxs/git-manage/actions/workflows/ci.yml)
-![version](https://img.shields.io/badge/version-0.0.1-blue)
+![version](https://img.shields.io/badge/version-0.0.5-blue)
 ![license](https://img.shields.io/badge/license-Apache%202.0-blue)
 
 [OpenChamber](https://docs.openchamber.dev/sdk/) eklentisi olarak sunulan, platformlar arası bir grafik Git yönetim aracı. Arayüz etkileşimi IntelliJ IDEA'nın Git araç penceresini yakından izler; IDE tarzı Git iş akışına alışkın geliştiriciler tanıdık dal yönetimi, commit inceleme ve diff karşılaştırmayı her ortamda hemen kullanabilir. Web sitesi: [meiuxs.github.io/git-manage](https://meiuxs.github.io/git-manage/)

@@ -69,6 +69,8 @@ export interface PanelState {
   branches: Branch[];
   allCommits: CommitInfo[];
   filteredCommits: CommitInfo[];
+  /** 提交历史是否还有下一页（底部「加载更多」按钮的显示条件） */
+  commitsHasMore: boolean;
   selectedCommit: CommitInfo | null;
   /** 多选提交哈希集合（不可变替换） */
   selectedCommits: Set<string>;
@@ -126,6 +128,7 @@ export function createInitialState(): PanelState {
     branches: [],
     allCommits: [],
     filteredCommits: [],
+    commitsHasMore: false,
     selectedCommit: null,
     selectedCommits: new Set<string>(),
     selectedBranch: null,

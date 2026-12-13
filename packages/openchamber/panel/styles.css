@@ -514,6 +514,23 @@
   font-size: 12px;
 }
 
+/* 提交列表底部分页入口 */
+.gm-commit-load-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 8px;
+  color: var(--gm-muted);
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.gm-commit-load-more:hover {
+  color: var(--gm-fg);
+  background: var(--gm-hover);
+}
+
 /* 提交行 */
 .gm-commit-row {
   display: flex;

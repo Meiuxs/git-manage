@@ -4,9 +4,9 @@
   "private": true,
   "license": "Apache-2.0",
   "scripts": {
-    "build:panel": "npx esbuild panel/main.ts --bundle --format=iife --outfile=dist/panel/main.js --platform=browser && cp panel/index.html dist/panel/index.html && cp panel/styles.css dist/panel/styles.css",
-    "build:service": "npx esbuild service/main.ts --bundle --format=cjs --outfile=dist/service/main.js --platform=node --target=node20",
-    "build": "npm run build:panel && npm run build:service",
+    "build:panel": "node scripts/build.mjs --panel-only",
+    "build:service": "node scripts/build.mjs --service-only",
+    "build": "node scripts/build.mjs",
     "dev": "node scripts/dev.mjs",
     "pack": "node scripts/pack.mjs",
     "typecheck": "tsc --noEmit",
@@ -15,7 +15,7 @@
   "openchamber": {
     "apiVersion": 1,
     "engines": {
-      "openchamber": ">=1.22.0"
+      "openchamber": ">=2.5.1"
     },
     "contributes": {
       "panel": {
@@ -32,13 +32,7 @@
             "git"
           ]
         }
-      },
-      "capabilities": [
-        "files"
-      ],
-      "filesystem": [
-        "/.git/**"
-      ]
+      }
     }
   },
   "dependencies": {

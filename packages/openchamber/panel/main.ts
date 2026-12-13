@@ -39,6 +39,8 @@ import {
 import { showCreateBranchDialog } from './components/dialogs';
 import { showSettingsMenu } from './components/settings-menu';
 import { filterCommits } from './components/commit-list';
+import { fetchCommitPage } from './commits';
+import { loadFavorites as loadFavoritesFromStorage, saveFavorites as saveFavoritesToStorage } from './favorites';
 
 const root = document.querySelector("#root")!;
 const service = createServiceClient(host);
@@ -82,22 +84,17 @@ async function render(): Promise<void> {
     clearAll();
 
     if (!directory) {
-      const empty = mountEmpty(root, {
-        title: t('main.loadingTitle'),
-        body: t('main.loadingBody'),
-      });
-      disposables.push(empty);
+      renderEmptyState('main.loadingTitle', 'main.loadingBody');
       return;
     }
 
-    const isGit = await checkGitRepository();
-    if (!isGit) {
-      root.innerHTML = '';
-      const empty = mountEmpty(root, {
-        title: t('main.notGitTitle'),
-        body: t('main.notGitBody'),
-      });
-      disposables.push(empty);
+    const probe = await probeGitRepository();
+    if (probe === 'service-unavailable') {
+      renderEmptyState('main.serviceNotApprovedTitle', 'main.serviceNotApprovedBody');
+      return;
+    }
+    if (probe === 'not-repo') {
+      renderEmptyState('main.notGitTitle', 'main.notGitBody');
       return;
     }
 
@@ -470,7 +467,7 @@ async function runSidebarFavorite(): Promise<void> {
   const previous = state.favorites;
   setState(s => { s.favorites = next; });
   try {
-    await service.saveFavorites(getDir(), [...next]);
+    await saveFavoritesToStorage(host, getDir(), [...next]);
   } catch (e) {
     // 保存失败需回滚本地状态，否则界面显示已收藏但实际未落盘
     setState(s => { s.favorites = previous; });
@@ -649,13 +646,18 @@ async function loadCommitsForBranch(branchName: string): Promise<void> {
   });
   console.debug(JSON.stringify({ prefix: '[main]', event: 'log_branch_set', branchName }));
   try {
-    const commits = await service.getLog(getDir(), branchName, getState().filterPaths.length ? getState().filterPaths : undefined);
-    console.debug(JSON.stringify({ prefix: '[main]', event: 'get_log_done', count: commits.length }));
-    setState(s => {
-      s.allCommits = commits;
-      s.filteredCommits = commits;
+    const page = await fetchCommitPage(service, getDir(), {
+      branch: branchName,
+      paths: getState().filterPaths.length ? getState().filterPaths : undefined,
     });
-    console.debug(JSON.stringify({ prefix: '[main]', event: 'commits_set', count: commits.length }));
+    console.debug(JSON.stringify({ prefix: '[main]', event: 'get_log_done', count: page.commits.length }));
+    setState(s => {
+      s.allCommits = page.commits;
+      s.filteredCommits = page.commits;
+      s.commitsHasMore = page.hasMore;
+    });
+    filterCommits();
+    console.debug(JSON.stringify({ prefix: '[main]', event: 'commits_set', count: page.commits.length }));
   } catch (e) {
     showOperationError(e, 'commit.loadListFailed', '[main]', 'load_branch_error');
   }
@@ -684,14 +686,17 @@ async function clearBranchFilter(): Promise<void> {
       s.selectedCommits = new Set<string>(); // 与设置分支过滤时的多选清理对称
     });
     // 分支已清空（第 2 参 undefined），但保留用户已设置的路径过滤
-    const commits = await service.getLog(getDir(), undefined, getState().filterPaths.length ? getState().filterPaths : undefined);
+    const page = await fetchCommitPage(service, getDir(), {
+      paths: getState().filterPaths.length ? getState().filterPaths : undefined,
+    });
     setState(s => {
-      s.allCommits = commits;
-      s.filteredCommits = commits;
+      s.allCommits = page.commits;
+      s.filteredCommits = page.commits;
+      s.commitsHasMore = page.hasMore;
     });
     // 重应用活动过滤与排序，清除分支过滤不丢失用户的搜索/作者/日期/路径条件
     filterCommits();
-    console.debug(JSON.stringify({ prefix: '[main]', event: 'branch_filter_cleared', count: commits.length }));
+    console.debug(JSON.stringify({ prefix: '[main]', event: 'branch_filter_cleared', count: page.commits.length }));
   } catch (e) {
     showOperationError(e, 'commit.loadListFailed', '[main]', 'clear_branch_filter_error');
   } finally {
@@ -754,20 +759,49 @@ async function toggleMyBranches(): Promise<void> {
 }
 
 async function loadFavorites(): Promise<void> {
+  const dir = getDir();
   try {
-    const favorites = await service.getFavorites(getDir());
+    const favorites = await loadFavoritesFromStorage(host, dir, () => service.getLegacyFavorites(dir));
     setState(s => { s.favorites = new Set(favorites); });
   } catch (e) {
     console.error("[git-manager] 加载收藏失败:", e);
   }
 }
 
-async function checkGitRepository(): Promise<boolean> {
+/** 仓库探测结果：可用 / 不是仓库 / 本地服务未批准 */
+type RepoProbe = 'repo' | 'not-repo' | 'service-unavailable';
+
+/**
+ * 判断错误是否来自「本地服务不可用」
+ * 未批准服务时宿主返回 NO_SERVICE，如果当成「不是 Git 仓库」会误导用户
+ */
+function isServiceUnavailable(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (code === 'NO_SERVICE' || code === 'DISABLED' || code === 'SERVICE_FAILED') return true;
+  const text = error instanceof Error ? error.message : String(error);
+  return text.includes('local service');
+}
+
+async function probeGitRepository(): Promise<RepoProbe> {
   try {
-    return await service.isGitRepository(getDir());
-  } catch {
-    return false;
+    return await service.isGitRepository(getDir()) ? 'repo' : 'not-repo';
+  } catch (e) {
+    return isServiceUnavailable(e) ? 'service-unavailable' : 'not-repo';
   }
+}
+
+/**
+ * 用空态替换面板内容
+ * @param titleKey 标题文案键
+ * @param bodyKey 正文文案键
+ */
+function renderEmptyState(titleKey: string, bodyKey: string): void {
+  clearAll();
+  const empty = mountEmpty(root, {
+    title: t(titleKey),
+    body: t(bodyKey),
+  });
+  disposables.push(empty);
 }
 
 /**
@@ -848,6 +882,7 @@ async function loadData(options: { reset?: boolean } = {}): Promise<void> {
         s.branches = [];
         s.allCommits = [];
         s.filteredCommits = [];
+        s.commitsHasMore = false;
         s.logBranch = null;
         s.selectedBranch = null;
         s.selectedCommit = null;
@@ -862,14 +897,13 @@ async function loadData(options: { reset?: boolean } = {}): Promise<void> {
         s.filterPaths = [];
       });
 
-      const isGit = await checkGitRepository();
-      if (!isGit) {
-        root.innerHTML = '';
-        const empty = mountEmpty(root, {
-          title: t('main.notGitTitle'),
-          body: t('main.notGitBody'),
-        });
-        disposables.push(empty);
+      const probe = await probeGitRepository();
+      if (probe === 'service-unavailable') {
+        renderEmptyState('main.serviceNotApprovedTitle', 'main.serviceNotApprovedBody');
+        return;
+      }
+      if (probe === 'not-repo') {
+        renderEmptyState('main.notGitTitle', 'main.notGitBody');
         return;
       }
     }
@@ -885,11 +919,16 @@ async function loadData(options: { reset?: boolean } = {}): Promise<void> {
     try {
       const branch = getState().logBranch || undefined;
       // reset 分支已在上方清空 filterPaths，此处取值发生在清空之后（刷新场景保留路径过滤）
-      const commits = await service.getLog(getDir(), branch, getState().filterPaths.length ? getState().filterPaths : undefined);
+      const page = await fetchCommitPage(service, getDir(), {
+        branch,
+        paths: getState().filterPaths.length ? getState().filterPaths : undefined,
+      });
+      const commits = page.commits;
       console.debug(JSON.stringify({ prefix: '[main]', event: 'load_data_commits', count: commits.length }));
       setState(s => {
         s.allCommits = commits;
         s.filteredCommits = commits;
+        s.commitsHasMore = page.hasMore;
         // 清理悬空选择：新列表里已不存在的选中项一并移除，仍在的保留
         const hashes = new Set(commits.map(c => c.hash));
         if (s.selectedCommit && !hashes.has(s.selectedCommit.hash)) {

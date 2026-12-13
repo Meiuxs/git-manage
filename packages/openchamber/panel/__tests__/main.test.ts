@@ -20,7 +20,7 @@ const { hostHooks, toastMock, serviceMock } = vi.hoisted(() => {
   const serviceMock = {
     isGitRepository: vi.fn().mockResolvedValue(true),
     getBranches: vi.fn().mockResolvedValue([]),
-    getFavorites: vi.fn().mockResolvedValue([]),
+    getLegacyFavorites: vi.fn().mockResolvedValue([]),
     getLog: vi.fn().mockResolvedValue([]),
     getMyBranches: vi.fn().mockResolvedValue([]),
     debugLog: vi.fn().mockResolvedValue(undefined),
@@ -34,6 +34,12 @@ vi.mock('../host', () => ({
     onReady: (cb: (ctx: unknown) => void) => { hostHooks.onReady = cb; },
     onDirectory: (cb: (dir: string) => void) => { hostHooks.onDirectory = cb; },
     toast: toastMock,
+    storage: {
+      get: vi.fn().mockResolvedValue(undefined),
+      set: vi.fn().mockResolvedValue(undefined),
+      delete: vi.fn().mockResolvedValue(undefined),
+      keys: vi.fn().mockResolvedValue([]),
+    },
   },
 }));
 

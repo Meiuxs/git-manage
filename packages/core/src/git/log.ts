@@ -57,6 +57,9 @@ export async function getLog(
   if (options.maxCount) {
     args.push(`--max-count=${options.maxCount}`);
   }
+  if (options.skip) {
+    args.push(`--skip=${options.skip}`);
+  }
   if (options.since) {
     args.push(`--since="${options.since}"`);
   }

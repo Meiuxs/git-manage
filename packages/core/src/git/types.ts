@@ -213,6 +213,8 @@ export interface Conflict {
 export interface LogOptions {
   /** 最大返回数量 */
   maxCount?: number;
+  /** 跳过最近的若干条提交，用于分页 */
+  skip?: number;
   /** 起始提交 */
   since?: string;
   /** 结束提交 */

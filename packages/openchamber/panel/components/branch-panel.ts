@@ -4,7 +4,7 @@
  * 支持树状分组结构
  */
 
-import { html } from '../html';
+import { html, raw } from '../html';
 import { getState, setState, subscribeFields, Branch } from '../state';
 import { ServiceClient } from '../service';
 import { getIcon } from '../icons';
@@ -404,10 +404,10 @@ export function createBranchPanel(
         data-branch="${branch.name}"
       >
         <span class="gm-branch-item-icon">${getIcon('branchIcon')}</span>
-        ${isFavorite ? `<span class="gm-branch-item-star" title="${t('branch.unfavorite')}">${getIcon('favorite')}</span>` : ''}
+        ${isFavorite ? raw(`<span class="gm-branch-item-star" title="${t('branch.unfavorite')}">${getIcon('favorite').value}</span>`) : ''}
         <span class="${nameClass}">${branch.name}</span>
-        ${branch.hasUnpushed && branch.unpushedCount ? `<span class="gm-branch-badge-unpushed">↑${branch.unpushedCount}</span>` : ''}
-        ${branch.hasUnpulled && branch.unpulledCount ? `<span class="gm-branch-badge-unpulled">↓${branch.unpulledCount}</span>` : ''}
+        ${branch.hasUnpushed && branch.unpushedCount ? raw(`<span class="gm-branch-badge-unpushed">↑${branch.unpushedCount}</span>`) : ''}
+        ${branch.hasUnpulled && branch.unpulledCount ? raw(`<span class="gm-branch-badge-unpulled">↓${branch.unpulledCount}</span>`) : ''}
       </div>
     `;
   }

@@ -17,6 +17,28 @@ type HtmlAttributes = Partial<Omit<HTMLElement, 'style' | 'children'>> & EventAt
   ref?: { current: HTMLElement | null };
 };
 
+/** 标记「已是可信 HTML」的值，只有经 raw() 包装的字符串才会原样插入 */
+const RAW_HTML = Symbol('git-manage.raw-html');
+
+/** 可信 HTML 片段（图标等内部生成的标记） */
+export type RawHtml = { readonly [RAW_HTML]: true; readonly value: string };
+
+/**
+ * 将内部生成的 HTML 标记为可信
+ * 只用于代码里写死的片段（如 SVG 图标），绝不用于来自 git 或用户的文本
+ * @param value 已构造好的 HTML 字符串
+ * @returns 可被 html 模板原样插入的值
+ */
+export function raw(value: string): RawHtml {
+  return { [RAW_HTML]: true, value };
+}
+
+const isRawHtml = (value: unknown): value is RawHtml => (
+  typeof value === 'object'
+  && value !== null
+  && (value as { [RAW_HTML]?: unknown })[RAW_HTML] === true
+);
+
 /**
  * html 标签模板函数
  */
@@ -33,14 +55,11 @@ export function html(
       const value = values[i];
       if (value == null || value === false) {
         // 忽略 null/undefined/false
+      } else if (isRawHtml(value)) {
+        parts.push(value.value);
       } else if (typeof value === 'string') {
-        // 仅以 < 开头的字符串视为原始 HTML（如 getIcon 返回的 <svg> 图标），
-        // 其余含尖括号的普通文本（如 `名字 <邮箱>`）一律转义，避免中段标签被吞
-        if (value.startsWith('<')) {
-          parts.push(value);
-        } else {
-          parts.push(escapeHTML(value));
-        }
+        // 普通文本一律转义：提交信息、分支名等来自 git 的内容不可信
+        parts.push(escapeHTML(value));
       } else if (typeof value === 'number') {
         parts.push(String(value));
       } else if (typeof value === 'boolean') {
@@ -51,8 +70,10 @@ export function html(
           if (item instanceof HTMLElement || item instanceof SVGElement) {
             arrElements.push(item);
             parts.push(`<!--m-${domElements.length}-${arrElements.length - 1}-->`);
+          } else if (isRawHtml(item)) {
+            parts.push(item.value);
           } else {
-            parts.push(String(item ?? ''));
+            parts.push(escapeHTML(String(item ?? '')));
           }
         }
         if (arrElements.length > 0) {

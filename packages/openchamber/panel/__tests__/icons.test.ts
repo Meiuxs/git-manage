@@ -48,13 +48,13 @@ describe('icons', () => {
 
   describe('getIcon', () => {
     it('应该返回图标 SVG 字符串', () => {
-      const svg = getIcon('refresh');
+      const svg = getIcon('refresh').value;
       expect(svg).toContain('<svg');
       expect(svg).toContain('viewBox="0 0 16 16"');
     });
 
     it('应该在图标不存在时返回空字符串', () => {
-      const svg = getIcon('nonexistent');
+      const svg = getIcon('nonexistent').value;
       expect(svg).toBe('');
     });
   });

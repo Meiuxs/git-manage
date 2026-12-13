@@ -6,6 +6,17 @@ const mockHost = {
   serviceRequest: vi.fn(),
 };
 
+/**
+ * 模拟 service 侧后台任务：任务路由返回 202 + jobId，状态查询返回指定结果
+ * @param state 任务终态
+ * @param error 失败原因
+ */
+function mockJob(state: 'done' | 'failed' = 'done', error?: string): void {
+  mockHost.serviceRequest
+    .mockResolvedValueOnce({ status: 202, body: JSON.stringify({ jobId: 'job-1' }) })
+    .mockResolvedValueOnce({ status: 200, body: JSON.stringify({ state, error }) });
+}
+
 describe('service', () => {
   let service: ReturnType<typeof createServiceClient>;
 
@@ -371,35 +382,45 @@ describe('service', () => {
   });
 
   describe('pull', () => {
-    it('应该拉取远程分支', async () => {
-      mockHost.serviceRequest.mockResolvedValue({
-        status: 200,
-        body: JSON.stringify(true),
-      });
+    it('应该启动拉取任务并轮询到完成', async () => {
+      mockJob();
 
       await service.pull('/path/to/repo');
 
-      expect(mockHost.serviceRequest).toHaveBeenCalledWith({
+      expect(mockHost.serviceRequest).toHaveBeenNthCalledWith(1, {
         method: 'POST',
         path: '/git-pull',
         body: JSON.stringify({ directory: '/path/to/repo' }),
       });
+      expect(mockHost.serviceRequest).toHaveBeenNthCalledWith(2, {
+        method: 'POST',
+        path: '/git-job-status',
+        body: JSON.stringify({ jobId: 'job-1' }),
+      });
+    });
+
+    it('任务失败时应抛出 service 返回的错误', async () => {
+      mockJob('failed', 'rejected: non-fast-forward');
+
+      await expect(service.pull('/path/to/repo')).rejects.toThrow('rejected: non-fast-forward');
     });
   });
 
   describe('push', () => {
-    it('应该推送到远程', async () => {
-      mockHost.serviceRequest.mockResolvedValue({
-        status: 200,
-        body: JSON.stringify(true),
-      });
+    it('应该启动推送任务并轮询到完成', async () => {
+      mockJob();
 
       await service.push('/path/to/repo');
 
-      expect(mockHost.serviceRequest).toHaveBeenCalledWith({
+      expect(mockHost.serviceRequest).toHaveBeenNthCalledWith(1, {
         method: 'POST',
         path: '/git-push',
         body: JSON.stringify({ directory: '/path/to/repo' }),
+      });
+      expect(mockHost.serviceRequest).toHaveBeenNthCalledWith(2, {
+        method: 'POST',
+        path: '/git-job-status',
+        body: JSON.stringify({ jobId: 'job-1' }),
       });
     });
   });
@@ -508,8 +529,8 @@ describe('service', () => {
     });
   });
 
-  describe('getFavorites', () => {
-    it('应该获取收藏列表', async () => {
+  describe('getLegacyFavorites', () => {
+    it('应该读取旧版本写在仓库里的收藏列表', async () => {
       const mockFavorites = ['main', 'feature/test'];
 
       mockHost.serviceRequest.mockResolvedValue({
@@ -517,30 +538,13 @@ describe('service', () => {
         body: JSON.stringify(mockFavorites),
       });
 
-      const favorites = await service.getFavorites('/path/to/repo');
+      const favorites = await service.getLegacyFavorites('/path/to/repo');
 
       expect(favorites).toEqual(mockFavorites);
       expect(mockHost.serviceRequest).toHaveBeenCalledWith({
         method: 'POST',
         path: '/git-favorites-get',
         body: JSON.stringify({ directory: '/path/to/repo' }),
-      });
-    });
-  });
-
-  describe('saveFavorites', () => {
-    it('应该保存收藏列表', async () => {
-      mockHost.serviceRequest.mockResolvedValue({
-        status: 200,
-        body: JSON.stringify(true),
-      });
-
-      await service.saveFavorites('/path/to/repo', ['main', 'feature/test']);
-
-      expect(mockHost.serviceRequest).toHaveBeenCalledWith({
-        method: 'POST',
-        path: '/git-favorites-set',
-        body: JSON.stringify({ directory: '/path/to/repo', favorites: ['main', 'feature/test'] }),
       });
     });
   });
@@ -598,18 +602,20 @@ describe('service', () => {
   });
 
   describe('rebaseBranch', () => {
-    it('应该变基到指定分支', async () => {
-      mockHost.serviceRequest.mockResolvedValue({
-        status: 200,
-        body: JSON.stringify(true),
-      });
+    it('应该启动变基任务并轮询到完成', async () => {
+      mockJob();
 
       await service.rebaseBranch('/path/to/repo', 'main');
 
-      expect(mockHost.serviceRequest).toHaveBeenCalledWith({
+      expect(mockHost.serviceRequest).toHaveBeenNthCalledWith(1, {
         method: 'POST',
         path: '/git-rebase',
         body: JSON.stringify({ directory: '/path/to/repo', branch: 'main' }),
+      });
+      expect(mockHost.serviceRequest).toHaveBeenNthCalledWith(2, {
+        method: 'POST',
+        path: '/git-job-status',
+        body: JSON.stringify({ jobId: 'job-1' }),
       });
     });
   });
@@ -632,18 +638,20 @@ describe('service', () => {
   });
 
   describe('rebaseContinue', () => {
-    it('应该继续变基', async () => {
-      mockHost.serviceRequest.mockResolvedValue({
-        status: 200,
-        body: JSON.stringify(true),
-      });
+    it('应该启动继续变基任务并轮询到完成', async () => {
+      mockJob();
 
       await service.rebaseContinue('/path/to/repo');
 
-      expect(mockHost.serviceRequest).toHaveBeenCalledWith({
+      expect(mockHost.serviceRequest).toHaveBeenNthCalledWith(1, {
         method: 'POST',
         path: '/git-rebase-continue',
         body: JSON.stringify({ directory: '/path/to/repo' }),
+      });
+      expect(mockHost.serviceRequest).toHaveBeenNthCalledWith(2, {
+        method: 'POST',
+        path: '/git-job-status',
+        body: JSON.stringify({ jobId: 'job-1' }),
       });
     });
   });
@@ -683,35 +691,39 @@ describe('service', () => {
   });
 
   describe('fetch', () => {
-    it('应该拉取远程更新', async () => {
-      mockHost.serviceRequest.mockResolvedValue({
-        status: 200,
-        body: JSON.stringify(true),
-      });
+    it('应该启动拉取任务并轮询到完成', async () => {
+      mockJob();
 
       await service.fetch('/path/to/repo');
 
-      expect(mockHost.serviceRequest).toHaveBeenCalledWith({
+      expect(mockHost.serviceRequest).toHaveBeenNthCalledWith(1, {
         method: 'POST',
         path: '/git-fetch',
         body: JSON.stringify({ directory: '/path/to/repo' }),
+      });
+      expect(mockHost.serviceRequest).toHaveBeenNthCalledWith(2, {
+        method: 'POST',
+        path: '/git-job-status',
+        body: JSON.stringify({ jobId: 'job-1' }),
       });
     });
   });
 
   describe('forcePush', () => {
-    it('应该强制推送到远程', async () => {
-      mockHost.serviceRequest.mockResolvedValue({
-        status: 200,
-        body: JSON.stringify(true),
-      });
+    it('应该启动强制推送任务并轮询到完成', async () => {
+      mockJob();
 
       await service.forcePush('/path/to/repo');
 
-      expect(mockHost.serviceRequest).toHaveBeenCalledWith({
+      expect(mockHost.serviceRequest).toHaveBeenNthCalledWith(1, {
         method: 'POST',
         path: '/git-force-push',
         body: JSON.stringify({ directory: '/path/to/repo' }),
+      });
+      expect(mockHost.serviceRequest).toHaveBeenNthCalledWith(2, {
+        method: 'POST',
+        path: '/git-job-status',
+        body: JSON.stringify({ jobId: 'job-1' }),
       });
     });
   });

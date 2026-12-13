@@ -15,6 +15,12 @@ vi.mock('../host', () => ({
   host: {
     toast: vi.fn().mockResolvedValue(undefined),
     writeClipboard: vi.fn().mockResolvedValue(undefined),
+    storage: {
+      get: vi.fn().mockResolvedValue(undefined),
+      set: vi.fn().mockResolvedValue(undefined),
+      delete: vi.fn().mockResolvedValue(undefined),
+      keys: vi.fn().mockResolvedValue([]),
+    },
   },
 }));
 
@@ -412,19 +418,21 @@ describe('context-menu', () => {
       expect(service.push).toHaveBeenCalledWith(DIRECTORY);
     });
 
-    it('点击添加收藏应切换 favorites 并保存到远端', async () => {
+    it('点击添加收藏应切换 favorites 并写入扩展存储', async () => {
       const service = createMockService();
+      vi.mocked(host.storage.set).mockClear();
       showContextMenu(createContextMenuEvent(), branch, service, DIRECTORY);
 
       findMenuItem(getMenu(), '添加收藏')!.click();
       await flush();
 
       expect(getState().favorites.has('dev')).toBe(true);
-      expect(service.saveFavorites).toHaveBeenCalledWith(DIRECTORY, ['dev']);
+      expect(vi.mocked(host.storage.set)).toHaveBeenCalledWith(expect.stringMatching(/^favorites:/), ['dev']);
     });
 
     it('已收藏分支应显示取消收藏并可取消', async () => {
       const service = createMockService();
+      vi.mocked(host.storage.set).mockClear();
       setState(s => {
         s.favorites = new Set(['dev']);
       });
@@ -437,7 +445,7 @@ describe('context-menu', () => {
       await flush();
 
       expect(getState().favorites.has('dev')).toBe(false);
-      expect(service.saveFavorites).toHaveBeenCalledWith(DIRECTORY, []);
+      expect(vi.mocked(host.storage.set)).toHaveBeenCalledWith(expect.stringMatching(/^favorites:/), []);
     });
 
     it('点击删除分支应直接调用 deleteBranch，不调用 confirm、不打开对话框', async () => {

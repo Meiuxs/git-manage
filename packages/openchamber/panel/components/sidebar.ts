@@ -4,7 +4,7 @@
  * 图标顺序沿用原 main.ts createSidebar，首个按钮文案与箭头方向随 branchPanelHidden 动态切换
  */
 
-import { html } from '../html';
+import { html, type RawHtml } from '../html';
 import { getIcon } from '../icons';
 import { t } from '../i18n';
 import { getState, subscribeFields } from '../state';
@@ -47,8 +47,8 @@ interface SidebarItem {
   titleKey: string;
   /** 对应处理器键 */
   handler: keyof SidebarHandlers;
-  /** 自定义内联 svg（icons 表中缺失的图标） */
-  customSvg?: string;
+  /** 自定义内联 svg（icons 表中缺失的图标，需经 raw() 标记为可信） */
+  customSvg?: RawHtml;
 }
 
 /** 侧边栏容器样式（沿用原 main.ts 布局） */
@@ -80,7 +80,7 @@ function buildToggleTitle(): string {
  * 展开时箭头向左（表示可收起），隐藏时箭头向右（表示可展开）
  * @returns 当前状态对应的 svg 图标
  */
-function buildToggleIcon(): string {
+function buildToggleIcon(): RawHtml {
   return getState().branchPanelHidden
     ? getIcon('showBranches')
     : getIcon('hideBranches');
@@ -296,7 +296,7 @@ export function createSidebar(
       ? [...state.selectedBranches]
       : (state.selectedBranch ? [state.selectedBranch.name] : []);
     const allFavorited = selected.length > 0 && selected.every(name => state.favorites.has(name));
-    btn.innerHTML = allFavorited ? getIcon('favorite') : getIcon('favoriteOutline');
+    btn.innerHTML = (allFavorited ? getIcon('favorite') : getIcon('favoriteOutline')).value;
     // 图标随状态切换，禁用态还原时也要用当前图标
     btn.dataset.baseSvg = btn.innerHTML;
   };
@@ -307,7 +307,7 @@ export function createSidebar(
   const unsubscribeToggle = subscribeFields(['branchPanelHidden'], () => {
     if (disposed || !toggleBtn) return;
     toggleBtn.title = buildToggleTitle();
-    toggleBtn.innerHTML = buildToggleIcon();
+    toggleBtn.innerHTML = buildToggleIcon().value;
     toggleBtn.dataset.baseSvg = toggleBtn.innerHTML;
   });
 

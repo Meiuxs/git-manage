@@ -3,7 +3,7 @@
 # Git Manage
 
 [![CI](https://github.com/Meiuxs/git-manage/actions/workflows/ci.yml/badge.svg)](https://github.com/Meiuxs/git-manage/actions/workflows/ci.yml)
-![version](https://img.shields.io/badge/version-0.0.1-blue)
+![version](https://img.shields.io/badge/version-0.0.5-blue)
 ![license](https://img.shields.io/badge/license-Apache%202.0-blue)
 
 Un outil de gestion Git graphique multiplateforme, fourni sous forme d'extension [OpenChamber](https://docs.openchamber.dev/sdk/). Son design d'interaction s'inspire étroitement de la fenêtre Git d'IntelliJ IDEA, permettant aux développeurs habitués aux workflows Git de type IDE de démarrer immédiatement — gestion des branches, navigation des commits et comparaison de diffs, comme chez eux. Site web : [meiuxs.github.io/git-manage](https://meiuxs.github.io/git-manage/)

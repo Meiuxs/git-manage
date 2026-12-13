@@ -10,7 +10,7 @@
  * └─────────────────────────────────────────────────────────────┘
  */
 
-import { html } from '../html';
+import { html, raw } from '../html';
 import {
   getState,
   setState,
@@ -29,6 +29,7 @@ import type { DropdownMenuItem } from './dropdown-menu';
 import { host } from '../host';
 import { showOperationError } from './errors';
 import { getIcon } from '../icons';
+import { fetchCommitPage } from '../commits';
 import { mountBadge, mountSearchField } from '@openchamber/sdk/ui';
 import type {
   BadgeHandle,
@@ -67,6 +68,8 @@ export function createCommitListPanel(
   } = { regex: null, caseSensitive: null, branch: null, user: null, date: null, path: null };
   /** SDK UI Kit 搜索框 handle（提交搜索）：render 重建前与组件 dispose 时统一释放 */
   let searchHandle: SearchFieldHandle | null = null;
+  /** 「加载更多」进行中：防重入，并在底部按钮上显示加载文案 */
+  let loadingMore = false;
 
   const findCommitFromEvent = (e: Event): CommitInfo | null => {
     const target = e.target as HTMLElement;
@@ -383,6 +386,11 @@ export function createCommitListPanel(
     }, true);
 
     listContainer.addEventListener('click', (e) => {
+      // 底部「加载更多」不是提交行，先单独处理
+      if ((e.target as HTMLElement).closest('[data-action="load-more"]')) {
+        void loadMoreCommits();
+        return;
+      }
       const commit = findCommitFromEvent(e);
       if (!commit) return;
       const state = getState();
@@ -456,6 +464,7 @@ export function createCommitListPanel(
       [
         'filteredCommits',
         'allCommits',
+        'commitsHasMore',
         'branches',
         'logBranch',
         'selectedCommit',
@@ -509,6 +518,7 @@ export function createCommitListPanel(
         }
         if (
           changed.includes('filteredCommits') ||
+          changed.includes('commitsHasMore') ||
           changed.includes('branches') ||
           changed.includes('selectedCommit') ||
           changed.includes('selectedCommits')
@@ -836,6 +846,40 @@ export function createCommitListPanel(
     });
   };
 
+  /**
+   * 加载下一页提交
+   * 服务端按 skip 取下一页，追加到 allCommits 后重新应用客户端过滤
+   */
+  const loadMoreCommits = async (): Promise<void> => {
+    const state = getState();
+    if (loadingMore || !state.commitsHasMore) return;
+    loadingMore = true;
+    renderList();
+    try {
+      const page = await fetchCommitPage(service, directory, {
+        branch: state.logBranch || undefined,
+        paths: state.filterPaths.length ? [...state.filterPaths] : undefined,
+        skip: state.allCommits.length,
+      });
+      setState(s => {
+        s.allCommits = [...s.allCommits, ...page.commits];
+        s.commitsHasMore = page.hasMore;
+      });
+      filterCommits();
+      console.debug(JSON.stringify({
+        prefix: '[commit-list]',
+        event: 'load_more_done',
+        added: page.commits.length,
+        hasMore: page.hasMore,
+      }));
+    } catch (e) {
+      showOperationError(e, 'commit.loadListFailed', '[commit-list]', 'load_more_error');
+    } finally {
+      loadingMore = false;
+      renderList();
+    }
+  };
+
   const renderList = () => {
     if (disposed || !listContainer) return;
     const state = getState();
@@ -846,6 +890,14 @@ export function createCommitListPanel(
     const commits = state.filteredCommits;
     if (commits.length === 0) {
       listContainer.innerHTML = `<div class="gm-commit-empty">${t('commit.empty')}</div>`;
+      // 过滤后为空但还有下一页时仍允许继续加载
+      if (state.commitsHasMore) {
+        listContainer.appendChild(html`
+          <div class="gm-commit-load-more" data-action="load-more">
+            ${loadingMore ? t('commit.loadingMore') : t('commit.loadMore')}
+          </div>
+        `);
+      }
       return;
     }
 
@@ -867,6 +919,14 @@ export function createCommitListPanel(
       }
       const item = createCommitItem(commit, branches, badgeHandles);
       listContainer.appendChild(item);
+    }
+
+    if (state.commitsHasMore) {
+      listContainer.appendChild(html`
+        <div class="gm-commit-load-more" data-action="load-more">
+          ${loadingMore ? t('commit.loadingMore') : t('commit.loadMore')}
+        </div>
+      `);
     }
   };
 
@@ -939,16 +999,17 @@ function createCommitItem(
   })();
 
   // 哈希列 / 日期列 / 作者列按显示设置开关；日期列隐藏时作者列接替右对齐
+  // 列内容是本函数拼好的可信 HTML 片段，因此用 raw() 标记；其中的 git 文本已由 escapeText 转义
   const hashCol = settings.showHash
-    ? `<span data-col="hash" class="gm-commit-col-hash">${escapeText(commit.shortHash)}</span>`
+    ? raw(`<span data-col="hash" class="gm-commit-col-hash">${escapeText(commit.shortHash)}</span>`)
     : '';
   const dateCol = settings.showDate
-    ? `<span data-col="date" class="gm-commit-col-date">${formatDate(
+    ? raw(`<span data-col="date" class="gm-commit-col-date">${formatDate(
         settings.preferCommitDate && commit.commitDate ? commit.commitDate : commit.date,
-      )}</span>`
+      )}</span>`)
     : '';
   const authorCol = settings.showAuthor
-    ? `<span data-col="author" class="gm-commit-col-author ${settings.showDate ? '' : 'gm-commit-col-author-shift'}">${escapeText(commit.authorName)}</span>`
+    ? raw(`<span data-col="author" class="gm-commit-col-author ${settings.showDate ? '' : 'gm-commit-col-author-shift'}">${escapeText(commit.authorName)}</span>`)
     : '';
 
   const item = html`
@@ -1166,10 +1227,11 @@ async function refreshCommits(service: ServiceClient, directory: string): Promis
   // 传数组副本防止外部后续原地变异已发出的请求参数
   const paths = state.filterPaths.length ? [...state.filterPaths] : undefined;
   try {
-    const commits = await service.getLog(directory, branch, paths);
+    const page = await fetchCommitPage(service, directory, { branch, paths });
     setState(s => {
-      s.allCommits = commits;
-      s.filteredCommits = commits;
+      s.allCommits = page.commits;
+      s.filteredCommits = page.commits;
+      s.commitsHasMore = page.hasMore;
     });
     filterCommits();
   } catch (e) {

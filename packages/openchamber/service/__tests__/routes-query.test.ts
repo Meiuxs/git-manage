@@ -95,6 +95,40 @@ describe('service 路由：查询类', () => {
       const res = await call('git-log', { directory: repoDir, limit: 1, branch: 'feat' });
       expect((res.data as unknown[]).length).toBe(1);
     });
+
+    it('skip 应跳过最近的提交（分页）', async () => {
+      const first = await call('git-log', { directory: repoDir, limit: 1, branch: 'feat' });
+      const second = await call('git-log', { directory: repoDir, limit: 1, branch: 'feat', skip: 1 });
+      const firstMessage = (first.data as Array<{ message: string }>)[0]?.message;
+      const secondMessage = (second.data as Array<{ message: string }>)[0]?.message;
+      expect(firstMessage).toBe('feat 提交');
+      expect(secondMessage).toBe('初始提交');
+      expect(secondMessage).not.toBe(firstMessage);
+    });
+  });
+
+  describe('/git-job-status', () => {
+    it('未知任务应返回失败状态，避免面板一直等待', async () => {
+      const res = await call('git-job-status', { jobId: 'missing-job' });
+      expect(res.status).toBe(200);
+      expect(res.data).toMatchObject({ state: 'failed' });
+    });
+  });
+
+  describe('/git-fetch', () => {
+    it('应把长耗时操作作为后台任务启动并返回 202', async () => {
+      const res = await call('git-fetch', { directory: repoDir });
+      expect(res.status).toBe(202);
+      expect(res.data).toMatchObject({ jobId: expect.any(String) });
+
+      // 等待后台任务结束再让 afterEach 删除仓库目录：
+      // Windows 上 git 进程仍以该目录为 cwd 时 rmSync 会 EPERM
+      const { jobId } = res.data as { jobId: string };
+      await vi.waitFor(async () => {
+        const status = await call('git-job-status', { jobId });
+        expect((status.data as { state: string }).state).not.toBe('running');
+      }, { timeout: 10_000 });
+    });
   });
 
   describe('/git-branches', () => {
