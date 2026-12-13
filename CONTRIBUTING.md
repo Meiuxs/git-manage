@@ -11,7 +11,7 @@
 
 ```bash
 # 克隆仓库
-git clone https://github.com/GuoChen-thlg/git-manage.git
+git clone https://github.com/Meiuxs/git-manage.git
 cd git-manage
 
 # 安装依赖（安装过程会通过 prepare 脚本自动启用 husky 提交钩子）

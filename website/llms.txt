@@ -4,17 +4,17 @@
 
 ## Pages
 
-- [OpenChamber (zh)](https://guochen-thlg.github.io/git-manage/openchamber/zh/)
-- [OpenChamber (en)](https://guochen-thlg.github.io/git-manage/openchamber/en/)
-- [VS Code (zh)](https://guochen-thlg.github.io/git-manage/vscode/zh/)
-- [VS Code (en)](https://guochen-thlg.github.io/git-manage/vscode/en/)
+- [OpenChamber (zh)](https://meiuxs.github.io/git-manage/openchamber/zh/)
+- [OpenChamber (en)](https://meiuxs.github.io/git-manage/openchamber/en/)
+- [VS Code (zh)](https://meiuxs.github.io/git-manage/vscode/zh/)
+- [VS Code (en)](https://meiuxs.github.io/git-manage/vscode/en/)
 
 ## Install
 
-- OpenChamber: install from a ZIP, a local build folder, or the Git URL https://github.com/GuoChen-thlg/git-manage.git#release
-- VS Code: install from the [Marketplace](https://marketplace.visualstudio.com/items?itemName=thlg.git-manager-vscode), or download a VSIX from [GitHub Releases](https://github.com/GuoChen-thlg/git-manage/releases)
+- OpenChamber: install from a ZIP, a local build folder, or the Git URL https://github.com/Meiuxs/git-manage.git#release
+- VS Code: install from the [Marketplace](https://marketplace.visualstudio.com/items?itemName=thlg.git-manager-vscode), or download a VSIX from [GitHub Releases](https://github.com/Meiuxs/git-manage/releases)
 
 ## Resources
 
-- [GitHub repository](https://github.com/GuoChen-thlg/git-manage)
-- [Releases](https://github.com/GuoChen-thlg/git-manage/releases)
+- [GitHub repository](https://github.com/Meiuxs/git-manage)
+- [Releases](https://github.com/Meiuxs/git-manage/releases)

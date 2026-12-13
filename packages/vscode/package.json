@@ -167,11 +167,11 @@
   "icon": "media/icon.png",
   "repository": {
     "type": "git",
-    "url": "https://github.com/GuoChen-thlg/git-manage"
+    "url": "https://github.com/Meiuxs/git-manage"
   },
-  "homepage": "https://guochen-thlg.github.io/git-manage/vscode/zh/",
+  "homepage": "https://meiuxs.github.io/git-manage/vscode/zh/",
   "bugs": {
-    "url": "https://github.com/GuoChen-thlg/git-manage/issues"
+    "url": "https://github.com/Meiuxs/git-manage/issues"
   },
   "pricing": "Free"
 }

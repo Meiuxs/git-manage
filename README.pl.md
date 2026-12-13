@@ -2,11 +2,11 @@
 
 # Git Manage
 
-[![CI](https://github.com/GuoChen-thlg/git-manage/actions/workflows/ci.yml/badge.svg)](https://github.com/GuoChen-thlg/git-manage/actions/workflows/ci.yml)
+[![CI](https://github.com/Meiuxs/git-manage/actions/workflows/ci.yml/badge.svg)](https://github.com/Meiuxs/git-manage/actions/workflows/ci.yml)
 ![version](https://img.shields.io/badge/version-0.0.1-blue)
 ![license](https://img.shields.io/badge/license-Apache%202.0-blue)
 
-Wieloplatformowe graficzne narzędzie do zarządzania Git, udostępniane jako rozszerzenie [OpenChamber](https://docs.openchamber.dev/sdk/). Jego interfejs nawiązuje ściśle do okna Git w IntelliJ IDEA, dzięki czemu osoby przyzwyczajone do pracy z Git w stylu IDE mogą od razu zacząć: znajome zarządzanie gałęziami, przeglądanie commitów i porównywanie zmian, w każdym środowisku. Strona: [guochen-thlg.github.io/git-manage](https://guochen-thlg.github.io/git-manage/)
+Wieloplatformowe graficzne narzędzie do zarządzania Git, udostępniane jako rozszerzenie [OpenChamber](https://docs.openchamber.dev/sdk/). Jego interfejs nawiązuje ściśle do okna Git w IntelliJ IDEA, dzięki czemu osoby przyzwyczajone do pracy z Git w stylu IDE mogą od razu zacząć: znajome zarządzanie gałęziami, przeglądanie commitów i porównywanie zmian, w każdym środowisku. Strona: [meiuxs.github.io/git-manage](https://meiuxs.github.io/git-manage/)
 
 ## Funkcje
 

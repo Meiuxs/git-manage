@@ -2,11 +2,11 @@
 
 # Git Manage
 
-[![CI](https://github.com/GuoChen-thlg/git-manage/actions/workflows/ci.yml/badge.svg)](https://github.com/GuoChen-thlg/git-manage/actions/workflows/ci.yml)
+[![CI](https://github.com/Meiuxs/git-manage/actions/workflows/ci.yml/badge.svg)](https://github.com/Meiuxs/git-manage/actions/workflows/ci.yml)
 ![version](https://img.shields.io/badge/version-0.0.1-blue)
 ![license](https://img.shields.io/badge/license-Apache%202.0-blue)
 
-一款跨平台的 Git 图形化管理工具，以 [OpenChamber](https://docs.openchamber.dev/sdk/) 扩展形式提供。在交互设计上深度参考了 IntelliJ IDEA 的 Git 工具窗，让习惯 IDE 式 Git 工作流的开发者可以无缝上手，熟悉的分支管理、提交浏览与差异对比体验随处可用。官网：[guochen-thlg.github.io/git-manage](https://guochen-thlg.github.io/git-manage/)
+一款跨平台的 Git 图形化管理工具，以 [OpenChamber](https://docs.openchamber.dev/sdk/) 扩展形式提供。在交互设计上深度参考了 IntelliJ IDEA 的 Git 工具窗，让习惯 IDE 式 Git 工作流的开发者可以无缝上手，熟悉的分支管理、提交浏览与差异对比体验随处可用。官网：[meiuxs.github.io/git-manage](https://meiuxs.github.io/git-manage/)
 
 ## 功能特性
 
@@ -24,7 +24,7 @@
 
 ### 1. 从 ZIP 安装
 
-下载对应版本的 `git-manager-<version>.zip`（见 [Releases](https://github.com/GuoChen-thlg/git-manage/releases)），在设置中选择该 zip 文件，或直接拖入安装区域。
+下载对应版本的 `git-manager-<version>.zip`（见 [Releases](https://github.com/Meiuxs/git-manage/releases)），在设置中选择该 zip 文件，或直接拖入安装区域。
 
 ### 2. 从文件夹安装
 
@@ -48,7 +48,7 @@ pnpm build
 直接填入仓库地址，宿主会浅克隆后再安装（同样要求仓库中已包含构建产物）：
 
 ```
-https://github.com/GuoChen-thlg/git-manage.git#release
+https://github.com/Meiuxs/git-manage.git#release
 ```
 
 `#release` 指向存放构建产物的发布分支。
