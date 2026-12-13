@@ -1,0 +1,94 @@
+name: Fork 预览打包
+
+# fork 专用的按需打包：推一个 pkg-* tag 就出包，不参与正式发布链路
+# - 不做「必须来自 main」的来源校验，也可以从任意分支的提交打 tag
+# - 不写 release 分支，只上传 Actions artifact 并挂一个 prerelease
+# - tag 前缀是 pkg-，不会命中 release.yml 的 `v*` 触发条件
+on:
+  push:
+    tags: ['pkg-*']
+
+permissions:
+  contents: write
+
+# 同一 tag 的重复推送只保留最新一次
+concurrency:
+  group: fork-package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      # pnpm 版本取自根 package.json 的 packageManager 字段
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      # 根 build 已按 core → openchamber → vscode 串行，避免并发读不到 core/dist
+      - name: 构建
+        run: pnpm build
+
+      - name: 类型检查
+        run: pnpm typecheck
+
+      - name: 打包扩展 zip
+        run: pnpm --filter git-manager run pack
+
+      - name: 打包 VS Code 扩展 vsix
+        run: pnpm --filter git-manager-vscode run package
+
+      - name: 读取版本与提交信息
+        id: meta
+        run: |
+          set -euo pipefail
+          echo "version=$(node -p "require('./packages/openchamber/package.json').version")" >> "$GITHUB_OUTPUT"
+          echo "vscode=$(node -p "require('./packages/vscode/package.json').version")" >> "$GITHUB_OUTPUT"
+          echo "short=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: 上传构建制品
+        uses: actions/upload-artifact@v7
+        with:
+          name: fork-package-${{ github.ref_name }}-${{ steps.meta.outputs.short }}
+          path: |
+            packages/openchamber/release/*.zip
+            packages/vscode/*.vsix
+          if-no-files-found: error
+
+      - name: 写入运行摘要
+        run: |
+          set -euo pipefail
+          {
+            echo "## 预览包 ${{ steps.meta.outputs.version }} (${{ steps.meta.outputs.short }})"
+            echo
+            echo "- OpenChamber 扩展：\`git-manager-${{ steps.meta.outputs.version }}.zip\`"
+            echo "- VS Code 扩展：\`git-manager-vscode-${{ steps.meta.outputs.vscode }}.vsix\`"
+            echo "- 分支/提交：$GITHUB_REF_NAME @ $GITHUB_SHA"
+            echo "- 安装：OpenChamber 设置 → 扩展 → 从 ZIP 安装；VS Code 用 \`code --install-extension <vsix>\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 挂到 GitHub 预发布
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: 预览包 ${{ steps.meta.outputs.version }} (${{ steps.meta.outputs.short }})
+          prerelease: true
+          generate_release_notes: false
+          body: |
+            由 fork 预览打包工作流生成，不是正式发布，也不经过 main 分支。
+
+            - tag：${{ github.ref_name }}
+            - 提交：${{ github.sha }}
+            - 安装方式：OpenChamber 设置 → 扩展 → 从 ZIP 安装；VS Code 用 `code --install-extension <vsix>`
+          files: |
+            packages/openchamber/release/*.zip
+            packages/vscode/*.vsix
