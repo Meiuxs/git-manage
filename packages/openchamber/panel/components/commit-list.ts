@@ -57,15 +57,21 @@ export function createCommitListPanel(
   let unsubscribeDisplay: (() => void) | null = null;
   /** Shift 范围选锚点（组件内 UI 状态，不入全局 store） */
   let lastClickIndex: number | null = null;
-  /** 工具栏 6 个过滤按钮引用缓存（toolbar 构建时写入，供激活态刷新复用，避免重复查询 DOM） */
+  /** 工具栏过滤入口与「筛选」浮层引用 */
+  let filterMenuBtn: HTMLElement | null = null;
+  let filterPopover: HTMLElement | null = null;
+  let filterPopoverOutside: ((ev: MouseEvent) => void) | null = null;
+  let filterPopoverKey: ((ev: KeyboardEvent) => void) | null = null;
+  /** 工具栏过滤按钮引用缓存（toolbar 构建时写入，供激活态刷新复用，避免重复查询 DOM） */
   let filterBtnRefs: {
+    filters: HTMLElement | null;
     regex: HTMLElement | null;
     caseSensitive: HTMLElement | null;
     branch: HTMLElement | null;
     user: HTMLElement | null;
     date: HTMLElement | null;
     path: HTMLElement | null;
-  } = { regex: null, caseSensitive: null, branch: null, user: null, date: null, path: null };
+  } = { filters: null, regex: null, caseSensitive: null, branch: null, user: null, date: null, path: null };
   /** SDK UI Kit 搜索框 handle（提交搜索）：render 重建前与组件 dispose 时统一释放 */
   let searchHandle: SearchFieldHandle | null = null;
   /** 「加载更多」进行中：防重入，并在底部按钮上显示加载文案 */
@@ -188,10 +194,91 @@ export function createCommitListPanel(
       if (!btn) continue;
       btn.classList.toggle('gm-commit-filter-btn-active', active);
     }
+
+    // 「筛选」入口只统计四个字段过滤器，徽标显示生效数量
+    const activeCount = [state.logBranch, state.filterAuthor, state.filterDateFrom || state.filterDateTo, state.filterPaths.length > 0]
+      .filter(Boolean).length;
+    filterBtnRefs.filters?.classList.toggle('gm-commit-filter-btn-active', activeCount > 0);
+    const badge = filterBtnRefs.filters?.querySelector<HTMLElement>('[data-role="filter-count"]');
+    if (badge) {
+      badge.textContent = activeCount > 0 ? String(activeCount) : '';
+      badge.hidden = activeCount === 0;
+    }
+  };
+
+  /** 关闭「筛选」浮层并移除外部监听（幂等） */
+  const closeFilterPopover = (): void => {
+    if (!filterPopover) return;
+    filterPopover.hidden = true;
+    filterMenuBtn?.setAttribute('aria-expanded', 'false');
+    if (filterPopoverOutside) {
+      document.removeEventListener('click', filterPopoverOutside, true);
+      filterPopoverOutside = null;
+    }
+    if (filterPopoverKey) {
+      document.removeEventListener('keydown', filterPopoverKey);
+      filterPopoverKey = null;
+    }
+  };
+
+  /** 打开「筛选」浮层：贴着入口按钮定位，空间不足时向上翻转 */
+  const openFilterPopover = (): void => {
+    if (!filterPopover || !filterMenuBtn) return;
+    filterPopover.hidden = false;
+    const rect = filterMenuBtn.getBoundingClientRect();
+    const width = filterPopover.offsetWidth || 240;
+    const height = filterPopover.offsetHeight || 240;
+    const left = Math.max(4, Math.min(rect.left, window.innerWidth - width - 4));
+    const below = rect.bottom + 2;
+    const top = below + height > window.innerHeight - 4
+      ? Math.max(4, rect.top - height - 2)
+      : below;
+    filterPopover.style.left = `${left}px`;
+    filterPopover.style.top = `${top}px`;
+    filterMenuBtn.setAttribute('aria-expanded', 'true');
+
+    filterPopoverOutside = (ev: MouseEvent): void => {
+      const target = ev.target as Node;
+      if (filterPopover?.contains(target) || filterMenuBtn?.contains(target)) return;
+      closeFilterPopover();
+    };
+    filterPopoverKey = (ev: KeyboardEvent): void => {
+      if (ev.key !== 'Escape') return;
+      closeFilterPopover();
+      filterMenuBtn?.focus();
+    };
+    document.addEventListener('click', filterPopoverOutside, true);
+    document.addEventListener('keydown', filterPopoverKey);
+  };
+
+  const toggleFilterPopover = (): void => {
+    if (!filterPopover) return;
+    if (filterPopover.hidden) openFilterPopover();
+    else closeFilterPopover();
+  };
+
+  /** 清空四个字段过滤（分支/用户/日期/路径）并重新拉取提交 */
+  const clearAllFilters = (): void => {
+    setState(s => {
+      s.logBranch = null;
+      s.selectedBranch = null;
+      s.filterAuthor = '';
+      s.filterDateFrom = '';
+      s.filterDateTo = '';
+      s.filterPaths = [];
+      s.selectedCommits = new Set<string>();
+    });
+    closeFilterPopover();
+    updateFilterButtons();
+    updateFilterButtonLabels();
+    void refreshCommits(service, directory);
   };
 
   const render = () => {
     if (disposed) return;
+    closeFilterPopover();
+    filterPopover = null;
+    filterMenuBtn = null;
     container.innerHTML = '';
 
     // 搜索过滤工具栏 (IntelliJ 完整风格)
@@ -207,12 +294,11 @@ export function createCommitListPanel(
         <button data-action="btn-case" class="gm-commit-filter-btn gm-commit-filter-btn-bold" title="${t('filter.case')}">Cc</button>
         <!-- 分隔线 -->
         <div class="gm-commit-toolbar-sep"></div>
-        <!-- 分支/用户过滤下拉（自绘 dropdown-menu，与日期/路径一致） -->
-        <button data-action="filter-branch" class="gm-commit-filter-btn gm-commit-filter-btn-menu"><span class="gm-filter-btn-value"></span> ▾</button>
-        <button data-action="filter-user" class="gm-commit-filter-btn gm-commit-filter-btn-menu"><span class="gm-filter-btn-value"></span> ▾</button>
-        <!-- 日期/路径仍为自绘 dropdown-menu（日期含自定义对话框，路径为多选勾选） -->
-        <button data-action="btn-filter-date" class="gm-commit-filter-btn gm-commit-filter-btn-menu">${t('filter.date')} ▾</button>
-        <button data-action="btn-filter-path" class="gm-commit-filter-btn gm-commit-filter-btn-menu">${t('filter.path')} ▾</button>
+        <!-- 分支/用户/日期/路径收进「筛选」浮层，工具栏只保留一个入口 -->
+        <button data-action="btn-filters" class="gm-commit-filter-btn gm-commit-filter-btn-menu"
+          title="${t('filter.title')}" aria-haspopup="dialog" aria-expanded="false">
+          ${t('filter.title')}<span class="gm-filter-count" data-role="filter-count" hidden></span> ▾
+        </button>
         <!-- 分隔线 -->
         <div class="gm-commit-toolbar-sep"></div>
         <!-- 右侧角：刷新 / Cherry-pick / 视图选项 / 搜索（自绘图标按钮） -->
@@ -291,10 +377,21 @@ export function createCommitListPanel(
       const action = target.getAttribute('data-action');
       if (action === 'btn-regex') toggleRegex();
       else if (action === 'btn-case') toggleCase();
-      else if (action === 'filter-branch') openBranchDropdown(target as HTMLElement);
-      else if (action === 'filter-user') openUserDropdown(target as HTMLElement);
-      else if (action === 'btn-filter-date') openDateDropdown(target as HTMLElement);
-      else if (action === 'btn-filter-path') openPathDropdown(target as HTMLElement);
+      else if (action === 'btn-filters') toggleFilterPopover();
+      else if (action === 'btn-filter-clear') clearAllFilters();
+      else if (action === 'filter-branch') {
+        closeFilterPopover();
+        openBranchDropdown(filterMenuBtn ?? (target as HTMLElement));
+      } else if (action === 'filter-user') {
+        closeFilterPopover();
+        openUserDropdown(filterMenuBtn ?? (target as HTMLElement));
+      } else if (action === 'btn-filter-date') {
+        closeFilterPopover();
+        openDateDropdown(filterMenuBtn ?? (target as HTMLElement));
+      } else if (action === 'btn-filter-path') {
+        closeFilterPopover();
+        openPathDropdown(filterMenuBtn ?? (target as HTMLElement));
+      }
       else if (action === 'btn-refresh') void refreshCommits(service, directory);
       else if (action === 'btn-cherry-pick') void handleCherryPick();
       else if (action === 'btn-settings') showSettingsMenu(e as MouseEvent);
@@ -302,8 +399,39 @@ export function createCommitListPanel(
     });
 
     container.appendChild(toolbar);
+
+    // 「筛选」浮层：fixed 定位挂工具栏内（不受工具栏横向滚动裁剪），
+    // 四个过滤行沿用原 data-action，行为与内联按钮一致
+    filterPopover = html`
+      <div class="gm-filter-popover" data-role="filter-popover" role="dialog" aria-label="${t('filter.title')}" hidden>
+        <button type="button" data-action="filter-branch" class="gm-filter-popover-row">
+          <span class="gm-filter-popover-label">${t('filter.branch')}</span>
+          <span class="gm-filter-btn-value"></span>
+        </button>
+        <button type="button" data-action="filter-user" class="gm-filter-popover-row">
+          <span class="gm-filter-popover-label">${t('filter.user')}</span>
+          <span class="gm-filter-btn-value"></span>
+        </button>
+        <button type="button" data-action="btn-filter-date" class="gm-filter-popover-row">
+          <span class="gm-filter-popover-label">${t('filter.date')}</span>
+          <span class="gm-filter-btn-value" data-role="date-value"></span>
+        </button>
+        <button type="button" data-action="btn-filter-path" class="gm-filter-popover-row">
+          <span class="gm-filter-popover-label">${t('filter.path')}</span>
+          <span class="gm-filter-btn-value" data-role="path-value"></span>
+        </button>
+        <div class="gm-filter-popover-sep"></div>
+        <button type="button" data-action="btn-filter-clear" class="gm-filter-popover-row gm-filter-popover-clear">
+          ${t('filter.clear')}
+        </button>
+      </div>
+    `;
+    toolbar.appendChild(filterPopover);
+    filterMenuBtn = toolbar.querySelector<HTMLElement>('[data-action="btn-filters"]');
+
     // 缓存过滤按钮引用并按当前状态刷新激活样式（后续由订阅驱动）
     filterBtnRefs = {
+      filters: filterMenuBtn,
       regex: toolbar.querySelector<HTMLElement>('[data-action="btn-regex"]'),
       caseSensitive: toolbar.querySelector<HTMLElement>('[data-action="btn-case"]'),
       branch: toolbar.querySelector<HTMLElement>('[data-action="filter-branch"]'),
@@ -520,6 +648,9 @@ export function createCommitListPanel(
         if (
           changed.includes('logBranch') ||
           changed.includes('filterAuthor') ||
+          changed.includes('filterDateFrom') ||
+          changed.includes('filterDateTo') ||
+          changed.includes('filterPaths') ||
           changed.includes('branches') ||
           changed.includes('allCommits')
         ) {
@@ -673,6 +804,16 @@ export function createCommitListPanel(
     const userValue = filterBtnRefs.user?.querySelector('.gm-filter-btn-value');
     if (branchValue) branchValue.textContent = state.logBranch || t('filter.all');
     if (userValue) userValue.textContent = state.filterAuthor || t('filter.all');
+    const dateValue = filterBtnRefs.date?.querySelector('[data-role="date-value"]');
+    if (dateValue) {
+      dateValue.textContent = state.filterDateFrom || state.filterDateTo
+        ? [state.filterDateFrom, state.filterDateTo].filter(Boolean).join(' ~ ')
+        : t('filter.all');
+    }
+    const pathValue = filterBtnRefs.path?.querySelector('[data-role="path-value"]');
+    if (pathValue) {
+      pathValue.textContent = state.filterPaths.length > 0 ? String(state.filterPaths.length) : t('filter.all');
+    }
   };
 
   /**
@@ -963,6 +1104,8 @@ export function createCommitListPanel(
 
   const dispose = () => {
     disposed = true;
+    // 释放「筛选」浮层的文档级监听
+    closeFilterPopover();
     // 释放 SDK UI Kit handle（badge/search），避免监听与节点泄漏
     searchHandle?.dispose();
     searchHandle = null;

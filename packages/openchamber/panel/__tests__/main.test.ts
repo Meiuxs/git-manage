@@ -114,6 +114,25 @@ describe('main 底部页签（Kit mountTabs）', () => {
     expect(tabById('console').getAttribute('aria-selected')).toBe('false');
   });
 
+  it('右侧检查器应渲染变更文件/提交详情页签并可切换', async () => {
+    hostHooks.onDirectory?.('/repo');
+    await flush();
+
+    const detailTabs = [...root.querySelectorAll<HTMLButtonElement>('.gm-detail-tab')];
+    expect(detailTabs.map((btn) => btn.dataset.tab)).toEqual(['changes', 'details']);
+
+    const changes = root.querySelector('.gm-pane-filediff') as HTMLElement;
+    const details = root.querySelector('.gm-pane-commitdetail') as HTMLElement;
+    expect(changes.hidden).toBe(false);
+    expect(details.hidden).toBe(true);
+
+    detailTabs[1].click();
+    expect(changes.hidden).toBe(true);
+    expect(details.hidden).toBe(false);
+    expect(detailTabs[1].getAttribute('aria-selected')).toBe('true');
+    expect(detailTabs[0].getAttribute('aria-selected')).toBe('false');
+  });
+
   it('点击页签应切换 activeId 并显示对应底部面板', async () => {
     hostHooks.onDirectory?.('/repo');
     await flush();
