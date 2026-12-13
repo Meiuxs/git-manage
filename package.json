@@ -10,7 +10,7 @@
     "prepare": "husky",
     "test": "vitest",
     "mutation": "stryker run",
-    "lint": "eslint . --ext .ts,.vue",
+    "lint": "eslint .",
     "typecheck": "pnpm -r typecheck",
     "test:blackbox": "pnpm --filter git-manager run test:blackbox",
     "test:vscode": "pnpm --filter git-manager-vscode run test",

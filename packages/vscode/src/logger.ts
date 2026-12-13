@@ -53,7 +53,6 @@ export function log(level: LogLevel, prefix: string, message: string, data?: unk
 
   // 未初始化时退化为输出到控制台，避免日志静默丢失
   if (!channel) {
-    // eslint-disable-next-line no-console
     console.log(`[${level.toUpperCase()}] [${prefix}] ${message}`, data ?? '');
     return;
   }

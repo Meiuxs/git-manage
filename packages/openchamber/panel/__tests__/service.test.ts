@@ -11,7 +11,7 @@ describe('service', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    service = createServiceClient(mockHost as any);
+    service = createServiceClient(mockHost as unknown as Parameters<typeof createServiceClient>[0]);
   });
 
   describe('serviceCall', () => {

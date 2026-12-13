@@ -232,7 +232,7 @@ describe('html', () => {
       let container: HTMLElement | null = null;
       const createElementSpy = vi.spyOn(document, 'createElement');
       try {
-        html`<div>hello</div>`;
+        expect(html`<div>hello</div>`).toBeInstanceOf(HTMLElement);
         container = createElementSpy.mock.results[0]?.value as HTMLElement;
       } finally {
         createElementSpy.mockRestore();
