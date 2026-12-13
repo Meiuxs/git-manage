@@ -53,6 +53,8 @@ let disposables: Array<{ dispose: () => void }> = [];
  * 表现为「点了页签又跳回去、像没反应」。
  */
 let activeBottomTab: 'git' | 'console' | 'worktrees' = 'git';
+/** 右侧检查器页签：变更文件 / 提交详情（本次会话内记忆） */
+let activeDetailTab: 'changes' | 'details' = 'changes';
 let directory: string | null = null;
 let rendering = false;
 /** loadData 进行中标志：防止连点刷新等并发触发重复加载 */
@@ -300,23 +302,53 @@ async function render(): Promise<void> {
     `;
     contentArea.appendChild(detailPanel);
 
-    // C1: 变更文件 (上半部分)
+    // 右侧检查器页签：变更文件 / 提交详情 各自占满面板高度
+    const detailTabs = html`
+      <div class="gm-detail-tabs" role="tablist">
+        <button type="button" id="gm-detail-tab-changes" class="gm-detail-tab gm-detail-tab-active" role="tab"
+          aria-selected="true" aria-controls="gm-detail-changes" data-tab="changes">${t('file.changedFiles')}</button>
+        <button type="button" id="gm-detail-tab-details" class="gm-detail-tab" role="tab"
+          aria-selected="false" aria-controls="gm-detail-details" data-tab="details">${t('detail.title')}</button>
+      </div>
+    `;
+    detailPanel.appendChild(detailTabs);
+
+    // C1: 变更文件（页签一）
     const fileDiffPanel = html`
-      <div class="gm-pane-filediff"></div>
+      <div class="gm-pane-filediff" id="gm-detail-changes" role="tabpanel" aria-labelledby="gm-detail-tab-changes"></div>
     `;
     detailPanel.appendChild(fileDiffPanel);
 
     const fileDiffComp = createFileDiffPanel(fileDiffPanel, service, getDir());
     disposables.push(fileDiffComp);
 
-    // C2: 提交详情 (下半部分)
+    // C2: 提交详情（页签二）
     const commitDetailPanel = html`
-      <div class="gm-pane-commitdetail"></div>
+      <div class="gm-pane-commitdetail" id="gm-detail-details" role="tabpanel"
+        aria-labelledby="gm-detail-tab-details" hidden></div>
     `;
     detailPanel.appendChild(commitDetailPanel);
 
     const commitDetailComp = createCommitDetailPanel(commitDetailPanel, service, getDir());
     disposables.push(commitDetailComp);
+
+    /** 切换右侧页签（本次会话内记忆） */
+    const setDetailTab = (tab: 'changes' | 'details'): void => {
+      activeDetailTab = tab;
+      fileDiffPanel.hidden = tab !== 'changes';
+      commitDetailPanel.hidden = tab !== 'details';
+      for (const btn of Array.from(detailTabs.querySelectorAll<HTMLElement>('[data-tab]'))) {
+        const active = btn.getAttribute('data-tab') === tab;
+        btn.classList.toggle('gm-detail-tab-active', active);
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      }
+    };
+    detailTabs.addEventListener('click', (event) => {
+      const btn = (event.target as HTMLElement).closest<HTMLElement>('[data-tab]');
+      const tab = btn?.getAttribute('data-tab');
+      if (tab === 'changes' || tab === 'details') setDetailTab(tab);
+    });
+    setDetailTab(activeDetailTab);
 
     root.appendChild(mainLayout);
 

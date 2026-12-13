@@ -2203,12 +2203,40 @@ describe('commit-list', () => {
     expect(pathBtn.hasAttribute('disabled')).toBe(false);
     expect(pathBtn.disabled).toBe(false);
     expect(pathBtn.className).toBe(dateBtn.className);
-    expectSemanticClass(pathBtn, 'gm-commit-filter-btn');
+    // 过滤项已收进「筛选」浮层，行样式由 gm-filter-popover-row 承担
+    expectSemanticClass(pathBtn, 'gm-filter-popover-row');
     expect(pathBtn.getAttribute('style') ?? '').not.toContain('opacity');
     expect(pathBtn.getAttribute('style') ?? '').not.toContain('not-allowed');
     // label 为 zh-CN 的 filter.path 文案（不再设置 pathSoon 提示）
     expect(pathBtn.textContent).toContain('路径');
     expect(pathBtn.title).not.toContain('暂未实现');
+  });
+
+  it('「筛选」入口可展开浮层，并显示生效过滤器数量', () => {
+    setupCommits();
+    createPanel();
+
+    const filtersBtn = toolbarBtn('btn-filters');
+    const popover = container.querySelector('[data-role="filter-popover"]') as HTMLElement;
+    expect(filtersBtn).toBeTruthy();
+    expect(popover).toBeTruthy();
+    expect(popover.hidden).toBe(true);
+
+    filtersBtn.click();
+    expect(popover.hidden).toBe(false);
+    expect(filtersBtn.getAttribute('aria-expanded')).toBe('true');
+
+    filtersBtn.click();
+    expect(popover.hidden).toBe(true);
+    expect(filtersBtn.getAttribute('aria-expanded')).toBe('false');
+
+    setState(s => {
+      s.logBranch = 'dev';
+      s.filterAuthor = '张三';
+    });
+    const badge = filtersBtn.querySelector('[data-role="filter-count"]') as HTMLElement;
+    expect(badge.hidden).toBe(false);
+    expect(badge.textContent).toBe('2');
   });
 
   it('点击路径▾应展示全部/分隔线/选择文件夹/编辑路径结构（空过滤时全部勾选）', () => {
