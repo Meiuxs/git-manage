@@ -16,7 +16,44 @@
 - **Akıllı filtreleme**: Büyük/küçük harf, düzenli ifade, dal, yazar, tarih ve yolu birleştirerek filtreleyin; yollar IDEA tarzı ağaçta çoklu seçimi destekler
 - **Çok dilli arayüz**: Çince, İngilizce, Japonca, Korece, Almanca, Fransızca dahil 12 dil yerleşik. Arayüz metinleri ve tarih biçimleri sistem diline otomatik uyar; ayrıntılar için [i18n notları](packages/openchamber/I18N.md)
 
-![Panel ekran görüntüsü](docs/images/panel.png)
+![Sayfa ekran görüntüsü](docs/images/panel.png)
+
+## Kurulum
+
+OpenChamber'da **Ayarlar → Uzantılar** bölümünden kurun; üç yöntem desteklenir. Kurulumdan sonra Git Manager'ı sol kenar çubuğundaki **Sayfalar** bölümünden açın (tam ekran bir sayfadır ve sağdaki bağlam panelini kullanmaz). İlk kullanımdan önce aynı sayfada uzantının yerel servisini onaylayın — uzantı git komutlarını bunun üzerinden çalıştırır; onaylanana kadar sayfa “yerel servis etkin değil” gösterir.
+
+### 1. ZIP'ten kurulum
+
+İlgili `git-manager-<version>.zip` dosyasını indirin ([Releases](https://github.com/Meiuxs/git-manage/releases) sayfasına bakın) ve ayarlarda seçin ya da kurulum alanına sürükleyin.
+
+### 2. Klasörden kurulum
+
+Yerel geliştirme içindir: önce geliştirme modunda derleme izleyicisini başlatın, kod değişiklikleri paketi otomatik olarak yeniden derler.
+
+```sh
+pnpm install
+pnpm dev        # kaynak değişikliklerini izler ve packages/openchamber/dist altına yazar
+```
+
+Kurulum sırasında `packages/openchamber` klasörünü seçin. Ana makine yalnızca `dist/` altındaki derlenmiş dosyaları yükler; kaynak dalında bunlar olmadığı için geçersiz bildirim olarak reddedilir.
+
+Yalnızca bir kez derlemek için (izleyici olmadan):
+
+```sh
+pnpm build
+```
+
+### 3. Git URL'sinden kurulum
+
+Depo adresini girin; ana makine sığ bir klon yapıp kurar (depoda derlenmiş dosyalar da bulunmalıdır):
+
+```
+https://github.com/Meiuxs/git-manage.git#release
+```
+
+`#release`, sürüm iş akışının oluşturduğu daldır; yalnızca `package.json` ve `dist/` içerir.
+
+> Not: uzantının sayfası ve servisi derleme çıktısıdır ve kaynak dallarına işlenmez; bu nedenle kaynak dalı doğrudan kurulamaz. Sürümler yalnızca `main` üzerinden üretilir; `dev` geliştirme dalıdır ve özellik dalları yayımlanmaz.
 
 ## Yol haritası
 

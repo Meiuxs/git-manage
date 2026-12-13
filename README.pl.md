@@ -16,7 +16,44 @@ Wieloplatformowe graficzne narzędzie do zarządzania Git, udostępniane jako ro
 - **Inteligentne filtrowanie**: Łączenie filtrów według wielkości liter, wyrażenia regularnego, gałęzi, autora, daty i ścieżki; ścieżki obsługują wielokrotny wybór w drzewie w stylu IDEA
 - **Wielojęzyczny interfejs**: 12 wbudowanych języków, m.in. chiński, angielski, japoński, koreański, niemiecki i francuski; teksty i formaty dat automatycznie dostosowują się do języka systemu, zobacz [uwagi o i18n](packages/openchamber/I18N.md)
 
-![Zrzut panelu](docs/images/panel.png)
+![Zrzut strony](docs/images/panel.png)
+
+## Instalacja
+
+Zainstaluj w OpenChamber przez **Ustawienia → Rozszerzenia**; obsługiwane są trzy sposoby. Po instalacji otwórz Git Manager w sekcji **Strony** lewego paska bocznego (to strona pełnoekranowa, nie zajmuje prawego panelu kontekstu). Przed pierwszym użyciem zatwierdź lokalną usługę rozszerzenia na tej samej stronie — rozszerzenie wykonuje przez nią polecenia git; do czasu zatwierdzenia strona pokazuje „lokalna usługa nie jest włączona”.
+
+### 1. Z pliku ZIP
+
+Pobierz odpowiedni `git-manager-<version>.zip` (zobacz [Releases](https://github.com/Meiuxs/git-manage/releases)) i wybierz go w ustawieniach albo przeciągnij na obszar instalacji.
+
+### 2. Z folderu
+
+Dla lokalnego rozwoju: najpierw uruchom obserwator budowania, aby zmiany przebudowywały pakiet.
+
+```sh
+pnpm install
+pnpm dev        # obserwuje zmiany i zapisuje do packages/openchamber/dist
+```
+
+Podczas instalacji wybierz folder `packages/openchamber`. Host ładuje tylko zbudowane pliki z `dist/`; gałąź źródeł ich nie zawiera i jest odrzucana jako nieprawidłowy manifest.
+
+Dla jednorazowego budowania (bez obserwatora):
+
+```sh
+pnpm build
+```
+
+### 3. Z adresu URL Git
+
+Wklej adres repozytorium; host sklonuje je płytko i zainstaluje (repozytorium także musi zawierać zbudowane pliki):
+
+```
+https://github.com/Meiuxs/git-manage.git#release
+```
+
+`#release` to gałąź tworzona przez proces wydania; zawiera tylko `package.json` i `dist/`.
+
+> Uwaga: strona i usługa rozszerzenia są artefaktami budowania i nie są wersjonowane w gałęziach źródeł, więc gałęzi źródeł nie można zainstalować bezpośrednio. Wydania powstają tylko z `main`; `dev` to gałąź rozwojowa, a gałęzie funkcji nie są publikowane.
 
 ## Plany
 

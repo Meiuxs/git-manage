@@ -16,7 +16,44 @@ Una herramienta gráfica de gestión de Git multiplataforma, disponible como ext
 - **Filtrado inteligente**: Combinar filtros por mayúsculas y minúsculas, expresión regular, rama, autor, fecha y ruta; las rutas admiten selección múltiple en árbol al estilo IDEA
 - **Interfaz multilingüe**: 12 idiomas integrados, incluidos chino, inglés, japonés, coreano, alemán y francés; los textos y los formatos de fecha siguen automáticamente el idioma del sistema, ver [notas de i18n](packages/openchamber/I18N.md)
 
-![Captura del panel](docs/images/panel.png)
+![Captura de la página](docs/images/panel.png)
+
+## Instalación
+
+Instálalo desde **Ajustes → Extensiones** de OpenChamber; se admiten tres formas. Una vez instalado, abre Git Manager en la sección **Páginas** de la barra lateral izquierda (es una página a pantalla completa y no ocupa el panel de contexto derecho). Antes del primer uso, aprueba el servicio local de la extensión en esa misma página: la extensión ejecuta git a través de él y, hasta entonces, la página muestra «servicio local no habilitado».
+
+### 1. Desde un ZIP
+
+Descarga el `git-manager-<version>.zip` correspondiente (ver [Releases](https://github.com/Meiuxs/git-manage/releases)) y selecciónalo en los ajustes, o arrástralo a la zona de instalación.
+
+### 2. Desde una carpeta
+
+Para desarrollo local: inicia primero el watcher de compilación para que los cambios reconstruyan el paquete.
+
+```sh
+pnpm install
+pnpm dev        # vigila los cambios y escribe en packages/openchamber/dist
+```
+
+Elige la carpeta `packages/openchamber` al instalar. El host solo carga los archivos compilados en `dist/`; una rama de código fuente no los contiene y se rechaza como manifiesto no válido.
+
+Para una compilación única (sin watcher):
+
+```sh
+pnpm build
+```
+
+### 3. Desde una URL de Git
+
+Pega la URL del repositorio; el host lo clona en superficial y lo instala (el repositorio también debe contener los archivos compilados):
+
+```
+https://github.com/Meiuxs/git-manage.git#release
+```
+
+`#release` es la rama que genera el flujo de publicación; solo contiene `package.json` y `dist/`.
+
+> Nota: la página y el servicio de la extensión son artefactos de compilación y no se versionan en las ramas de código fuente, así que una rama de código fuente no se puede instalar directamente. Las versiones solo se generan desde `main`; `dev` es la rama de desarrollo y las ramas de funcionalidad no se publican.
 
 ## Hoja de ruta
 

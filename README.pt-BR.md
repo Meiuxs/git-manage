@@ -16,7 +16,44 @@ Uma ferramenta gráfica de gerenciamento de Git multiplataforma, disponível com
 - **Filtragem inteligente**: Combine filtros por maiúsculas/minúsculas, expressão regular, branch, autor, data e caminho; caminhos aceitam seleção múltipla em árvore no estilo IDEA
 - **Interface multilíngue**: 12 idiomas embutidos, incluindo chinês, inglês, japonês, coreano, alemão e francês; textos e formatos de data seguem automaticamente o idioma do sistema, veja as [notas de i18n](packages/openchamber/I18N.md)
 
-![Captura do painel](docs/images/panel.png)
+![Captura da página](docs/images/panel.png)
+
+## Instalação
+
+Instale em **Configurações → Extensões** do OpenChamber; há três formas. Depois de instalar, abra o Git Manager na seção **Páginas** da barra lateral esquerda (é uma página em tela cheia e não ocupa o painel de contexto à direita). Antes do primeiro uso, aprove o serviço local da extensão nessa mesma página — a extensão executa git por meio dele; até a aprovação, a página mostra “serviço local não habilitado”.
+
+### 1. Por ZIP
+
+Baixe o `git-manager-<version>.zip` correspondente (veja [Releases](https://github.com/Meiuxs/git-manage/releases)) e selecione-o nas configurações, ou arraste-o para a área de instalação.
+
+### 2. Por pasta
+
+Para desenvolvimento local: inicie primeiro o watcher de build para que as alterações reconstruam o pacote.
+
+```sh
+pnpm install
+pnpm dev        # observa alterações e grava em packages/openchamber/dist
+```
+
+Escolha a pasta `packages/openchamber` ao instalar. O host carrega apenas os arquivos compilados em `dist/`; um branch de código-fonte não os contém e é recusado como manifesto inválido.
+
+Para uma compilação única (sem watcher):
+
+```sh
+pnpm build
+```
+
+### 3. Por URL do Git
+
+Cole a URL do repositório; o host faz um clone raso e instala (o repositório também precisa conter os arquivos compilados):
+
+```
+https://github.com/Meiuxs/git-manage.git#release
+```
+
+`#release` é o branch gerado pelo fluxo de release; contém apenas `package.json` e `dist/`.
+
+> Observação: a página e o serviço da extensão são artefatos de build e não são versionados nos branches de código-fonte, então um branch de código-fonte não pode ser instalado diretamente. As releases saem apenas de `main`; `dev` é o branch de desenvolvimento e branches de funcionalidade não são publicados.
 
 ## Roadmap
 

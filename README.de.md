@@ -16,7 +16,44 @@ Eine plattformübergreifende, grafische Git-Verwaltung, verfügbar als [OpenCham
 - **Intelligentes Filtern**: Groß-/Kleinschreibung, Regex, Branch, Autor, Datum und Pfad als kombinierbare Filter; Pfade unterstützen Mehrfachauswahl im IDEA-Stil
 - **Mehrsprachige Oberfläche**: 12 eingebaute Sprachen, darunter Chinesisch, Englisch, Japanisch, Koreanisch, Deutsch und Französisch; Oberflächentexte und Datumsformate folgen automatisch der Systemsprache, siehe [i18n-Hinweise](packages/openchamber/I18N.md)
 
-![Panel-Screenshot](docs/images/panel.png)
+![Seiten-Screenshot](docs/images/panel.png)
+
+## Installation
+
+In OpenChamber unter **Einstellungen → Erweiterungen** installieren; drei Wege werden unterstützt. Nach der Installation Git Manager im Bereich **Seiten** der linken Seitenleiste öffnen (es ist eine ganzseitige Seite und belegt nicht das Kontextfenster rechts). Vor der ersten Nutzung den lokalen Dienst der Erweiterung auf derselben Seite genehmigen — die Erweiterung führt darüber git-Befehle aus; ohne Freigabe zeigt die Seite „Lokaler Dienst nicht aktiviert“.
+
+### 1. Aus einer ZIP-Datei
+
+Die passende `git-manager-<version>.zip` herunterladen (siehe [Releases](https://github.com/Meiuxs/git-manage/releases)) und in den Einstellungen auswählen oder in den Installationsbereich ziehen.
+
+### 2. Aus einem Ordner
+
+Für die lokale Entwicklung: zuerst den Build-Watcher starten, damit Änderungen das Bundle neu bauen.
+
+```sh
+pnpm install
+pnpm dev        # beobachtet Quelländerungen und schreibt nach packages/openchamber/dist
+```
+
+Beim Installieren den Ordner `packages/openchamber` auswählen. Der Host lädt nur gebaute Dateien unter `dist/`; ein Quellbranch enthält keine und wird als ungültiges Manifest abgelehnt.
+
+Für einen einmaligen Build (ohne Watcher):
+
+```sh
+pnpm build
+```
+
+### 3. Aus einer Git-URL
+
+Die Repository-URL einfügen; der Host klont sie flach und installiert (das Repository muss ebenfalls die gebauten Dateien enthalten):
+
+```
+https://github.com/Meiuxs/git-manage.git#release
+```
+
+`#release` ist der Branch, den der Release-Workflow erzeugt; er enthält nur `package.json` und `dist/`.
+
+> Hinweis: Seite und Dienst der Erweiterung sind Build-Artefakte und werden nicht in Quellbranches eingecheckt; ein Quellbranch lässt sich daher nicht direkt installieren. Releases entstehen nur aus `main`; `dev` ist der Entwicklungsbranch, Feature-Branches werden nicht veröffentlicht.
 
 ## Roadmap
 

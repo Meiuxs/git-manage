@@ -18,6 +18,43 @@ A cross-platform graphical Git management tool, delivered as an [OpenChamber](ht
 
 ![Git Manager page screenshot](docs/images/panel.png)
 
+## Installation
+
+Install from **Settings → Extensions** in OpenChamber; three ways are supported. Once installed, open Git Manager from the **Pages** section of the left sidebar (it is a full-screen page and does not use the right-side context panel). Before first use, approve the extension's local service on the same page — the extension runs git through it, and the page shows "local service is not enabled" until you do.
+
+### 1. From a ZIP
+
+Download the matching `git-manager-<version>.zip` (see [Releases](https://github.com/Meiuxs/git-manage/releases)) and pick it in Settings, or drop it onto the install area.
+
+### 2. From a folder
+
+For local development: start the build watcher first so code changes rebuild the bundle.
+
+```sh
+pnpm install
+pnpm dev        # watches source changes and writes packages/openchamber/dist
+```
+
+Pick the `packages/openchamber` folder when installing. The host loads only built files under `dist/`; a source branch has none and is rejected as an invalid manifest.
+
+For a one-off build (no watcher):
+
+```sh
+pnpm build
+```
+
+### 3. From a Git URL
+
+Paste the repository URL; the host shallow-clones it and installs (the repository must contain the built files too):
+
+```
+https://github.com/Meiuxs/git-manage.git#release
+```
+
+`#release` is the branch the release workflow produces; it contains only `package.json` and `dist/`.
+
+> Note: the extension's page and service are build artifacts and are not committed to source branches, so a source branch cannot be installed directly. Releases are produced from `main` only; `dev` is the development branch, and feature branches are not released.
+
 ## Roadmap
 
 - Free professional Git visualization from any single editor — a comfortable branch and commit experience in every environment

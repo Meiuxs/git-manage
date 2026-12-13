@@ -16,7 +16,44 @@
 - **智慧過濾**：大小寫、正則、分支、作者、日期、路徑等多條件組合過濾，路徑支援 IDEA 風格的樹狀多選
 - **多語言介面**：內建 12 種語言，涵蓋中文、英語、日語、韓語、德語、法語等主流語種，介面文案與日期格式會隨系統語言自動切換，詳見 [多語言說明](packages/openchamber/I18N.md)
 
-![面板截圖](docs/images/panel.png)
+![頁面截圖](docs/images/panel.png)
+
+## 安裝
+
+在 OpenChamber 的 **設定 → 擴充功能** 中安裝，支援三種方式。安裝完成後，在左側欄的**頁面**分區開啟 Git Manager（它是全螢幕頁面，不佔用右側內容面板）；首次使用前需要在同一頁面核准擴充功能的本機服務，擴充功能透過它執行 git 指令；未核准時頁面會提示「本機服務未啟用」。
+
+### 1. 從 ZIP 安裝
+
+下載對應版本的 `git-manager-<version>.zip`（見 [Releases](https://github.com/Meiuxs/git-manage/releases)），在設定中選擇該 zip 檔，或直接拖入安裝區域。
+
+### 2. 從資料夾安裝
+
+適用於本機開發：先用開發模式啟動建置監聽，程式碼變更會自動重建產物。
+
+```sh
+pnpm install
+pnpm dev        # 監聽原始碼變化，自動輸出到 packages/openchamber/dist
+```
+
+安裝時選擇 `packages/openchamber` 目錄。宿主只載入 `dist/` 下已建置的檔案，原始碼分支沒有這些產物，安裝會被視為清單無效而拒絕。
+
+若只需一次性建置（不監聽）：
+
+```sh
+pnpm build
+```
+
+### 3. 從 Git URL 安裝
+
+直接填入倉庫位址，宿主會淺層複製後再安裝（同樣要求倉庫中已包含建置產物）：
+
+```
+https://github.com/Meiuxs/git-manage.git#release
+```
+
+`#release` 是發布流程產生的分支，只包含 `package.json` 與 `dist/`。
+
+> 說明：擴充功能的頁面與服務為封裝後的產物，不隨原始碼分支提交，因此原始碼分支無法直接安裝。發布僅從主分支（`main`）產出；`dev` 為開發測試分支，功能分支不發布。
 
 ## 未來規劃
 
