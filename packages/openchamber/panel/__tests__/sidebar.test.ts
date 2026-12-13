@@ -248,7 +248,8 @@ describe('sidebar', () => {
     expect(svgSignature(updateSvg!.outerHTML)).toEqual(
       svgSignature(getIcon('updateSelected').value)
     );
-    expect(updateSvg!.outerHTML).toContain('#6E6E6E');
+    // 图标颜色继承当前文本色，跟随宿主主题
+    expect(updateSvg!.outerHTML).toContain('currentColor');
 
     // compare 按钮：双向箭头字形（与当前分支比较）
     const compareSvg = btn('compare').querySelector('svg');

@@ -297,6 +297,7 @@ export function createSidebar(
       : (state.selectedBranch ? [state.selectedBranch.name] : []);
     const allFavorited = selected.length > 0 && selected.every(name => state.favorites.has(name));
     btn.innerHTML = (allFavorited ? getIcon('favorite') : getIcon('favoriteOutline')).value;
+    btn.dataset.favorite = allFavorited ? 'true' : 'false';
     // 图标随状态切换，禁用态还原时也要用当前图标
     btn.dataset.baseSvg = btn.innerHTML;
   };

@@ -182,10 +182,13 @@ async function main() {
     process.exit(1);
   }
 
-  // 校验 manifest 引用的入口确实存在
+  // 校验 manifest 引用的入口确实存在（可见区域可能是全屏页面，不再固定为 panel.entry）
+  const pageEntry = typeof pkg.openchamber?.contributes?.page === 'object'
+    ? pkg.openchamber.contributes.page?.entry
+    : undefined;
   const panelEntry = pkg.openchamber?.contributes?.panel?.entry;
   const serviceEntry = pkg.openchamber?.contributes?.service?.entry;
-  for (const entry of [panelEntry, serviceEntry].filter(Boolean)) {
+  for (const entry of [panelEntry, pageEntry, serviceEntry].filter(Boolean)) {
     try {
       await fs.access(path.join(PKG_ROOT, entry));
     } catch {

@@ -1,0 +1,60 @@
+import { describe, it, expect } from 'vitest';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const PKG_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const pkg = JSON.parse(readFileSync(path.join(PKG_ROOT, 'package.json'), 'utf8')) as {
+  openchamber: {
+    apiVersion: number;
+    engines: { openchamber: string };
+    contributes: {
+      panel: { id: string; name: string; icon: string; entry?: string };
+      page?: { entry: string; title?: string };
+      service?: { entry: string };
+    };
+  };
+};
+
+describe('扩展清单：全屏页面', () => {
+  it('界面由全屏页面提供，不再挂侧栏面板', () => {
+    const { panel, page } = pkg.openchamber.contributes;
+    // 没有 panel.entry 才不会在上下文栏里出现图标与面板
+    expect(panel.entry).toBeUndefined();
+    expect(page?.entry).toBe('dist/panel/index.html');
+    // 页面标题显示在左侧栏的页面分区
+    expect(page?.title).toBe('Git Manager');
+    // 身份信息仍保留（设置页、审批卡片使用）
+    expect(panel.id).toBe('git-manager');
+    expect(panel.icon).toBe('git-branch');
+  });
+
+  it('页面入口是构建产物里的 HTML，脚本已构建', () => {
+    const pageEntry = pkg.openchamber.contributes.page?.entry;
+    expect(pageEntry).toBeTruthy();
+    const htmlPath = path.join(PKG_ROOT, pageEntry!);
+    expect(existsSync(htmlPath)).toBe(true);
+
+    const html = readFileSync(htmlPath, 'utf8');
+    expect(html).toContain('<script src="main.js"></script>');
+    expect(existsSync(path.join(path.dirname(htmlPath), 'main.js'))).toBe(true);
+    // 主题样式表随包分发（旧版 zip 缺失它，导致面板不跟随宿主主题）
+    expect(html).toContain('href="styles.css"');
+    expect(existsSync(path.join(path.dirname(htmlPath), 'styles.css'))).toBe(true);
+  });
+
+  it('服务入口仍由清单声明并已构建', () => {
+    const serviceEntry = pkg.openchamber.contributes.service?.entry;
+    expect(serviceEntry).toBe('dist/service/main.js');
+    expect(existsSync(path.join(PKG_ROOT, serviceEntry!))).toBe(true);
+  });
+
+  it('engines 覆盖「仅页面扩展」的起始版本 2.7.1', () => {
+    const minimum = pkg.openchamber.engines.openchamber.replace(/^>=\s*/, '');
+    const [major, minor, patch] = minimum.split('.').map(Number);
+    const atLeast = major > 2
+      || (major === 2 && minor > 7)
+      || (major === 2 && minor === 7 && patch >= 1);
+    expect(atLeast).toBe(true);
+  });
+});

@@ -16,7 +16,7 @@ A cross-platform graphical Git management tool, delivered as an [OpenChamber](ht
 - **Smart filtering**: Combine filters by case sensitivity, regex, branch, author, date, and path; paths support IDEA-style tree multi-select
 - **Multilingual UI**: 12 built-in languages covering Chinese, English, Japanese, Korean, German, French, and more. UI text and date formats follow the system language automatically — see [i18n notes](packages/openchamber/I18N.md)
 
-![Panel screenshot](docs/images/panel.png)
+![Git Manager page screenshot](docs/images/panel.png)
 
 ## Roadmap
 

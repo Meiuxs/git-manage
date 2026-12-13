@@ -1,0 +1,53 @@
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const CSS_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../styles.css');
+const css = readFileSync(CSS_PATH, 'utf8');
+
+// 宿主注入的主题变量与回退值集中在文件头部的 token 块；组件规则在其后
+const RULES = css.slice(css.indexOf('/* 根容器默认应用主题背景/前景/字体 */'));
+
+describe('面板样式：跟随 OpenChamber 主题', () => {
+  it('字号使用 rem 变量，跟随宿主的界面字号', () => {
+    expect(css).not.toMatch(/font-size:\s*\d+px/);
+    expect(css).toContain('font-size: var(--gm-text-sm)');
+    expect(css).toContain('--gm-text-lg: 0.875rem');
+  });
+
+  it('颜色语义层映射宿主 --oc-* 变量', () => {
+    expect(css).toContain('--gm-bg: var(--oc-bg');
+    expect(css).toContain('--gm-fg: var(--oc-fg');
+    expect(css).toContain('--gm-selection: var(--oc-selection');
+    expect(css).toContain('--gm-radius: var(--oc-radius');
+  });
+
+  it('深色回退跟随宿主 data-oc-theme，而不是只看系统偏好', () => {
+    expect(css).toContain(':root[data-oc-theme="dark"]');
+    // 宿主缺失 data-oc-theme 时才退回系统偏好
+    expect(css).toMatch(/:root:not\(\[data-oc-theme\]\)/);
+  });
+
+  it('浮层使用玻璃表面与只动 opacity/transform 的入场动效', () => {
+    expect(css).toContain('--gm-popup-bg');
+    expect(css).toContain('--gm-popup-shadow');
+    expect(css).toContain('gm-popup-in');
+    expect(css).toMatch(/@keyframes gm-popup-in \{[^}]*opacity[^}]*transform/);
+    expect(css).toMatch(/prefers-reduced-motion: reduce/);
+  });
+
+  it('组件规则不写死十六进制颜色（回退值只允许出现在 token 块）', () => {
+    const offenders = RULES.match(/#[0-9a-fA-F]{3,8}\b/g) ?? [];
+    expect(offenders).toEqual([]);
+  });
+
+  it('布局面靠色阶与半像素线分层，不堆 1px 边框', () => {
+    // 列表行不再逐行画边框
+    expect(css).toMatch(/\.gm-commit-row \{[^}]*border-bottom: none/);
+    // 分区线使用 hairline 变量
+    expect(css).toContain('border-bottom: 1px solid var(--gm-hairline)');
+    // 控件使用半像素描边
+    expect(css).toContain('--gm-edge: inset 0 0 0 0.5px');
+  });
+});

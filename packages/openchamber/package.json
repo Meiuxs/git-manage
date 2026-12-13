@@ -15,14 +15,17 @@
   "openchamber": {
     "apiVersion": 1,
     "engines": {
-      "openchamber": ">=2.5.1"
+      "openchamber": ">=2.7.1"
     },
     "contributes": {
       "panel": {
         "id": "git-manager",
         "name": "Git Manager",
-        "icon": "git-branch",
-        "entry": "dist/panel/index.html"
+        "icon": "git-branch"
+      },
+      "page": {
+        "entry": "dist/panel/index.html",
+        "title": "Git Manager"
       },
       "service": {
         "entry": "dist/service/main.js",
@@ -36,7 +39,7 @@
     }
   },
   "dependencies": {
-    "@openchamber/sdk": "^2.5.1"
+    "@openchamber/sdk": "^2.10.0"
   },
   "devDependencies": {
     "esbuild": "^0.28.2"

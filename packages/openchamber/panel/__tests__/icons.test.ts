@@ -44,6 +44,13 @@ describe('icons', () => {
         expect(icon.svg).toContain('viewBox=');
       }
     });
+
+    it('图标颜色继承 currentColor，不写死十六进制色值', () => {
+      for (const [name, icon] of Object.entries(ICONS)) {
+        expect(icon.svg, `${name} 不应硬编码颜色`).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+        expect(icon.svg).toContain('currentColor');
+      }
+    });
   });
 
   describe('getIcon', () => {
