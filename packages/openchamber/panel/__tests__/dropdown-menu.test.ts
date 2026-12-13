@@ -348,6 +348,33 @@ describe('dropdown-menu', () => {
       expect(document.getElementById(MENU_ID)).toBeNull();
     });
 
+    it('键盘 ↑/↓、Ctrl+N/P 移动高亮，Home/End 跳转，Enter 选择', () => {
+      const anchor = createAnchor('anchor-keyboard');
+      const onSelect = vi.fn();
+      showDropdownMenu(anchor, createItems(), onSelect);
+      const menu = getMenu();
+      const activeId = () => menu.querySelector('.gm-menu-active')?.getAttribute('data-id') ?? null;
+      const press = (key: string, init: KeyboardEventInit = {}) =>
+        document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, ...init }));
+
+      press('ArrowDown');
+      expect(activeId()).toBe('main');
+      press('ArrowDown');
+      expect(activeId()).toBe('dev');
+      press('n', { ctrlKey: true });
+      expect(activeId()).toBe('all');
+      press('p', { ctrlKey: true });
+      expect(activeId()).toBe('dev');
+      press('Home');
+      expect(activeId()).toBe('main');
+      press('End');
+      expect(activeId()).toBe('all');
+
+      press('Enter');
+      expect(onSelect).toHaveBeenCalledWith('all');
+      expect(document.getElementById(MENU_ID)).toBeNull();
+    });
+
     it('返回的关闭函数应幂等：重复调用不抛错且不重复移除元素', () => {
       const anchor = createAnchor('anchor-close');
       const close = showDropdownMenu(anchor, createItems(), vi.fn());

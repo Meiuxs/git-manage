@@ -6,6 +6,7 @@
 
 import { getState, setState, PanelState } from '../state';
 import { t } from '../i18n';
+import { bindMenuKeyboard } from './menu-keyboard';
 
 /** displaySettings 可切换的字段键 */
 type DisplaySettingKey = keyof PanelState['displaySettings'];
@@ -37,6 +38,8 @@ const SETTINGS_ITEMS: readonly SettingsItem[] = [
 
 /** 当前生效的外部点击关闭监听（保证同时只挂一个） */
 let closeHandler: ((ev: MouseEvent) => void) | null = null;
+/** 当前菜单的键盘导航清理函数 */
+let disposeKeyboard: (() => void) | null = null;
 
 /** 移除外部点击关闭监听 */
 function removeCloseHandler(): void {
@@ -47,6 +50,8 @@ function removeCloseHandler(): void {
 
 /** 隐藏显示设置菜单（无菜单时安全） */
 export function hideSettingsMenu(): void {
+  disposeKeyboard?.();
+  disposeKeyboard = null;
   removeCloseHandler();
   const existing = document.getElementById('git-settings-menu');
   if (existing) existing.remove();
@@ -123,6 +128,12 @@ export function showSettingsMenu(e: MouseEvent): void {
 
   syncChecks(menu);
   document.body.appendChild(menu);
+
+  disposeKeyboard = bindMenuKeyboard({
+    container: menu,
+    itemSelector: '.gm-settings-item',
+    onClose: hideSettingsMenu,
+  });
 
   // 悬停高亮（仅开关项，标题与分隔线不响应）
   menu.addEventListener('mouseenter', (ev) => {

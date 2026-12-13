@@ -7,6 +7,7 @@ import { html } from '../html';
 import { FileDiff } from '../state';
 import { t } from '../i18n';
 import { ServiceClient } from '../service';
+import { bindMenuKeyboard } from './menu-keyboard';
 
 /** 菜单项类型 */
 interface MenuItem {
@@ -21,7 +22,11 @@ interface MenuSeparator {
 }
 
 /** 隐藏文件右键菜单 */
+let disposeKeyboard: (() => void) | null = null;
+
 export function hideFileContextMenu(): void {
+  disposeKeyboard?.();
+  disposeKeyboard = null;
   const existing = document.getElementById('git-file-context-menu');
   if (existing) existing.remove();
 }
@@ -162,6 +167,12 @@ export function showFileContextMenu(
   });
 
   document.body.appendChild(menu);
+
+  disposeKeyboard = bindMenuKeyboard({
+    container: menu,
+    itemSelector: '.gm-filectx-item',
+    onClose: hideFileContextMenu,
+  });
 
   const closeHandler = (ev: MouseEvent) => {
     if (!menu.contains(ev.target as Node)) {

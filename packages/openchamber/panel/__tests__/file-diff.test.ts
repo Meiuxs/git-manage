@@ -5,7 +5,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { createFileDiffPanel } from '../components/file-diff';
 import { setState, createInitialState, stateManager } from '../state';
-import type { FileDiff } from '../state';
+import type { FileDiff, DiffLine } from '../state';
 import type { ServiceClient } from '../service';
 import {
   expectThemedClass,
@@ -296,6 +296,55 @@ describe('file-diff', () => {
 
       resizer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
       expect(parseFloat(list.style.flexBasis)).toBe(34);
+    });
+
+    it('长段未变更行折叠为展开入口，点击后按需展开', () => {
+      const { container } = createPanel();
+      const lines: DiffLine[] = [{ type: 'add', content: 'start', newLine: 1 }];
+      for (let i = 0; i < 20; i += 1) {
+        lines.push({ type: 'context', content: `ctx ${i}`, oldLine: i + 1, newLine: i + 2 });
+      }
+      lines.push({ type: 'add', content: 'end', newLine: 22 });
+      setState(s => {
+        s.diffs = [{ path: 'src/long.ts', additions: 2, deletions: 0, lines }];
+      });
+
+      (getListContainer(container).querySelector('[data-path="src/long.ts"]') as HTMLElement).click();
+      const content = getPreviewContainer(container).children[1] as HTMLElement;
+      const gap = content.querySelector('.gm-diff-gap') as HTMLElement;
+      expect(gap).not.toBeNull();
+      expect(gap.textContent).toContain('14');
+
+      const before = content.children.length;
+      gap.click();
+      expect(content.querySelector('.gm-diff-gap')).toBeNull();
+      expect(content.children.length).toBe(before - 1 + 14);
+    });
+
+    it('文件列表支持 ↑/↓/Home/End 键盘选择并同步预览', () => {
+      const { container } = createPanel();
+      setState(s => {
+        s.diffs = sampleDiffs;
+      });
+      const list = getListContainer(container);
+      const preview = () => getPreviewContainer(container).textContent ?? '';
+      const selected = (path: string) =>
+        list.querySelector(`[data-path="${path}"]`)?.getAttribute('aria-selected');
+      const press = (key: string) => list.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+
+      press('ArrowDown');
+      expect(preview()).toContain('src/app.ts');
+      expect(selected('src/app.ts')).toBe('true');
+
+      press('ArrowDown');
+      expect(preview()).toContain('src/util.new.ts');
+      expect(selected('src/app.ts')).toBe('false');
+
+      press('Home');
+      expect(preview()).toContain('src/app.ts');
+
+      press('End');
+      expect(preview()).toContain('src/util.new.ts');
     });
 
     it('diffs 再次变化时预览应该重置回空态', () => {
