@@ -234,7 +234,7 @@ export function createBranchPanel(
     // HEAD(当前分支)：独立分组，点击即把提交列表过滤到当前分支提交
     if (current.length > 0) {
       groupsHost.appendChild(
-        createGroup(t('branch.groupHead'), current, expandedGroups.has(t('branch.groupHead')), 'currentBranch')
+        createGroup(t('branch.groupHead'), current, expandedGroups.has(t('branch.groupHead')))
       );
     }
 
@@ -248,7 +248,7 @@ export function createBranchPanel(
     // 远程分支
     if (remote.length > 0) {
       groupsHost.appendChild(
-        createGroup(t('branch.groupRemote'), remote, expandedGroups.has(t('branch.groupRemote')), 'remote')
+        createGroup(t('branch.groupRemote'), remote, expandedGroups.has(t('branch.groupRemote')))
       );
     }
   };
@@ -349,7 +349,7 @@ export function createBranchPanel(
     const groupEl = html`
       <div class="gm-branch-group">
         <div data-group="${title}" class="gm-branch-group-header" aria-expanded="${isExpanded ? 'true' : 'false'}">
-          ${treeCaret(isExpanded)}<span class="gm-group-icon">${getIcon('localBranch')}</span>${title}
+          ${treeCaret(isExpanded)}${title}
         </div>
       </div>
     `;
@@ -373,7 +373,7 @@ export function createBranchPanel(
           if (folderExpanded) {
             for (const branch of branches) {
               const branchItem = createBranchItem(branch);
-              branchItem.style.paddingLeft = '44px';
+              branchItem.style.paddingLeft = '76px';
               folderEl.appendChild(branchItem);
             }
           }
@@ -391,14 +391,13 @@ export function createBranchPanel(
    * @param title 分组标题
    * @param branches 分支列表
    * @param expanded 是否展开
-   * @param icon 分组图标名
    * @returns 分组元素
    */
-  function createGroup(title: string, branches: Branch[], expanded: boolean, icon = 'branchIcon'): HTMLElement {
+  function createGroup(title: string, branches: Branch[], expanded: boolean): HTMLElement {
     const group = html`
       <div class="gm-branch-group">
         <div data-group="${title}" class="gm-branch-group-header" aria-expanded="${expanded ? 'true' : 'false'}">
-          ${treeCaret(expanded)}<span class="gm-group-icon">${getIcon(icon)}</span>${title}
+          ${treeCaret(expanded)}${title}
         </div>
       </div>
     `;

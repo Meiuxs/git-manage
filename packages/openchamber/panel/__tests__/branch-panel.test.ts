@@ -783,7 +783,7 @@ describe('branch-panel', () => {
     groupHeader('feature').click();
     expect(groupHeader('feature').getAttribute('aria-expanded')).toBe('true');
     expect(branchItem('feature/login')).toBeTruthy();
-    expect(branchItem('feature/login').style.paddingLeft).toBe('44px');
+    expect(branchItem('feature/login').style.paddingLeft).toBe('76px');
 
     // 再次折叠：箭头回到朝右
     groupHeader('feature').click();
@@ -1046,7 +1046,7 @@ describe('branch-panel', () => {
     ]);
 
     expect(branchItem('a/b/c')).toBeTruthy();
-    expect(branchItem('a/b/c').style.paddingLeft).toBe('44px');
+    expect(branchItem('a/b/c').style.paddingLeft).toBe('76px');
   });
 
   it('expandAll 后再点击单个分组只应折叠该分组，其余分组保持展开', () => {
@@ -1135,7 +1135,7 @@ describe('branch-panel', () => {
     groupHeader('feat').click();
     expect(branchItem('feat/x')).toBeTruthy();
     expect(branchItem('feat/y')).toBeTruthy();
-    expect(branchItem('feat/x').style.paddingLeft).toBe('44px');
+    expect(branchItem('feat/x').style.paddingLeft).toBe('76px');
     // 展开文件夹不影响根分支渲染
     expect(branchItem('root-a')).toBeTruthy();
   });

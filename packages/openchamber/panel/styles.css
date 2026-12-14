@@ -429,7 +429,7 @@
 
 /* 文件夹分组容器（带缩进） */
 .gm-branch-folder {
-  margin-left: 14px;
+  margin-left: 30px;
 }
 
 /* 文件夹分组标题行 */
@@ -448,7 +448,7 @@
 .gm-branch-item {
   display: flex;
   align-items: center;
-  padding: 5px 10px 5px 26px;
+  padding: 5px 10px 5px 44px;
   cursor: pointer;
   font-size: var(--gm-text-sm);
   transition: background-color 120ms ease-out;
@@ -2605,7 +2605,7 @@ body.gm-resizing-v {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 10px 5px 26px;
+  padding: 5px 10px 5px 44px;
   font-size: var(--gm-text-sm);
   color: var(--gm-fg);
   cursor: default;
@@ -2648,7 +2648,7 @@ body.gm-resizing-v {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 10px 6px 26px;
+  padding: 6px 10px 6px 44px;
   font-size: var(--gm-text-xs);
   color: var(--gm-subtle);
 }
