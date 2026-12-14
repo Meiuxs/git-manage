@@ -113,6 +113,9 @@ core 其实已经具备大部分原语（`getStatus`、`add`、`unstage`、`disc
 ```ts
 export type WorkspaceSection = 'staged' | 'unstaged';
 
+/** 差异请求的 section：未跟踪文件单独取值（不进 WorkspaceStatus 的数组，仅用于取数） */
+export type WorkspaceDiffSection = WorkspaceSection | 'untracked';
+
 export interface WorkspaceFileEntry {
   path: string;
   /** 重命名/复制前的路径 */
@@ -149,7 +152,7 @@ export interface WorkspaceStatus {
   - 统计：`git diff --numstat -z`（unstaged 中已跟踪文件）与 `git diff --cached --numstat -z`（staged）各一次；`-`（二进制）→ `binary: true`、统计为 0。
   - 未跟踪文件：`additions/deletions` 留空，列表不显示数字；首次打开差异后由面板回填。
   - 分支信息：`git rev-parse --verify --quiet HEAD` 判断 `hasCommits`；`git rev-parse --abbrev-ref --symbolic-full-name @{u}` 取 upstream（失败视为 null）；有 upstream 时用 `git rev-list --left-right --count HEAD...@{u}` 取 ahead/behind；`git remote` 取远程名。
-- `getWorkspaceFileDiff(path, section, options): Promise<FileDiff>`
+- `getWorkspaceFileDiff(path, section: WorkspaceDiffSection, options): Promise<FileDiff>`
   - `unstaged` → `git diff -- <path>`
   - `staged` → `git diff --cached -- <path>`
   - 未跟踪 → 读文件合成「全新增」差异：超过 1 MB 或含 NUL 字节时返回 `lines: []`、`binary`/`truncated` 标记，前端给提示。
@@ -185,7 +188,7 @@ export interface WorkspaceStatus {
 | 路由 | 入参 | 执行 | 返回 |
 | --- | --- | --- | --- |
 | `/git-workspace-status` | `directory` | 同步 | `WorkspaceStatus` |
-| `/git-workspace-diff` | `directory, path, section` | 同步 | `FileDiff` |
+| `/git-workspace-diff` | `directory, path, section（staged\|unstaged\|untracked）` | 同步 | `FileDiff` |
 | `/git-stage` | `directory, paths[]` | 同步，复用 `add` | `{ success, status }` |
 | `/git-unstage` | `directory, paths[]` | 同步，复用 `unstage` | `{ success, status }` |
 | `/git-discard` | `directory, paths[]` | 同步，复用 `discardFiles` | `{ success, status }` |
