@@ -347,6 +347,7 @@ const en: Record<string, string> = {
   'worktree.removeFailed': 'Failed to remove worktree',
   'worktree.title': 'Worktrees',
   'worktree.hint': 'Right-click to manage worktrees',
+  'bottom.resizePanel': 'Resize bottom panel',
 };
 
 /** 简体中文 */
@@ -687,6 +688,7 @@ const zhCN: Record<string, string> = {
   'worktree.removeFailed': '移除 worktree 失败',
   'worktree.title': '工作树',
   'worktree.hint': '右键管理工作树',
+  'bottom.resizePanel': '调整底部面板高度',
 };
 
 /** 繁体中文 */
@@ -1027,6 +1029,7 @@ const zhTW: Record<string, string> = {
   'worktree.removeFailed': '移除 worktree 失敗',
   'worktree.title': '工作樹',
   'worktree.hint': '右鍵管理工作樹',
+  'bottom.resizePanel': '調整底部面板高度',
 };
 
 /** 德语 */
@@ -1367,6 +1370,7 @@ const de: Record<string, string> = {
   'worktree.removeFailed': 'Worktree konnte nicht entfernt werden',
   'worktree.title': 'Worktrees',
   'worktree.hint': 'Rechtsklick zum Verwalten von Worktrees',
+  'bottom.resizePanel': 'Unteres Panel anpassen',
 };
 
 /** 法语 */
@@ -1707,6 +1711,7 @@ const fr: Record<string, string> = {
   'worktree.removeFailed': 'Échec de la suppression du worktree',
   'worktree.title': 'Worktrees',
   'worktree.hint': 'Clic droit pour gérer les worktrees',
+  'bottom.resizePanel': 'Redimensionner le panneau inférieur',
 };
 
 /** 乌克兰语 */
@@ -2047,6 +2052,7 @@ const uk: Record<string, string> = {
   'worktree.removeFailed': 'Не вдалося видалити worktree',
   'worktree.title': 'Робочі дерева',
   'worktree.hint': 'Клацніть правою кнопкою, щоб керувати worktree',
+  'bottom.resizePanel': 'Змінити висоту нижньої панелі',
 };
 
 /** 西班牙语 */
@@ -2387,6 +2393,7 @@ const es: Record<string, string> = {
   'worktree.removeFailed': 'Error al eliminar el worktree',
   'worktree.title': 'Árboles de trabajo',
   'worktree.hint': 'Clic derecho para gestionar los worktrees',
+  'bottom.resizePanel': 'Cambiar la altura del panel inferior',
 };
 
 /** 巴西葡萄牙语 */
@@ -2727,6 +2734,7 @@ const ptBR: Record<string, string> = {
   'worktree.removeFailed': 'Falha ao remover o worktree',
   'worktree.title': 'Árvores de trabalho',
   'worktree.hint': 'Clique com o botão direito para gerenciar worktrees',
+  'bottom.resizePanel': 'Redimensionar painel inferior',
 };
 
 /** 韩语 */
@@ -3067,6 +3075,7 @@ const ko: Record<string, string> = {
   'worktree.removeFailed': 'worktree 제거 실패',
   'worktree.title': '작업 트리',
   'worktree.hint': '마우스 오른쪽 버튼으로 worktree 관리',
+  'bottom.resizePanel': '하단 패널 높이 조정',
 };
 
 /** 波兰语 */
@@ -3407,6 +3416,7 @@ const pl: Record<string, string> = {
   'worktree.removeFailed': 'Nie udało się usunąć worktree',
   'worktree.title': 'Drzewa robocze',
   'worktree.hint': 'Kliknij prawym przyciskiem, aby zarządzać worktree',
+  'bottom.resizePanel': 'Zmień wysokość dolnego panelu',
 };
 
 /** 日语 */
@@ -3747,6 +3757,7 @@ const ja: Record<string, string> = {
   'worktree.removeFailed': 'worktree の削除に失敗しました',
   'worktree.title': 'ワークツリー',
   'worktree.hint': '右クリックでワークツリーを管理',
+  'bottom.resizePanel': '下部パネルの高さを調整',
 };
 
 /** 土耳其语 */
@@ -4087,6 +4098,7 @@ const tr: Record<string, string> = {
   'worktree.removeFailed': 'Worktree kaldırılamadı',
   'worktree.title': 'Çalışma ağaçları',
   'worktree.hint': 'Worktree\'leri yönetmek için sağ tıklayın',
+  'bottom.resizePanel': 'Alt paneli yeniden boyutlandır',
 };
 
 /** 全部语言字典（导出用于测试完整性校验） */

@@ -57,6 +57,8 @@ let activeBottomTab: 'git' | 'console' = 'git';
 let activeDetailTab: 'changes' | 'details' = 'changes';
 /** 右侧详情栏宽度（拖动后本次会话内保持；null 表示使用 CSS 自适应宽度） */
 let detailWidth: number | null = null;
+/** 底部面板高度（拖动后本次会话内保持；null 表示使用 CSS 默认高度） */
+let bottomPanelHeight: number | null = null;
 let directory: string | null = null;
 let rendering = false;
 /** loadData 进行中标志：防止连点刷新等并发触发重复加载 */
@@ -483,12 +485,67 @@ async function render(): Promise<void> {
 
     root.appendChild(mainLayout);
 
-    // 底部区域：可折叠的面板容器 + Tab 栏
-    // 两个页签共用同一容器，切换时重建对应面板
+    // 底部区域：拖动条 + 可折叠的面板容器 + Tab 栏
+    // Worktrees 已移到左栏分支树顶部，底部只保留 Git（收起）与控制台两个页签
+    const bottomResizer = html`
+      <div class="gm-bottom-resizer" role="separator" aria-orientation="horizontal" tabindex="0"
+        aria-label="${t('bottom.resizePanel')}" title="${t('bottom.resizePanel')}"></div>
+    `;
+    root.appendChild(bottomResizer);
+    // 初始为 Git（收起）页签：拖动条不占位
+    bottomResizer.style.display = 'none';
+
     const bottomPanel = html`
       <div data-bottom-panel class="gm-bottom-panel"></div>
     `;
     root.appendChild(bottomPanel);
+
+    /** 底部面板最小高度 */
+    const bottomMinHeight = (): number => 120;
+    /** 底部面板上限：窗口高度的 60%，同时至少给内容区留 320px */
+    const bottomMaxHeight = (): number => Math.max(
+      120,
+      Math.min(window.innerHeight * 0.6, window.innerHeight - 320),
+    );
+    const clampBottomHeight = (height: number): number => Math.min(
+      bottomMaxHeight(),
+      Math.max(bottomMinHeight(), height),
+    );
+    const applyBottomHeight = (): void => {
+      bottomPanel.style.height = bottomPanelHeight === null
+        ? ''
+        : `${clampBottomHeight(bottomPanelHeight)}px`;
+    };
+    applyBottomHeight();
+
+    // 窗口尺寸变化后重新夹取人为设置的高度，避免溢出
+    const onBottomWindowResize = (): void => {
+      if (bottomPanelHeight !== null) bottomPanelHeight = clampBottomHeight(bottomPanelHeight);
+      applyBottomHeight();
+    };
+    window.addEventListener('resize', onBottomWindowResize);
+    disposables.push({ dispose: () => window.removeEventListener('resize', onBottomWindowResize) });
+
+    // 底栏高度拖动：向上拖变高；双击/Home 复位到 CSS 默认；键盘 ↑/↓ 每次 16px
+    let bottomResizeStart = 0;
+    disposables.push(bindResizer(bottomResizer, {
+      axis: 'y',
+      activeClass: 'gm-resizing-v',
+      min: 120,
+      max: bottomMaxHeight,
+      getValue: () => bottomPanelHeight ?? bottomPanel.getBoundingClientRect().height,
+      onStart: () => {
+        bottomResizeStart = bottomPanel.getBoundingClientRect().height;
+      },
+      onDrag: (delta) => {
+        bottomPanelHeight = clampBottomHeight(bottomResizeStart - delta);
+        applyBottomHeight();
+      },
+      onReset: () => {
+        bottomPanelHeight = null;
+        applyBottomHeight();
+      },
+    }));
 
     let bottomHandle: { dispose: () => void } | null = null;
     /** 当前激活的底部页签（模块级，跨重建保留） */
@@ -512,8 +569,11 @@ async function render(): Promise<void> {
 
       if (activeTab === 'git') {
         bottomPanel.style.display = 'none';
+        // 面板收起时拖动条不占位
+        bottomResizer.style.display = 'none';
       } else {
         bottomPanel.style.display = 'block';
+        bottomResizer.style.display = 'block';
         bottomHandle = createConsolePanel(bottomPanel, service, getDir());
       }
       // 由 activeId 驱动 Kit 页签激活态（替代旧的 class 切换）

@@ -1,7 +1,7 @@
 /**
  * 主入口底部页签单元测试（SDK UI Kit mountTabs 接线）
  * 覆盖：底部页签渲染 Git/控制台两项、点击切换 activeId、
- * 点击 Git 收起底部面板、底部面板随页签显隐。
+ * 点击 Git 收起底部面板、底部面板随页签显隐、底栏高度拖动与复位。
  *
  * 说明：main.ts 在模块加载即注册宿主回调并首次渲染，测试通过 mock 宿主/服务
  * 与重型子组件，仅验证底部页签（Kit mountTabs）这一条链路，不触碰业务数据。
@@ -213,4 +213,42 @@ describe('main 底部页签（Kit mountTabs）', () => {
     expect(bottomPanel().style.display).toBe('none');
   });
 
+  it('控制台页签应显示底栏拖动条，拖动改变高度、双击复位', async () => {
+    hostHooks.onDirectory?.('/repo');
+    await flush();
+
+    const resizer = root.querySelector('.gm-bottom-resizer') as HTMLElement;
+    const panel = bottomPanel();
+    // Git 收起态：拖动条不占位
+    expect(resizer.style.display).toBe('none');
+
+    tabById('console').click();
+    await flush();
+    expect(resizer.style.display).toBe('block');
+
+    const originalHeight = window.innerHeight;
+    try {
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 });
+      // jsdom 不做布局，固定面板起始高度便于断言
+      Object.defineProperty(panel, 'getBoundingClientRect', {
+        configurable: true,
+        value: () => ({
+          height: 220, width: 0, top: 0, left: 0, right: 0, bottom: 220, x: 0, y: 0,
+          toJSON: () => ({}),
+        }),
+      });
+
+      resizer.dispatchEvent(new MouseEvent('pointerdown', { button: 0, clientY: 500, bubbles: true }));
+      resizer.dispatchEvent(new MouseEvent('pointermove', { clientY: 300, bubbles: true }));
+      // 向上拖 200px → 高度 420px（上限 900*0.6=540）
+      expect(panel.style.height).toBe('420px');
+      resizer.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+
+      // 双击复位：清掉内联高度，回到 CSS 默认
+      resizer.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      expect(panel.style.height).toBe('');
+    } finally {
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalHeight });
+    }
+  });
 });
