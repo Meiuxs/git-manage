@@ -12,6 +12,7 @@ const pkg = JSON.parse(readFileSync(path.join(PKG_ROOT, 'package.json'), 'utf8')
       panel: { id: string; name: string; icon: string; entry?: string };
       page?: { entry: string; title?: string };
       service?: { entry: string };
+      capabilities?: string[];
     };
   };
 };
@@ -47,6 +48,10 @@ describe('扩展清单：全屏页面', () => {
     const serviceEntry = pkg.openchamber.contributes.service?.entry;
     expect(serviceEntry).toBe('dist/service/main.js');
     expect(existsSync(path.join(PKG_ROOT, serviceEntry!))).toBe(true);
+  });
+
+  it('声明 files 能力：变更文件右键「编辑源文件」需要读写当前项目文件', () => {
+    expect(pkg.openchamber.contributes.capabilities ?? []).toContain('files');
   });
 
   it('engines 覆盖「仅页面扩展」的起始版本 2.7.1', () => {

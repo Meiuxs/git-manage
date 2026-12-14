@@ -96,13 +96,28 @@ export {
   getWorkingDiff,
   getCommitDiff,
   getFileDiffAtCommit,
+  getFileDiffBetween,
+  getFilePatch,
   getBranchDiffFiles,
 } from './git/diff.js';
+
+// 单文件操作（内容读取 / 按版本覆盖 / 按文件应用补丁）
+export {
+  getFileContentAtRevision,
+  checkoutFileFromRevision,
+  pathExistsAtRevision,
+  getCommitParent,
+  removeTrackedFile,
+  applyPatchToWorktree,
+  assertRepoRelativePath,
+  assertSafeRevision,
+} from './git/file-ops.js';
 
 // 日志历史
 export {
   getLog,
   getFileHistory,
+  getFileHistoryUpTo,
   showCommit,
   getBlame,
   getCommitRange,
@@ -213,8 +228,7 @@ export async function getCommitDetail(cwd: string, commitHash: string): Promise<
  */
 export async function getCommitFileDiffs(cwd: string, commitHash: string): Promise<FileDiff[]> {
   const commit = await _showCommit(commitHash, { cwd });
-  if (!commit || !commit.parents[0]) {
-    return [];
-  }
-  return _getCommitDiff(commit.parents[0], commitHash, { cwd });
+  if (!commit) return [];
+  // 根提交没有父提交：传空串让 getCommitDiff 走 `git show`，否则变更文件永远是空的
+  return _getCommitDiff(commit.parents[0] ?? '', commitHash, { cwd });
 }

@@ -131,6 +131,27 @@ export async function getFileHistory(
 }
 
 /**
+ * 获取文件截止到指定版本的提交历史
+ *
+ * 与 getFileHistory 的区别是把 `revision` 作为 log 的起点，
+ * 用于文件列表右键「此处为止的历史」。
+ *
+ * @param path - 文件路径
+ * @param revision - 历史截止版本（提交/分支/标签）
+ * @param maxCount - 最大返回数量
+ * @param options - Git 命令选项
+ * @returns 提交列表
+ */
+export async function getFileHistoryUpTo(
+  path: string,
+  revision: string,
+  maxCount: number = 50,
+  options: GitCommandOptions
+): Promise<Commit[]> {
+  return getLog({ path, branch: revision, maxCount }, options);
+}
+
+/**
  * 获取提交详情（包含差异）
  * @param hash - 提交哈希
  * @param options - Git 命令选项

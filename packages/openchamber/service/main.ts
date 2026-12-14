@@ -26,6 +26,17 @@ import {
   continueMerge,
   getBranchDiffFiles,
   getCommitDiff,
+  getFileDiffBetween,
+  getFilePatch,
+  getFileContentAtRevision,
+  checkoutFileFromRevision,
+  pathExistsAtRevision,
+  getCommitParent,
+  removeTrackedFile,
+  applyPatchToWorktree,
+  getFileHistoryUpTo,
+  assertRepoRelativePath,
+  assertSafeRevision,
   fetch as fetchRemote,
   pull,
   push,
@@ -471,6 +482,101 @@ export async function handleRequest(request: Request): Promise<Response> {
         // 与本地（工作区）比较：from=提交哈希，to=空串，等价 git diff <hash>
         const diffs = await getCommitDiff(body.hash as string, "", { cwd: directory });
         return Response.json(diffs);
+      }
+      case "/git-file-diff": {
+        // 单文件差异：from 为空表示取 to 的改动，to 为空表示与工作区比较
+        const diff = await getFileDiffBetween(
+          body.path as string,
+          typeof body.from === "string" ? body.from : "",
+          typeof body.to === "string" ? body.to : "",
+          { cwd: directory },
+          typeof body.oldPath === "string" ? body.oldPath : undefined,
+        );
+        return Response.json(diff);
+      }
+      case "/git-file-content": {
+        // 读取文件在指定版本下的内容；面板的只读查看器与编辑前置读取共用
+        const result = await getFileContentAtRevision(
+          body.path as string,
+          body.revision as string,
+          { cwd: directory },
+        );
+        // 面板 IPC 与渲染都不适合一次性塞入超大文本，截断并显式告知
+        const MAX_CONTENT_CHARS = 1000000;
+        const truncated = result.content.length > MAX_CONTENT_CHARS;
+        return Response.json({
+          content: truncated ? result.content.slice(0, MAX_CONTENT_CHARS) : result.content,
+          binary: result.binary,
+          truncated,
+        });
+      }
+      case "/git-file-history": {
+        const limit = typeof body.limit === "number"
+          ? Math.min(200, Math.max(1, body.limit))
+          : 50;
+        const revision = typeof body.revision === "string" && body.revision ? body.revision : "HEAD";
+        assertRepoRelativePath(body.path as string);
+        assertSafeRevision(revision);
+        const commits = await getFileHistoryUpTo(
+          body.path as string,
+          revision,
+          limit,
+          { cwd: directory },
+        );
+        return Response.json(commits);
+      }
+      case "/git-file-patch": {
+        const patch = await getFilePatch(
+          body.path as string,
+          typeof body.from === "string" ? body.from : "",
+          typeof body.to === "string" ? body.to : "",
+          { cwd: directory },
+          typeof body.oldPath === "string" ? body.oldPath : undefined,
+        );
+        return Response.json({ patch });
+      }
+      case "/git-file-checkout": {
+        // 用指定版本覆盖工作区/暂存区（右键「从版本获取」）
+        await checkoutFileFromRevision(
+          body.path as string,
+          body.revision as string,
+          { cwd: directory },
+        );
+        return Response.json({ success: true });
+      }
+      case "/git-file-revert": {
+        // 回滚选中提交对该文件的修改：还原父版本；新增文件则删除
+        const options = { cwd: directory };
+        const path = body.path as string;
+        const oldPath = typeof body.oldPath === "string" ? body.oldPath : undefined;
+        const parent = await getCommitParent(body.hash as string, options);
+
+        if (!parent) {
+          await removeTrackedFile(path, options);
+          return Response.json({ success: true });
+        }
+
+        if (!(await pathExistsAtRevision(path, parent, options))) {
+          // 重命名：先把旧路径从父版本还原，再移除当前新路径
+          if (oldPath && (await pathExistsAtRevision(oldPath, parent, options))) {
+            await checkoutFileFromRevision(oldPath, parent, options);
+          }
+          await removeTrackedFile(path, options);
+          return Response.json({ success: true });
+        }
+
+        await checkoutFileFromRevision(path, parent, options);
+        return Response.json({ success: true });
+      }
+      case "/git-file-apply": {
+        // 按文件摘取提交改动：取父版本到该提交的单文件 patch 应用到工作区
+        const options = { cwd: directory };
+        const path = body.path as string;
+        const oldPath = typeof body.oldPath === "string" ? body.oldPath : undefined;
+        const parent = await getCommitParent(body.hash as string, options);
+        const patch = await getFilePatch(path, parent, body.hash as string, options, oldPath);
+        await applyPatchToWorktree(patch, options);
+        return Response.json({ success: true });
       }
       case "/git-pull": {
         const jobId = startJob(() => pull({ cwd: directory, timeout: LONG_OP_TIMEOUT_MS }));

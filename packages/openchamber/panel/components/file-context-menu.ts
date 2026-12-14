@@ -1,18 +1,31 @@
 /**
  * 文件右键菜单组件
- * 显示文件操作菜单
+ *
+ * 菜单项全部对应真实 Git 操作（不再只写 console）：
+ * - 显示差异 / 新窗口显示差异
+ * - 与本地比较 / 比较改动前与本地
+ * - 编辑源文件（宿主 files 能力）/ 打开仓库版本（只读）
+ * - 回滚选中更改 / 摘取选中更改
+ * - 创建补丁 / 从版本获取 / 此处为止的历史
  */
 
 import { html } from '../html';
 import { FileDiff } from '../state';
 import { t } from '../i18n';
 import { ServiceClient } from '../service';
+import { host } from '../host';
+import { showConfirmDialog, showPromptDialog } from './dialogs';
+import { showOperationError } from './errors';
+import { showFileDiffWindow } from './file-diff-window';
+import { showFileHistoryDialog, showTextDialog } from './file-dialogs';
 
 /** 菜单项类型 */
 interface MenuItem {
   label: string;
   icon?: string;
   danger?: boolean;
+  /** 禁用态（仅展示，不可点击执行） */
+  disabled?: boolean;
   action: () => void | Promise<void>;
 }
 
@@ -20,92 +33,290 @@ interface MenuSeparator {
   type: 'separator';
 }
 
+/** 文件右键菜单上下文（当前提交与内联选中回调） */
+export interface FileContextMenuOptions {
+  /** 当前查看的提交哈希；为空时版本相关项禁用 */
+  commitHash?: string | null;
+  /** 当前提交的父提交哈希；比较改动前 / 从版本获取的默认值 */
+  baseHash?: string | null;
+  /** 当前右侧列表展示的差异（新窗口打开时使用） */
+  diffs?: FileDiff[];
+  /** 侧栏内联「显示差异」回调 */
+  onShowDiff?: () => void;
+}
+
 /** 隐藏文件右键菜单 */
 export function hideFileContextMenu(): void {
   const existing = document.getElementById('git-file-context-menu');
-  if (existing) existing.remove();
+  if (!existing) return;
+  const closeOnEscape = (existing as HTMLElement & { __closeOnEscape?: (event: KeyboardEvent) => void }).__closeOnEscape;
+  if (closeOnEscape) document.removeEventListener('keydown', closeOnEscape);
+  existing.remove();
+}
+
+/**
+ * 取短哈希
+ * @param hash 完整哈希
+ * @returns 前 7 位
+ */
+function shortHash(hash: string | null | undefined): string {
+  return hash ? hash.slice(0, 7) : '';
+}
+
+/**
+ * 以成功 toast 收尾（失败由调用方 showOperationError 处理）
+ * @param message 提示文案
+ */
+function toastSuccess(message: string): void {
+  void host.toast({ kind: 'success', message }).catch(() => {});
 }
 
 /** 显示文件右键菜单 */
 export function showFileContextMenu(
   e: MouseEvent,
   fileDiff: FileDiff,
-  // service/directory 属于调用契约占位参数，当前菜单项动作未消费（仅日志占位）
-  _service: ServiceClient,
-  _directory: string
+  service: ServiceClient,
+  directory: string,
+  options: FileContextMenuOptions = {}
 ): void {
   hideFileContextMenu();
+
+  const commit = options.commitHash ?? null;
+  const base = options.baseHash ?? null;
+  const openWindow = (diffs: FileDiff[], selectedPath: string, title: string): void => {
+    showFileDiffWindow({
+      title,
+      diffs,
+      selectedPath,
+      service,
+      directory,
+      commitHash: commit,
+      baseHash: base,
+      onShowDiff: options.onShowDiff,
+      // 大窗口里继续右键时复用同一菜单；「显示差异」回到当前窗口选中
+      onFileContextMenu: (event, diff, select) => {
+        showFileContextMenu(event, diff, service, directory, {
+          ...options,
+          diffs,
+          onShowDiff: select,
+        });
+      },
+    });
+  };
 
   const items: (MenuItem | MenuSeparator)[] = [
     {
       label: t('file.showDiff'),
       action: () => {
-        console.log("[git-manager] Show Diff:", fileDiff.path);
+        options.onShowDiff?.();
       },
     },
     {
       label: t('file.showDiffNew'),
       action: () => {
-        console.log("[git-manager] Show Diff in New Window:", fileDiff.path);
+        const diffs = options.diffs?.length ? options.diffs : [fileDiff];
+        openWindow(diffs, fileDiff.path, t('file.changedFiles'));
       },
     },
-    { type: "separator" },
+    { type: 'separator' },
     {
       label: t('file.compareLocal'),
-      action: () => {
-        console.log("[git-manager] Compare with Local:", fileDiff.path);
+      disabled: !commit,
+      action: async () => {
+        if (!commit) return;
+        try {
+          const diffs = await service.diffVsLocal(directory, commit);
+          if (diffs.length === 0) {
+            void host.toast({ kind: 'info', message: t('file.localNoDiff') }).catch(() => {});
+            return;
+          }
+          const target = diffs.find(d => d.path === fileDiff.path || d.oldPath === fileDiff.path) ?? diffs[0]!;
+          openWindow(diffs, target.path, `${t('file.compareLocal')} · ${shortHash(commit)}`);
+        } catch (error) {
+          showOperationError(error, 'file.compareFailed', '[file-context-menu]', 'compare_local_error');
+        }
       },
     },
     {
       label: t('file.compareBeforeLocal'),
-      action: () => {
-        console.log("[git-manager] Compare Before with Local:", fileDiff.path);
+      disabled: !commit || !base,
+      action: async () => {
+        if (!commit || !base) return;
+        try {
+          const diff = await service.getFileDiff(
+            directory,
+            fileDiff.path,
+            base,
+            '',
+            fileDiff.oldPath,
+          );
+          openWindow([diff], diff.path, `${t('file.compareBeforeLocal')} · ${shortHash(base)}`);
+        } catch (error) {
+          showOperationError(error, 'file.compareFailed', '[file-context-menu]', 'compare_before_local_error');
+        }
       },
     },
-    { type: "separator" },
+    { type: 'separator' },
     {
       label: t('file.editSource'),
-      action: () => {
-        console.log("[git-manager] Edit Source:", fileDiff.path);
+      action: async () => {
+        try {
+          // 通过宿主 files 能力读取工作区文件；路径相对当前打开的项目
+          const file = await host.readFile(fileDiff.path);
+          showTextDialog({
+            title: t('file.editSource'),
+            subtitle: fileDiff.path,
+            content: file.content,
+            onSave: async (next) => {
+              await host.writeFile(fileDiff.path, next);
+            },
+          });
+        } catch (error) {
+          showOperationError(error, 'file.editFailed', '[file-context-menu]', 'edit_source_error');
+        }
       },
     },
     {
       label: t('file.openRepoVersion'),
-      action: () => {
-        console.log("[git-manager] Open Repository Version:", fileDiff.path);
+      disabled: !commit,
+      action: async () => {
+        if (!commit) return;
+        try {
+          const result = await service.getFileContent(directory, fileDiff.path, commit);
+          if (result.binary) {
+            void host.toast({ kind: 'error', message: t('file.binaryFile') }).catch(() => {});
+            return;
+          }
+          showTextDialog({
+            title: t('file.openRepoVersion'),
+            subtitle: `${fileDiff.path} @ ${shortHash(commit)}`,
+            content: result.content,
+            readOnly: true,
+            truncated: result.truncated,
+          });
+        } catch (error) {
+          showOperationError(error, 'file.loadFailed', '[file-context-menu]', 'open_repo_version_error');
+        }
       },
     },
-    { type: "separator" },
+    { type: 'separator' },
     {
       label: t('file.revertChanges'),
       danger: true,
-      action: async () => {
-        console.log("[git-manager] Revert Selected Changes:", fileDiff.path);
+      disabled: !commit,
+      action: () => {
+        if (!commit) return;
+        showConfirmDialog(t('file.revertConfirm', { path: fileDiff.path }), async () => {
+          try {
+            await service.revertFile(directory, fileDiff.path, commit, fileDiff.oldPath);
+            toastSuccess(t('file.revertDone', { path: fileDiff.path }));
+          } catch (error) {
+            showOperationError(error, 'file.revertFailed', '[file-context-menu]', 'revert_file_error');
+          }
+        }, true);
       },
     },
     {
       label: t('file.cherryPickChanges'),
-      action: async () => {
-        console.log("[git-manager] Cherry-Pick Selected Changes:", fileDiff.path);
+      disabled: !commit,
+      action: () => {
+        if (!commit) return;
+        showConfirmDialog(t('file.applyConfirm', { path: fileDiff.path }), async () => {
+          try {
+            await service.applyFileChanges(directory, fileDiff.path, commit, fileDiff.oldPath);
+            toastSuccess(t('file.applyDone', { path: fileDiff.path }));
+          } catch (error) {
+            showOperationError(error, 'file.applyFailed', '[file-context-menu]', 'apply_file_error');
+          }
+        });
       },
     },
-    { type: "separator" },
+    { type: 'separator' },
     {
       label: t('file.createPatch'),
-      action: () => {
-        console.log("[git-manager] Create Patch:", fileDiff.path);
+      disabled: !commit,
+      action: async () => {
+        if (!commit) return;
+        try {
+          const result = await service.getFilePatch(
+            directory,
+            fileDiff.path,
+            base ?? '',
+            commit,
+            fileDiff.oldPath,
+          );
+          if (!result.patch.trim()) {
+            void host.toast({ kind: 'info', message: t('file.noDiff') }).catch(() => {});
+            return;
+          }
+          showTextDialog({
+            title: t('file.createPatch'),
+            subtitle: fileDiff.path,
+            content: result.patch,
+            readOnly: true,
+            onSaveAs: (content) => {
+              const fileName = fileDiff.path.split('/').pop() || 'changes';
+              showPromptDialog(
+                t('file.saveAs'),
+                [{ label: t('file.patchSavePath'), value: `${fileName}.patch` }],
+                async ([target]) => {
+                  if (!target) return;
+                  try {
+                    await host.writeFile(target, content);
+                    toastSuccess(t('file.saveDone'));
+                  } catch (saveError) {
+                    showOperationError(saveError, 'file.saveFailed', '[file-context-menu]', 'save_patch_error');
+                  }
+                },
+              );
+            },
+          });
+        } catch (error) {
+          showOperationError(error, 'file.patchFailed', '[file-context-menu]', 'create_patch_error');
+        }
       },
     },
     {
       label: t('file.getFromRevision'),
+      disabled: !commit,
       action: () => {
-        console.log("[git-manager] Get from Revision:", fileDiff.path);
+        if (!commit) return;
+        showPromptDialog(
+          t('file.getFromRevision'),
+          [{
+            label: t('file.revisionLabel'),
+            value: base ? shortHash(base) : '',
+            placeholder: 'HEAD~1',
+          }],
+          ([revision]) => {
+            if (!revision) return;
+            showConfirmDialog(
+              t('file.checkoutConfirm', { path: fileDiff.path, revision }),
+              async () => {
+                try {
+                  await service.checkoutFile(directory, fileDiff.path, revision);
+                  toastSuccess(t('file.checkoutDone', { path: fileDiff.path }));
+                } catch (error) {
+                  showOperationError(error, 'file.checkoutFailed', '[file-context-menu]', 'checkout_file_error');
+                }
+              },
+              true,
+            );
+          },
+        );
       },
     },
     {
       label: t('file.historyUpTo'),
-      action: () => {
-        console.log("[git-manager] History Up to Here:", fileDiff.path);
+      disabled: !commit,
+      action: async () => {
+        if (!commit) return;
+        try {
+          const commits = await service.getFileHistory(directory, fileDiff.path, commit, 50);
+          showFileHistoryDialog({ path: fileDiff.path, revision: commit, commits });
+        } catch (error) {
+          showOperationError(error, 'file.historyFailed', '[file-context-menu]', 'file_history_error');
+        }
       },
     },
   ];
@@ -118,26 +329,28 @@ export function showFileContextMenu(
   `;
 
   for (const item of items) {
-    if ("type" in item && item.type === "separator") {
-      const sep = document.createElement("div");
-      sep.className = "gm-filectx-sep";
+    if ('type' in item && item.type === 'separator') {
+      const sep = document.createElement('div');
+      sep.className = 'gm-filectx-sep';
       menu.appendChild(sep);
       continue;
     }
 
     const menuItem = item as MenuItem;
-    const el = document.createElement("div");
+    const el = document.createElement('div');
     el.textContent = menuItem.label;
-    el.className = menuItem.danger
-      ? "gm-filectx-item gm-filectx-item-danger"
-      : "gm-filectx-item";
-
+    el.className = menuItem.disabled
+      ? 'gm-filectx-item gm-filectx-item-disabled'
+      : menuItem.danger
+        ? 'gm-filectx-item gm-filectx-item-danger'
+        : 'gm-filectx-item';
+    if (menuItem.disabled) el.setAttribute('aria-disabled', 'true');
     menu.appendChild(el);
   }
 
   menu.addEventListener('mouseenter', (ev) => {
     const target = (ev.target as HTMLElement).closest('div');
-    if (target && target.parentElement === menu) {
+    if (target && target.parentElement === menu && !findItem(items, target.textContent)?.disabled) {
       target.classList.add('gm-filectx-item-hover');
     }
   }, true);
@@ -153,21 +366,54 @@ export function showFileContextMenu(
     const target = (ev.target as HTMLElement).closest('div');
     if (!target || target.parentElement !== menu) return;
 
-    const label = target.textContent;
-    const item = items.find(i => !("type" in i) && (i as MenuItem).label === label) as MenuItem | undefined;
-    if (item) {
-      hideFileContextMenu();
-      await item.action();
-    }
+    const item = findItem(items, target.textContent);
+    // 禁用项（如缺少提交上下文时的版本操作）点击不执行也不关闭菜单
+    if (!item || item.disabled) return;
+    hideFileContextMenu();
+    await item.action();
   });
 
   document.body.appendChild(menu);
 
+  // 超出视口时向左/上收，避免菜单被裁掉
+  const rect = menu.getBoundingClientRect();
+  if (rect.width > 0 && e.clientX + rect.width > window.innerWidth) {
+    menu.style.left = `${Math.max(0, window.innerWidth - rect.width)}px`;
+  }
+  if (rect.height > 0 && e.clientY + rect.height > window.innerHeight) {
+    menu.style.top = `${Math.max(0, window.innerHeight - rect.height)}px`;
+  }
+
+  // Escape 关闭；焦点交给菜单，便于键盘用户
+  const closeOnEscape = (event: KeyboardEvent): void => {
+    if (event.key === 'Escape') {
+      event.stopPropagation();
+      hideFileContextMenu();
+    }
+  };
+  (menu as HTMLElement & { __closeOnEscape?: (event: KeyboardEvent) => void }).__closeOnEscape = closeOnEscape;
+  document.addEventListener('keydown', closeOnEscape);
+  menu.setAttribute('tabindex', '-1');
+  menu.focus?.();
+
   const closeHandler = (ev: MouseEvent) => {
     if (!menu.contains(ev.target as Node)) {
       hideFileContextMenu();
-      document.removeEventListener("click", closeHandler);
+      document.removeEventListener('click', closeHandler);
     }
   };
-  setTimeout(() => document.addEventListener("click", closeHandler), 0);
+  setTimeout(() => document.addEventListener('click', closeHandler), 0);
+}
+
+/**
+ * 按文案查找菜单项
+ * @param items 菜单项列表
+ * @param label 文案
+ * @returns 命中的菜单项
+ */
+function findItem(
+  items: (MenuItem | MenuSeparator)[],
+  label: string | null,
+): MenuItem | undefined {
+  return items.find(item => !('type' in item) && (item as MenuItem).label === label) as MenuItem | undefined;
 }

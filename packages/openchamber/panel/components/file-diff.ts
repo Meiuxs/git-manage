@@ -1,19 +1,31 @@
 /**
  * 文件差异组件 - IntelliJ 风格
+ *
+ * 右侧检查器的「变更文件」页签：
+ * - 文件列表支持树状/扁平两种视图（本次会话内记忆）
+ * - 点击文件在下方内联预览差异，可拖动分隔条调整高度
+ * - 右键文件打开真实可用的 Git 操作菜单
+ * - ⤢ 打开大窗口，在同一棵文件树上浏览全部差异（空间不足时的入口）
  */
 
 import { html } from '../html';
-import { getState, subscribeFields, FileDiff, DiffLine } from '../state';
+import { getState, subscribeFields, FileDiff } from '../state';
 import { ServiceClient } from '../service';
 import { showFileContextMenu } from './file-context-menu';
+import { showFileDiffWindow } from './file-diff-window';
 import { t } from '../i18n';
-import { tokenize } from '../syntax';
+import { createDiffLine } from './diff-lines';
+import { createFileDiffRow } from './file-row';
+import { renderFileTree } from './file-tree';
 
 /** 变更文件列表默认占差异区的比例（拖动分隔条后保持本次会话内生效） */
 const DEFAULT_LIST_RATIO = 0.34;
 let listRatio = DEFAULT_LIST_RATIO;
 /** 差异行是否自动换行（长行不再被横向截断） */
 let wrapLines = false;
+/** 文件列表视图：树状（默认）/ 扁平，本次会话内记忆 */
+type FileListView = 'tree' | 'flat';
+let listView: FileListView = 'tree';
 
 export function createFileDiffPanel(
   container: HTMLElement,
@@ -26,6 +38,8 @@ export function createFileDiffPanel(
   let selectedPath: string | null = null;
   let unsubscribe: (() => void) | null = null;
   let titleEl: HTMLElement | null = null;
+  /** 已折叠的目录（默认全部展开；只在本次面板实例内有效） */
+  const collapsedDirs = new Set<string>();
 
   /** 把列表比例写到内联 flex-basis（布局由 CSS 兜底默认值） */
   const applyListRatio = (): void => {
@@ -92,6 +106,49 @@ export function createFileDiffPanel(
     return item.getAttribute('data-path');
   };
 
+  /** 同步列表中所有条目的选中色 */
+  const updateSelectionClasses = (): void => {
+    listContainer?.querySelectorAll('[data-path]').forEach(el => {
+      el.classList.toggle('gm-file-diff-item-selected', el.getAttribute('data-path') === selectedPath);
+    });
+  };
+
+  /** 选中文件并渲染内联差异 */
+  const selectFile = (path: string): void => {
+    selectedPath = path;
+    const diff = getState().diffs.find(d => d.path === path) || null;
+    renderPreview(diff);
+    updateSelectionClasses();
+  };
+
+  /** 打开大窗口（树状对比 + 完整差异区域） */
+  const openWindow = (): void => {
+    const state = getState();
+    if (state.diffs.length === 0) return;
+    const commit = state.selectedCommit;
+    showFileDiffWindow({
+      title: commit
+        ? `${t('file.changedFiles')} · ${commit.hash.slice(0, 7)}`
+        : t('file.changedFiles'),
+      diffs: state.diffs,
+      selectedPath: selectedPath ?? state.diffs[0]?.path ?? null,
+      service,
+      directory,
+      commitHash: commit?.hash ?? null,
+      baseHash: commit?.parents[0] ?? null,
+      onShowDiff: (path) => selectFile(path),
+      // 大窗口内右键复用同一菜单；「显示差异」在大窗口内选中，同时同步侧栏预览
+      onFileContextMenu: (event, diff, select) => {
+        showFileContextMenu(event, diff, service, directory, {
+          commitHash: commit?.hash ?? null,
+          baseHash: commit?.parents[0] ?? null,
+          diffs: state.diffs,
+          onShowDiff: select,
+        });
+      },
+    });
+  };
+
   const renderPreview = (diff: FileDiff | null) => {
     if (!previewContainer) return;
     previewContainer.innerHTML = '';
@@ -109,19 +166,26 @@ export function createFileDiffPanel(
       <div class="gm-file-diff-content ${wrapLines ? 'gm-wrap-lines' : ''}"></div>
     `;
 
+    const pathLabel = diff.oldPath ? `${diff.oldPath} → ${diff.path}` : diff.path;
     const title = html`
       <div class="gm-file-diff-preview-title">
-        <span class="gm-file-diff-preview-path" title="${diff.path}">${diff.path}</span>
+        <span class="gm-file-diff-preview-path" title="${pathLabel}">${pathLabel}</span>
         <span class="gm-file-diff-preview-stats" aria-hidden="true">
           <span class="gm-file-diff-additions">+${diff.additions}</span>
           <span class="gm-file-diff-deletions">-${diff.deletions}</span>
         </span>
+        <button type="button" class="gm-file-diff-expand" data-action="expand"
+          aria-label="${t('file.expand')}" title="${t('file.expand')}">⤢</button>
         <button type="button" class="gm-file-diff-wrap" data-action="wrap"
           aria-pressed="${wrapLines ? 'true' : 'false'}" title="${t('file.wrapLines')}">
           ${t('file.wrapLines')}
         </button>
       </div>
     `;
+    title.querySelector('[data-action="expand"]')?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      openWindow();
+    });
     title.querySelector('[data-action="wrap"]')?.addEventListener('click', (event) => {
       event.stopPropagation();
       wrapLines = !wrapLines;
@@ -142,21 +206,65 @@ export function createFileDiffPanel(
     previewContainer.appendChild(diffContent);
   };
 
+  /** 打开文件右键菜单（传入当前提交上下文与内联选中回调） */
+  const openFileMenu = (event: MouseEvent, diff: FileDiff): void => {
+    const commit = getState().selectedCommit;
+    showFileContextMenu(event, diff, service, directory, {
+      commitHash: commit?.hash ?? null,
+      baseHash: commit?.parents[0] ?? null,
+      diffs: getState().diffs,
+      onShowDiff: () => selectFile(diff.path),
+    });
+  };
+
+  /** 更新视图切换按钮的按下态 */
+  const updateViewButtons = (): void => {
+    titleEl?.querySelectorAll<HTMLElement>('[data-view]').forEach((btn) => {
+      const active = btn.getAttribute('data-view') === listView;
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+  };
+
   const render = () => {
     if (disposed) return;
     container.innerHTML = '';
 
-    // 标题
+    // 标题 + 视图工具
     const state = getState();
     titleEl = html`
       <div class="gm-file-diff-title">
-        ${t('file.changedFiles')} <span class="gm-file-diff-title-count">${state.diffs.length}</span>
+        <span class="gm-file-diff-title-label">
+          ${t('file.changedFiles')} <span class="gm-file-diff-title-count">${state.diffs.length}</span>
+        </span>
         <span class="gm-file-diff-title-stats">
           <span class="gm-file-diff-additions" data-role="additions">+0</span>
           <span class="gm-file-diff-deletions" data-role="deletions">-0</span>
         </span>
+        <span class="gm-file-diff-title-actions">
+          <button type="button" class="gm-file-diff-viewbtn" data-view="tree"
+            aria-pressed="${listView === 'tree' ? 'true' : 'false'}"
+            title="${t('file.treeView')}">${t('file.treeView')}</button>
+          <button type="button" class="gm-file-diff-viewbtn" data-view="flat"
+            aria-pressed="${listView === 'flat' ? 'true' : 'false'}"
+            title="${t('file.flatView')}">${t('file.flatView')}</button>
+          <button type="button" class="gm-file-diff-expand" data-action="expand-window"
+            aria-label="${t('file.expand')}" title="${t('file.expand')}">⤢</button>
+        </span>
       </div>
     `;
+    titleEl.querySelector('[data-view="tree"]')?.addEventListener('click', () => {
+      listView = 'tree';
+      updateViewButtons();
+      renderFileList();
+      updateSelectionClasses();
+    });
+    titleEl.querySelector('[data-view="flat"]')?.addEventListener('click', () => {
+      listView = 'flat';
+      updateViewButtons();
+      renderFileList();
+      updateSelectionClasses();
+    });
+    titleEl.querySelector('[data-action="expand-window"]')?.addEventListener('click', openWindow);
     container.appendChild(titleEl);
 
     // 文件列表 + 预览 (上下分割)
@@ -184,16 +292,20 @@ export function createFileDiffPanel(
     }, true);
 
     listContainer.addEventListener('click', (e) => {
-      const path = findPathFromEvent(e);
-      if (path) {
-        selectedPath = path;
-        const diff = getState().diffs.find(d => d.path === path) || null;
-        renderPreview(diff);
-        listContainer?.querySelectorAll('[data-path]').forEach(el => {
-          const el2 = el as HTMLElement;
-          el2.classList.toggle('gm-file-diff-item-selected', el2.getAttribute('data-path') === path);
-        });
+      // 目录行：切换折叠（树状视图）
+      const dirRow = (e.target as HTMLElement).closest<HTMLElement>('[data-dir-path]');
+      if (dirRow) {
+        const dirPath = dirRow.getAttribute('data-dir-path');
+        if (!dirPath) return;
+        if (collapsedDirs.has(dirPath)) collapsedDirs.delete(dirPath);
+        else collapsedDirs.add(dirPath);
+        renderFileList();
+        updateSelectionClasses();
+        return;
       }
+
+      const path = findPathFromEvent(e);
+      if (path) selectFile(path);
     });
 
     listContainer.addEventListener('contextmenu', (e) => {
@@ -201,7 +313,7 @@ export function createFileDiffPanel(
       if (path) {
         e.preventDefault();
         const diff = getState().diffs.find(d => d.path === path);
-        if (diff) showFileContextMenu(e, diff, service, directory);
+        if (diff) openFileMenu(e, diff);
       }
     });
 
@@ -227,6 +339,7 @@ export function createFileDiffPanel(
     renderFileList();
     applyListRatio();
     updateTitleCount();
+    updateViewButtons();
 
     renderPreview(null);
 
@@ -264,8 +377,40 @@ export function createFileDiffPanel(
       listContainer.innerHTML = `<div class="gm-file-diff-empty">${t('file.noChanges')}</div>`;
       return;
     }
+
+    if (listView === 'tree') {
+      listContainer.appendChild(renderFileTree(state.diffs, {
+        selectedPath,
+        collapsedDirs,
+        onToggleDir: (dirPath) => {
+          if (collapsedDirs.has(dirPath)) collapsedDirs.delete(dirPath);
+          else collapsedDirs.add(dirPath);
+          renderFileList();
+          updateSelectionClasses();
+        },
+        onSelectFile: (diff) => selectFile(diff.path),
+        onContextMenuFile: (event, diff) => {
+          event.preventDefault();
+          openFileMenu(event, diff);
+        },
+        fileClass: 'gm-file-diff-tree-row',
+      }));
+      return;
+    }
+
     for (const diff of state.diffs) {
-      listContainer.appendChild(createFileDiffItem(diff));
+      listContainer.appendChild(createFileDiffRow(diff, {
+        selected: diff.path === selectedPath,
+        onClick: (event) => {
+          event.stopPropagation();
+          selectFile(diff.path);
+        },
+        onContextMenu: (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          openFileMenu(event, diff);
+        },
+      }));
     }
   };
 
@@ -278,90 +423,4 @@ export function createFileDiffPanel(
   };
   render();
   return { dispose };
-}
-
-/**
- * 渲染单行差异（比较视图等处复用）
- * @param line 差异行
- * @returns 差异行元素
- */
-/**
- * 把一行 diff 文本按语法高亮切成带 gm-syntax-* class 的 span 序列。
- * tokeniser 见 syntax.ts；颜色由 styles.css 的 .gm-syntax-* 规则读 --gm-syntax-* 变量上色。
- * @param content 行文本
- * @returns DocumentFragment，含多个 <span class="gm-syntax-xxx">
- */
-function highlightContent(content: string): DocumentFragment {
-  const frag = document.createDocumentFragment();
-  for (const token of tokenize(content)) {
-    const span = document.createElement('span');
-    span.className = token.kind === 'plain' ? 'gm-syntax-plain' : `gm-syntax-${token.kind}`;
-    span.textContent = token.text;
-    frag.appendChild(span);
-  }
-  return frag;
-}
-
-export function createDiffLine(line: DiffLine): HTMLElement {
-  let lineClass = 'gm-diff-line gm-diff-line-context';
-  let prefix = ' ';
-
-  if (line.type === 'add') {
-    lineClass = 'gm-diff-line gm-diff-line-add';
-    prefix = '+';
-  } else if (line.type === 'delete') {
-    lineClass = 'gm-diff-line gm-diff-line-delete';
-    prefix = '-';
-  }
-
-  const lineNum = line.newLine !== undefined ? String(line.newLine) : ' ';
-  const oldNum = line.oldLine !== undefined ? String(line.oldLine) : ' ';
-
-  const el = html`
-    <div class="${lineClass}">
-      <span class="gm-diff-line-num">${oldNum}</span>
-      <span class="gm-diff-line-num">${lineNum}</span>
-      <span class="gm-diff-line-prefix">${prefix}</span>
-      <span class="gm-diff-line-content"></span>
-    </div>
-  `;
-  // 语法高亮：content 按 token 拆成 span 序列，颜色走 --gm-syntax-* 变量
-  el.querySelector('.gm-diff-line-content')!.appendChild(highlightContent(line.content));
-  return el;
-}
-
-function createFileDiffItem(diff: FileDiff): HTMLElement {
-  const statusLabel = getStatusLabel(diff.path);
-  const statusClass = getStatusClass(statusLabel);
-
-  return html`
-    <div 
-      class="gm-file-diff-item"
-      data-path="${diff.path}"
-      title="${diff.path}"
-    >
-      <span class="gm-file-diff-status ${statusClass}">${statusLabel}</span>
-      <span class="gm-file-diff-path">${diff.path}</span>
-      <span class="gm-file-diff-additions">+${diff.additions}</span>
-      <span class="gm-file-diff-deletions">-${diff.deletions}</span>
-    </div>
-  `;
-}
-
-function getStatusLabel(path: string): string {
-  if (path.includes('.new.') || path.includes('.added.')) return 'A';
-  if (path.includes('.deleted.') || path.includes('.removed.')) return 'D';
-  if (path.includes('.modified.') || path.includes('.changed.')) return 'M';
-  if (path.includes('.renamed.')) return 'R';
-  return 'M';
-}
-
-function getStatusClass(label: string): string {
-  switch (label) {
-    case 'A': return 'gm-file-diff-status-add';
-    case 'D': return 'gm-file-diff-status-del';
-    case 'M': return 'gm-file-diff-status-mod';
-    case 'R': return 'gm-file-diff-status-ren';
-    default: return 'gm-file-diff-status-mod';
-  }
 }

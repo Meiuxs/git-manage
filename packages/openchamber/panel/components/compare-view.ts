@@ -22,7 +22,7 @@ import { ServiceClient } from '../service';
 import { t, getLang } from '../i18n';
 import { getIcon } from '../icons';
 import { showDropdownMenu } from './dropdown-menu';
-import { createDiffLine } from './file-diff';
+import { createDiffLine } from './diff-lines';
 
 /** 视图关闭时的清理句柄 */
 export interface CompareViewHandle {

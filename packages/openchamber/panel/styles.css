@@ -2708,3 +2708,457 @@ body.gm-resizing-v {
 .gm-pane-commitdetail[hidden] {
   display: none;
 }
+
+/* ============ 变更文件：树状 / 大窗口 / 文本查看 ============ */
+
+/**
+ * 变更文件区域新增样式
+ * 颜色/字体/圆角统一走 --gm-* 语义变量，宽高只描述几何。
+ */
+
+/* 标题工具（视图切换 + 放大） */
+.gm-file-diff-title-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gm-file-diff-title-stats {
+  margin-left: 0;
+}
+
+.gm-file-diff-title-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.gm-file-diff-viewbtn {
+  height: 22px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--gm-control-radius);
+  background: transparent;
+  color: var(--gm-muted);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-xs);
+  cursor: pointer;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+
+.gm-file-diff-viewbtn:hover {
+  background: var(--gm-hover);
+  color: var(--gm-fg);
+}
+
+.gm-file-diff-viewbtn[aria-pressed="true"] {
+  background: var(--gm-selection);
+  color: var(--gm-selection-fg);
+}
+
+.gm-file-diff-expand {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: var(--gm-control-radius);
+  background: transparent;
+  color: var(--gm-muted);
+  font-family: var(--gm-font);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+
+.gm-file-diff-expand:hover {
+  background: var(--gm-hover);
+  color: var(--gm-fg);
+}
+
+/* 右键菜单禁用项 */
+.gm-filectx-item-disabled {
+  color: var(--gm-subtle);
+  opacity: 0.55;
+  cursor: default;
+}
+
+.gm-filectx-menu {
+  z-index: 1010;
+  max-height: 70vh;
+  overflow-y: auto;
+}
+
+/* 目录树 */
+.gm-file-tree,
+.gm-file-tree-branch {
+  display: flex;
+  flex-direction: column;
+}
+
+.gm-file-tree-dir {
+  cursor: pointer;
+  color: var(--gm-muted);
+  user-select: none;
+}
+
+.gm-file-tree-dir:hover {
+  background: var(--gm-hover);
+}
+
+.gm-file-tree-caret {
+  flex: 0 0 12px;
+  width: 12px;
+  margin-right: 2px;
+  text-align: center;
+  font-size: 0.75rem;
+  color: var(--gm-subtle);
+}
+
+.gm-file-tree-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gm-file-tree-stats {
+  display: inline-flex;
+  gap: 4px;
+  flex-shrink: 0;
+  font-size: var(--gm-text-xs);
+  opacity: 0.85;
+}
+
+/* 差异大窗口 */
+.gm-filediff-overlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--gm-overlay);
+  backdrop-filter: blur(2px);
+  z-index: 1002;
+}
+
+.gm-filediff-dialog {
+  width: min(1400px, 94vw);
+  height: min(900px, 90vh);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--gm-popup-radius);
+  background: var(--gm-elevated);
+  color: var(--gm-elevated-fg);
+  box-shadow: var(--gm-popup-shadow);
+}
+
+.gm-filediff-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 8px 10px;
+  box-shadow: inset 0 -0.5px 0 var(--gm-hairline);
+}
+
+.gm-filediff-window-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: var(--gm-text-sm);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gm-filediff-window-stats {
+  font-size: var(--gm-text-xs);
+  color: var(--gm-muted);
+  flex-shrink: 0;
+}
+
+.gm-filediff-toolbar-spacer,
+.gm-textview-spacer {
+  flex: 1;
+}
+
+.gm-filediff-viewgroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.gm-filediff-close {
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: var(--gm-control-radius);
+  background: transparent;
+  color: var(--gm-muted);
+  font-family: var(--gm-font);
+  font-size: 1.15rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.gm-filediff-close:hover {
+  background: var(--gm-hover);
+  color: var(--gm-fg);
+}
+
+.gm-filediff-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.gm-filediff-side {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 220px;
+  max-width: 600px;
+  overflow: hidden;
+}
+
+.gm-filediff-side-head {
+  flex-shrink: 0;
+  padding: 6px 8px;
+  box-shadow: inset 0 -0.5px 0 var(--gm-hairline);
+}
+
+.gm-filediff-filter {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--gm-control-radius);
+  background: var(--gm-muted-surface);
+  color: var(--gm-fg);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-sm);
+  outline: none;
+}
+
+.gm-filediff-filter:focus {
+  box-shadow: inset 0 0 0 1px var(--gm-focus);
+}
+
+.gm-filediff-window-list {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+}
+
+.gm-filediff-side-resizer {
+  position: relative;
+  flex: 0 0 7px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.gm-filediff-side-resizer::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 1px;
+  background: var(--gm-hairline);
+  transition: background-color 120ms ease-out;
+}
+
+.gm-filediff-side-resizer:hover::before,
+.gm-filediff-side-resizer:focus-visible::before {
+  background: var(--gm-focus);
+}
+
+body.gm-resizing-h {
+  cursor: col-resize;
+  user-select: none;
+}
+
+.gm-filediff-window-preview {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--gm-bg);
+}
+
+.gm-filediff-window-content {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* 文本查看/编辑对话框 */
+.gm-textview-overlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--gm-overlay);
+  backdrop-filter: blur(2px);
+  z-index: 1003;
+}
+
+.gm-textview-dialog {
+  width: min(960px, 92vw);
+  height: min(760px, 86vh);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--gm-popup-radius);
+  background: var(--gm-elevated);
+  color: var(--gm-elevated-fg);
+  box-shadow: var(--gm-popup-shadow);
+}
+
+.gm-textview-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 8px 10px;
+  box-shadow: inset 0 -0.5px 0 var(--gm-hairline);
+}
+
+.gm-textview-title {
+  font-size: var(--gm-text-sm);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.gm-textview-subtitle {
+  min-width: 0;
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--gm-muted);
+  font-family: var(--gm-mono);
+  font-size: var(--gm-text-xs);
+}
+
+.gm-textview-notice {
+  flex-shrink: 0;
+  padding: 6px 12px;
+  color: var(--gm-warning-text);
+  background: color-mix(in srgb, var(--gm-warning) 12%, transparent);
+  font-size: var(--gm-text-xs);
+}
+
+.gm-textview-area {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  padding: 10px 12px;
+  border: none;
+  outline: none;
+  resize: none;
+  background: var(--gm-bg);
+  color: var(--gm-fg);
+  font-family: var(--gm-mono);
+  font-size: var(--gm-text-sm);
+  line-height: 1.55;
+  tab-size: 4;
+}
+
+.gm-textview-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 8px 10px;
+  box-shadow: inset 0 0.5px 0 var(--gm-hairline);
+}
+
+.gm-textview-save {
+  height: 26px;
+  padding: 0 14px;
+  border: none;
+  border-radius: var(--gm-control-radius);
+  background: var(--gm-primary);
+  color: var(--gm-primary-fg);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-xs);
+  cursor: pointer;
+}
+
+.gm-textview-save:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* 文件历史 */
+.gm-history-dialog {
+  width: min(760px, 92vw);
+  height: min(560px, 80vh);
+}
+
+.gm-history-list {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+}
+
+.gm-history-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  font-size: var(--gm-text-sm);
+}
+
+.gm-history-row:hover {
+  background: var(--gm-hover);
+}
+
+.gm-history-hash {
+  flex-shrink: 0;
+  color: var(--gm-primary-text);
+  font-family: var(--gm-mono);
+}
+
+.gm-history-message {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--gm-fg);
+}
+
+.gm-history-meta {
+  flex-shrink: 0;
+  color: var(--gm-muted);
+  font-size: var(--gm-text-xs);
+}
+
+@media (max-width: 720px) {
+  .gm-filediff-dialog {
+    width: 100vw;
+    height: 100vh;
+    border-radius: 0;
+  }
+
+  .gm-filediff-side {
+    width: 240px !important;
+  }
+}

@@ -351,6 +351,136 @@ export function createServiceClient(host: HostClient) {
     return serviceCall<FileDiff[]>('git-diff-vs-local', { directory, hash });
   }
 
+  /**
+   * 获取单个文件的差异
+   * @param directory - 仓库目录
+   * @param path - 文件路径（仓库内相对路径）
+   * @param from - 起始版本（父提交；根提交传空串）
+   * @param to - 结束版本（传空串表示与工作区比较）
+   * @param oldPath - 重命名/复制前的路径（可选，用于正确识别 rename）
+   */
+  async function getFileDiff(
+    directory: string,
+    path: string,
+    from: string,
+    to: string,
+    oldPath?: string,
+  ): Promise<FileDiff> {
+    return serviceCall<FileDiff>('git-file-diff', {
+      directory,
+      path,
+      from,
+      to,
+      ...(oldPath ? { oldPath } : {}),
+    });
+  }
+
+  /**
+   * 读取文件在指定版本下的内容
+   * @param directory - 仓库目录
+   * @param path - 文件路径
+   * @param revision - 提交/分支/标签
+   */
+  async function getFileContent(
+    directory: string,
+    path: string,
+    revision: string,
+  ): Promise<{ content: string; binary: boolean; truncated: boolean }> {
+    return serviceCall('git-file-content', { directory, path, revision });
+  }
+
+  /**
+   * 读取文件截止到指定版本的提交历史
+   * @param directory - 仓库目录
+   * @param path - 文件路径
+   * @param revision - 截止版本
+   * @param limit - 条数上限
+   */
+  async function getFileHistory(
+    directory: string,
+    path: string,
+    revision: string,
+    limit = 50,
+  ): Promise<CommitInfo[]> {
+    return serviceCall<CommitInfo[]>('git-file-history', { directory, path, revision, limit });
+  }
+
+  /**
+   * 获取单个文件的 patch 文本
+   * @param directory - 仓库目录
+   * @param path - 文件路径
+   * @param from - 起始版本
+   * @param to - 结束版本
+   * @param oldPath - 重命名前的路径（可选）
+   */
+  async function getFilePatch(
+    directory: string,
+    path: string,
+    from: string,
+    to: string,
+    oldPath?: string,
+  ): Promise<{ patch: string }> {
+    return serviceCall<{ patch: string }>('git-file-patch', {
+      directory,
+      path,
+      from,
+      to,
+      ...(oldPath ? { oldPath } : {}),
+    });
+  }
+
+  /**
+   * 用指定版本覆盖工作区/暂存区中的文件
+   * @param directory - 仓库目录
+   * @param path - 文件路径
+   * @param revision - 版本
+   */
+  async function checkoutFile(directory: string, path: string, revision: string) {
+    return serviceCall<{ success: boolean }>('git-file-checkout', { directory, path, revision });
+  }
+
+  /**
+   * 回滚指定提交对该文件的修改（还原本地工作区，不改写历史）
+   * @param directory - 仓库目录
+   * @param path - 文件路径
+   * @param hash - 提交哈希
+   * @param oldPath - 重命名前的路径（可选）
+   */
+  async function revertFile(
+    directory: string,
+    path: string,
+    hash: string,
+    oldPath?: string,
+  ) {
+    return serviceCall<{ success: boolean }>('git-file-revert', {
+      directory,
+      path,
+      hash,
+      ...(oldPath ? { oldPath } : {}),
+    });
+  }
+
+  /**
+   * 按文件摘取提交改动到工作区
+   * @param directory - 仓库目录
+   * @param path - 文件路径
+   * @param hash - 提交哈希
+   * @param oldPath - 重命名前的路径（可选）
+   */
+  async function applyFileChanges(
+    directory: string,
+    path: string,
+    hash: string,
+    oldPath?: string,
+  ) {
+    return serviceCall<{ success: boolean }>('git-file-apply', {
+      directory,
+      path,
+      hash,
+      ...(oldPath ? { oldPath } : {}),
+    });
+  }
+
   /** 获取分支比较差异 */
   async function getBranchDiff(directory: string, from: string, to: string) {
     return serviceCall('git-branch-diff', { directory, from, to });
@@ -535,6 +665,13 @@ export function createServiceClient(host: HostClient) {
     getCommitDetail,
     getCommitDiffs,
     diffVsLocal,
+    getFileDiff,
+    getFileContent,
+    getFileHistory,
+    getFilePatch,
+    checkoutFile,
+    revertFile,
+    applyFileChanges,
     getBranchDiff,
     reset,
     listWorktrees,

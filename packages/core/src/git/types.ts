@@ -33,6 +33,13 @@ export interface GitCommandOptions {
   timeout?: number;
   /** 额外环境变量 */
   env?: Record<string, string>;
+  /**
+   * 原样返回 stdout（不做 trimEnd）
+   *
+   * 仅用于对空白敏感的输出版本：patch 文本缺少末尾换行/行尾空格会被 git apply
+   * 判为损坏；普通命令保留默认的 trimEnd 行为。
+   */
+  rawOutput?: boolean;
 }
 
 /**
@@ -125,6 +132,10 @@ export interface DiffLine {
 export interface FileDiff {
   /** 文件路径 */
   path: string;
+  /** 重命名/复制前的路径（仅 renamed/copied 时有值） */
+  oldPath?: string;
+  /** 变更类型 */
+  status?: FileStatus;
   /** 变更行数 */
   additions: number;
   /** 删除行数 */

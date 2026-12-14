@@ -1,0 +1,104 @@
+/**
+ * 变更文件目录树单元测试
+ * 覆盖树构建的排序、统计汇总、折叠渲染与点击/右键回调。
+ */
+import { describe, it, expect, vi } from 'vitest';
+import { buildFileTree, renderFileTree } from '../components/file-tree';
+import type { FileDiff } from '../state';
+
+/** 构造文件差异 */
+function diff(path: string, additions: number, deletions: number): FileDiff {
+  return { path, additions, deletions, lines: [] };
+}
+
+describe('buildFileTree', () => {
+  it('按目录分组，目录在前、文件在后，并汇总增删行数', () => {
+    const tree = buildFileTree([
+      diff('README.md', 1, 0),
+      diff('src/app.ts', 3, 1),
+      diff('src/lib/util.ts', 2, 0),
+      diff('docs/guide.md', 5, 4),
+    ]);
+
+    expect(tree.map(node => node.name)).toEqual(['docs', 'src', 'README.md']);
+    const docs = tree[0];
+    expect(docs.kind).toBe('dir');
+    if (docs.kind === 'dir') {
+      expect(docs.fileCount).toBe(1);
+      expect(docs.additions).toBe(5);
+      expect(docs.deletions).toBe(4);
+    }
+
+    const src = tree[1];
+    expect(src.kind).toBe('dir');
+    if (src.kind === 'dir') {
+      expect(src.fileCount).toBe(2);
+      expect(src.additions).toBe(5);
+      expect(src.deletions).toBe(1);
+      // 目录优先于文件
+      expect(src.children.map(node => node.name)).toEqual(['lib', 'app.ts']);
+    }
+  });
+
+  it('根层文件不带目录节点，空路径被忽略', () => {
+    const tree = buildFileTree([diff('a.txt', 1, 1), diff('', 2, 2)]);
+    expect(tree).toHaveLength(1);
+    expect(tree[0]?.kind).toBe('file');
+  });
+});
+
+describe('renderFileTree', () => {
+  const diffs = [
+    diff('src/app.ts', 3, 1),
+    diff('src/lib/util.ts', 2, 0),
+  ];
+
+  /** 创建渲染选项 */
+  function options(overrides: Partial<Parameters<typeof renderFileTree>[1]> = {}) {
+    return {
+      selectedPath: 'src/app.ts',
+      collapsedDirs: new Set<string>(),
+      onToggleDir: vi.fn(),
+      onSelectFile: vi.fn(),
+      onContextMenuFile: vi.fn(),
+      ...overrides,
+    };
+  }
+
+  it('渲染目录与文件行，选中行带选中类', () => {
+    const container = renderFileTree(diffs, options());
+
+    const dir = container.querySelector('[data-dir-path="src"]') as HTMLElement;
+    expect(dir).toBeTruthy();
+    expect(dir.getAttribute('aria-expanded')).toBe('true');
+
+    const selected = container.querySelector('[data-path="src/app.ts"]') as HTMLElement;
+    expect(selected.classList.contains('gm-file-diff-item-selected')).toBe(true);
+    expect(selected.textContent).toContain('app.ts');
+    expect(selected.getAttribute('title')).toBe('src/app.ts');
+  });
+
+  it('折叠目录不渲染子节点，点击目录触发回调', () => {
+    const onToggleDir = vi.fn();
+    const container = renderFileTree(diffs, options({ collapsedDirs: new Set(['src']), onToggleDir }));
+
+    expect(container.querySelectorAll('[data-path]')).toHaveLength(0);
+    (container.querySelector('[data-dir-path="src"]') as HTMLElement).click();
+    expect(onToggleDir).toHaveBeenCalledWith('src');
+  });
+
+  it('点击文件触发选择，右键触发菜单回调', () => {
+    const onSelectFile = vi.fn();
+    const onContextMenuFile = vi.fn();
+    const container = renderFileTree(diffs, options({ onSelectFile, onContextMenuFile }));
+    const file = container.querySelector('[data-path="src/lib/util.ts"]') as HTMLElement;
+
+    file.click();
+    expect(onSelectFile).toHaveBeenCalledWith(expect.objectContaining({ path: 'src/lib/util.ts' }), file);
+
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    file.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(onContextMenuFile).toHaveBeenCalledWith(event, expect.objectContaining({ path: 'src/lib/util.ts' }));
+  });
+});

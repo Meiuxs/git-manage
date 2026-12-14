@@ -43,6 +43,10 @@ export interface DiffLine {
 /** 文件差异 */
 export interface FileDiff {
   path: string;
+  /** 重命名/复制前的路径（仅 renamed/copied 时由 core 返回） */
+  oldPath?: string;
+  /** 变更类型（core 从 patch 头部识别；旧数据可能为空） */
+  status?: 'added' | 'modified' | 'deleted' | 'renamed' | 'copied' | 'untracked' | 'conflicted';
   additions: number;
   deletions: number;
   lines: DiffLine[];

@@ -1,6 +1,7 @@
 import { gitExec } from './executor.js';
-import { parsePatchSections } from './paths.js';
-import type { GitCommandOptions, FileDiff, DiffLine } from './types.js';
+import { assertRepoRelativePath, assertSafeRevision } from './file-ops.js';
+import { parsePatchSections, unquoteGitPath } from './paths.js';
+import type { GitCommandOptions, FileDiff, DiffLine, FileStatus } from './types.js';
 
 /**
  * 解析差异行
@@ -68,6 +69,53 @@ function parseUnifiedDiff(diffOutput: string): DiffLine[] {
 }
 
 /**
+ * 从 patch 头部判断单个文件的变更类型
+ *
+ * 优先读 patch 自带的 `new file mode` / `deleted file mode` / `rename from` 等标记，
+ * 比对路径做字符串猜测可靠：旧实现用 `.new.`、`.modified.` 之类文件名约定，
+ * 真实仓库里几乎永远命中不了，所有文件都被显示成 M。
+ *
+ * @param body - 单个文件的 patch 文本
+ * @returns 文件状态
+ */
+function detectFileStatus(body: string): FileStatus {
+  if (/^new file mode /m.test(body)) return 'added';
+  if (/^deleted file mode /m.test(body)) return 'deleted';
+  if (/^rename from /m.test(body)) return 'renamed';
+  if (/^copy from /m.test(body)) return 'copied';
+  return 'modified';
+}
+
+/**
+ * 从 patch 头部提取重命名/复制前的路径
+ * @param body - 单个文件的 patch 文本
+ * @returns 旧路径；不是重命名/复制时返回 undefined
+ */
+function detectOldPath(body: string): string | undefined {
+  const matched = /^(?:rename|copy) from (.+)$/m.exec(body);
+  return matched ? unquoteGitPath(matched[1]!) : undefined;
+}
+
+/**
+ * 把单个文件的 patch 解析成 FileDiff
+ * @param path - 文件路径（外层已由 numstat 或调用方确定）
+ * @param patch - 该文件的 patch 文本
+ * @returns 文件差异
+ */
+function parseFilePatch(path: string, patch: string): FileDiff {
+  const lines = parseUnifiedDiff(patch);
+  const status = detectFileStatus(patch);
+  return {
+    path,
+    status,
+    ...(status === 'renamed' || status === 'copied' ? { oldPath: detectOldPath(patch) } : {}),
+    additions: lines.filter((line) => line.type === 'add').length,
+    deletions: lines.filter((line) => line.type === 'delete').length,
+    lines,
+  };
+}
+
+/**
  * 把完整 patch 拆成按文件的差异列表
  *
  * 路径由 `parsePatchSections` 从 `diff --git` 头部还原（支持含空格/特殊字符的路径），
@@ -78,15 +126,10 @@ function parseUnifiedDiff(diffOutput: string): DiffLine[] {
  */
 function toFileDiffs(output: string, stats: DiffFileStat[]): FileDiff[] {
   return parsePatchSections(output).map((section, index) => {
-    const lines = parseUnifiedDiff(section.body);
-    return {
-      // 路径以 --numstat -z 的结果为准：`diff --git` 头部在路径含空格时
-      // 是 `a/a b.txt b/a b.txt`，无法无歧义地切出两段
-      path: stats[index]?.path ?? section.path,
-      additions: lines.filter((line) => line.type === 'add').length,
-      deletions: lines.filter((line) => line.type === 'delete').length,
-      lines,
-    };
+    // 路径以 --numstat -z 的结果为准：`diff --git` 头部在路径含空格时
+    // 是 `a/a b.txt b/a b.txt`，无法无歧义地切出两段
+    const path = stats[index]?.path ?? section.path;
+    return parseFilePatch(path, section.body);
   });
 }
 
@@ -185,17 +228,7 @@ async function diffFiles(
 export async function getFileDiff(path: string, options: GitCommandOptions): Promise<FileDiff> {
   // 用数组传参：路径含空格时字符串形式会被 gitExec 按空白拆成多个 pathspec
   const result = await gitExec(['diff', '--', path], options);
-  
-  const lines = parseUnifiedDiff(result.stdout);
-  const additions = lines.filter(l => l.type === 'add').length;
-  const deletions = lines.filter(l => l.type === 'delete').length;
-
-  return {
-    path,
-    additions,
-    deletions,
-    lines,
-  };
+  return parseFilePatch(path, result.stdout);
 }
 
 /**
@@ -256,17 +289,89 @@ export async function getFileDiffAtCommit(
   options: GitCommandOptions
 ): Promise<FileDiff> {
   const result = await gitExec(['diff', commit, '--', path], options);
-  
-  const lines = parseUnifiedDiff(result.stdout);
-  const additions = lines.filter(l => l.type === 'add').length;
-  const deletions = lines.filter(l => l.type === 'delete').length;
+  return parseFilePatch(path, result.stdout);
+}
 
-  return {
-    path,
-    additions,
-    deletions,
-    lines,
-  };
+/**
+ * 获取单个文件在两个版本之间的差异
+ *
+ * 参数语义与 getCommitDiff 一致：
+ * - `from` 为空：用 `git show` 取 `to`（根提交没有父提交）
+ * - `to` 为空：与工作区比较（`git diff <from> -- <path>`）
+ *
+ * @param path - 文件路径
+ * @param from - 起始版本（父提交哈希；根提交传空串）
+ * @param to - 结束版本（提交哈希；与工作区比较时传空串）
+ * @param options - Git 命令选项
+ * @returns 文件差异
+ */
+export async function getFileDiffBetween(
+  path: string,
+  from: string,
+  to: string,
+  options: GitCommandOptions,
+  oldPath?: string
+): Promise<FileDiff> {
+  assertRepoRelativePath(path);
+  if (oldPath) assertRepoRelativePath(oldPath);
+  if (from) assertSafeRevision(from);
+  if (to) assertSafeRevision(to);
+
+  if (!from) {
+    if (!to) return { path, additions: 0, deletions: 0, lines: [] };
+    const result = await gitExec(['show', '--format=', to, '--', ...(oldPath ? [oldPath] : []), path], options);
+    return parseFilePatch(path, result.stdout);
+  }
+
+  // 重命名文件的旧路径也交给 pathspec：只给新路径时 git 会把整文件当成新增，
+  // diff 里看不到 rename 标记，状态/统计都会失真
+  const pathArgs = oldPath ? [oldPath, path] : [path];
+  const args = to
+    ? ['diff', from, to, '--', ...pathArgs]
+    : ['diff', from, '--', ...pathArgs];
+  const result = await gitExec(args, options);
+  return parseFilePatch(path, result.stdout);
+}
+
+/**
+ * 获取单个文件的原始 patch 文本
+ *
+ * 供「创建补丁」展示/复制，以及按文件应用改动（cherry-pick）使用。
+ *
+ * @param path - 文件路径
+ * @param from - 起始版本（根提交传空串）
+ * @param to - 结束版本（与工作区比较时传空串）
+ * @param options - Git 命令选项
+ * @returns patch 文本；无差异时为空串
+ */
+export async function getFilePatch(
+  path: string,
+  from: string,
+  to: string,
+  options: GitCommandOptions,
+  oldPath?: string
+): Promise<string> {
+  assertRepoRelativePath(path);
+  if (oldPath) assertRepoRelativePath(oldPath);
+  if (from) assertSafeRevision(from);
+  if (to) assertSafeRevision(to);
+  const rawOptions = { ...options, rawOutput: true };
+
+  if (!from) {
+    if (!to) return '';
+    const result = await gitExec(
+      ['show', '--format=', to, '--', ...(oldPath ? [oldPath] : []), path],
+      rawOptions
+    );
+    return result.stdout;
+  }
+
+  const pathArgs = oldPath ? [oldPath, path] : [path];
+  const args = to
+    ? ['diff', from, to, '--', ...pathArgs]
+    : ['diff', from, '--', ...pathArgs];
+  const result = await gitExec(args, rawOptions);
+  return result.stdout;
 }
 
 /**

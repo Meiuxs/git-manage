@@ -29,7 +29,7 @@ function getTitle(container: HTMLElement): HTMLElement {
 
 /** 获取标题中的计数文本 */
 function getTitleCount(container: HTMLElement): string {
-  return getTitle(container).querySelector('span')?.textContent ?? '';
+  return getTitle(container).querySelector('.gm-file-diff-title-count')?.textContent ?? '';
 }
 
 /** 获取文件列表容器（splitArea 第一个子元素） */
@@ -111,31 +111,27 @@ const sampleDiffs: FileDiff[] = [
   },
 ];
 
-/** 覆盖各状态标记规则的差异文件路径（顺序与 expectedStatus 一一对应） */
+/** 覆盖各状态标记的差异文件（顺序与 expectedStatus 一一对应） */
 const statusDiffs: FileDiff[] = [
-  { path: 'src/marker.new.ts', additions: 1, deletions: 0, lines: [] },
-  { path: 'src/marker.added.ts', additions: 2, deletions: 0, lines: [] },
-  { path: 'src/marker.deleted.ts', additions: 0, deletions: 1, lines: [] },
-  { path: 'src/marker.removed.ts', additions: 0, deletions: 2, lines: [] },
-  { path: 'src/marker.modified.ts', additions: 3, deletions: 1, lines: [] },
-  { path: 'src/marker.changed.ts', additions: 4, deletions: 1, lines: [] },
-  { path: 'src/marker.renamed.ts', additions: 1, deletions: 1, lines: [] },
-  // 无任何标记：走兜底返回 'M'
-  { path: 'src/plain.ts', additions: 5, deletions: 2, lines: [] },
-  // 同时命中 .modified. 与 .renamed.：应以先命中的 .modified. 为准
-  { path: 'src/mixed.modified.renamed.ts', additions: 6, deletions: 3, lines: [] },
+  { path: 'src/added.ts', status: 'added', additions: 2, deletions: 0, lines: [] },
+  { path: 'src/deleted.ts', status: 'deleted', additions: 0, deletions: 1, lines: [] },
+  { path: 'src/modified.ts', status: 'modified', additions: 3, deletions: 1, lines: [] },
+  { path: 'src/renamed.ts', status: 'renamed', oldPath: 'src/old.ts', additions: 1, deletions: 1, lines: [] },
+  { path: 'src/copied.ts', status: 'copied', additions: 1, deletions: 0, lines: [] },
+  // 无 status 的旧数据：全部新增推断为 A
+  { path: 'src/legacy-add.ts', additions: 5, deletions: 0, lines: [] },
+  // 无 status 的旧数据：增删都有推断为 M
+  { path: 'src/legacy-mod.ts', additions: 6, deletions: 3, lines: [] },
 ];
 
 /** 各路径期望的状态标记与 class 后缀 */
 const expectedStatus: Array<[string, string]> = [
   ['A', 'gm-file-diff-status-add'],
-  ['A', 'gm-file-diff-status-add'],
   ['D', 'gm-file-diff-status-del'],
-  ['D', 'gm-file-diff-status-del'],
-  ['M', 'gm-file-diff-status-mod'],
   ['M', 'gm-file-diff-status-mod'],
   ['R', 'gm-file-diff-status-ren'],
-  ['M', 'gm-file-diff-status-mod'],
+  ['C', 'gm-file-diff-status-ren'],
+  ['A', 'gm-file-diff-status-add'],
   ['M', 'gm-file-diff-status-mod'],
 ];
 
@@ -172,6 +168,8 @@ describe('file-diff', () => {
       setState(s => {
         s.diffs = sampleDiffs;
       });
+      // 扁平视图显示完整路径（默认树状只显示文件名）
+      (getTitle(container).querySelector('[data-view="flat"]') as HTMLElement).click();
 
       expect(getTitleCount(container)).toBe('2');
 
@@ -375,9 +373,13 @@ describe('file-diff', () => {
       setState(s => {
         s.diffs = sampleDiffs;
       });
+      // 视图模式是模块级会话记忆，显式切回树状，避免受前面用例影响
+      (getTitle(container).querySelector('[data-view="tree"]') as HTMLElement).click();
 
       const list = getListContainer(container);
-      expect(list.childNodes.length).toBe(2);
+      // 树状视图下列表只有一个树容器，文件行在树里
+      expect(list.childNodes.length).toBe(1);
+      expect(list.querySelectorAll('[data-path]').length).toBe(2);
       expect(list.firstChild).toBe(list.children[0]);
     });
   });
@@ -388,6 +390,8 @@ describe('file-diff', () => {
       setState(s => {
         s.diffs = statusDiffs;
       });
+      // 切到扁平视图，保持与 fixture 相同的顺序（树状会按文件名排序）
+      (getTitle(container).querySelector('[data-view="flat"]') as HTMLElement).click();
 
       const items = getListContainer(container).querySelectorAll('[data-path]');
       expect(items.length).toBe(statusDiffs.length);
@@ -425,6 +429,8 @@ describe('file-diff', () => {
       setState(s => {
         s.diffs = sampleDiffs;
       });
+      // 视图模式是模块级会话记忆，显式切回树状，避免受前面用例影响
+      (getTitle(container).querySelector('[data-view="tree"]') as HTMLElement).click();
 
       const list = getListContainer(container);
       const item = list.querySelector('[data-path="src/app.ts"]') as HTMLElement;
@@ -585,6 +591,64 @@ describe('file-diff', () => {
       } finally {
         restore();
       }
+    });
+  });
+
+  describe('树状 / 列表视图', () => {
+    it('默认树状视图按目录分组，点击目录可折叠与展开', () => {
+      const { container } = createPanel();
+      setState(s => {
+        s.diffs = sampleDiffs;
+      });
+      (getTitle(container).querySelector('[data-view="tree"]') as HTMLElement).click();
+
+      const list = getListContainer(container);
+      const dir = list.querySelector('.gm-file-tree-dir') as HTMLElement;
+      expect(dir).toBeTruthy();
+      expect(dir.textContent).toContain('src/');
+      expect(list.querySelectorAll('[data-path]').length).toBe(2);
+
+      dir.click();
+      expect(list.querySelectorAll('[data-path]').length).toBe(0);
+      expect((list.querySelector('.gm-file-tree-dir') as HTMLElement).getAttribute('aria-expanded')).toBe('false');
+
+      (list.querySelector('.gm-file-tree-dir') as HTMLElement).click();
+      expect(list.querySelectorAll('[data-path]').length).toBe(2);
+    });
+
+    it('切换列表视图后显示完整路径，并记住本次会话的选择', () => {
+      const { container } = createPanel();
+      setState(s => {
+        s.diffs = sampleDiffs;
+      });
+
+      const flatButton = getTitle(container).querySelector('[data-view="flat"]') as HTMLElement;
+      flatButton.click();
+      expect(flatButton.getAttribute('aria-pressed')).toBe('true');
+
+      const first = getListContainer(container).querySelector('[data-path="src/app.ts"]') as HTMLElement;
+      expect(first.textContent).toContain('src/app.ts');
+      expect(getListContainer(container).querySelector('.gm-file-tree')).toBeNull();
+    });
+
+    it('标题栏放大按钮打开大窗口，关闭按钮移除覆盖层', () => {
+      const { container } = createPanel();
+      setState(s => {
+        s.diffs = sampleDiffs;
+      });
+      (getTitle(container).querySelector('[data-view="tree"]') as HTMLElement).click();
+
+      (getTitle(container).querySelector('[data-action="expand-window"]') as HTMLElement).click();
+
+      const overlay = document.getElementById('git-file-diff-window');
+      expect(overlay).toBeTruthy();
+      expect(overlay!.textContent).toContain('变更文件');
+      // 大窗口默认树状，且有筛选与视图切换
+      expect(overlay!.querySelector('.gm-file-tree-dir')).toBeTruthy();
+      expect(overlay!.querySelector('[data-role="filter"]')).toBeTruthy();
+
+      (overlay!.querySelector('[data-action="close"]') as HTMLElement).click();
+      expect(document.getElementById('git-file-diff-window')).toBeNull();
     });
   });
 });

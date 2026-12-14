@@ -5,6 +5,10 @@
 export { createBranchPanel } from './branch-panel';
 export { createCommitListPanel } from './commit-list';
 export { createFileDiffPanel } from './file-diff';
+export { showFileDiffWindow } from './file-diff-window';
+export type { FileDiffWindowHandle, FileDiffWindowOptions } from './file-diff-window';
+export { showFileHistoryDialog, showTextDialog } from './file-dialogs';
+export { buildFileTree, renderFileTree } from './file-tree';
 export { createCommitDetailPanel } from './commit-detail';
 export { createConsolePanel } from './console-panel';
 export type { ConsolePanelHandle } from './console-panel';

@@ -141,7 +141,8 @@ export async function gitExec(
       maxBuffer: 10 * 1024 * 1024, // 10MB
     });
 
-    const stdout = result.stdout.trimEnd();
+    // 默认清掉尾部空白；rawOutput 用于 patch 这类对末尾换行/行尾空格敏感的输出版本
+    const stdout = options.rawOutput ? result.stdout : result.stdout.trimEnd();
     const stderr = result.stderr.trim();
 
     // 无论成败都记录，便于用户在控制台排查命令与输出
@@ -170,7 +171,8 @@ export async function gitExec(
       killed?: boolean;
     };
 
-    const failStdout = execError.stdout ?? '';
+    const rawFailStdout = execError.stdout ?? '';
+    const failStdout = options.rawOutput ? rawFailStdout : rawFailStdout.trimEnd();
     const failStderr = execError.killed ? '命令执行超时' : (execError.stderr ?? '');
     const failCode = execError.killed ? -1 : (execError.code ?? 1);
 
