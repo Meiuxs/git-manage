@@ -42,7 +42,11 @@ export function createBranchPanel(
   let groupsHost: HTMLElement | null = null;
   /** Worktrees 分组句柄 */
   let worktreesGroup: WorktreesGroupHandle | null = null;
-  const expandedGroups = new Set<string>([t('branch.groupHead'), t('branch.groupLocal')]);
+  const expandedGroups = new Set<string>([t('branch.groupLocal')]);
+  /** 是否已按当前分支自动展开过文件夹（每个面板实例只做一次） */
+  let autoExpandedCurrent = false;
+  /** 是否已把当前分支滚入视野（每个面板实例只做一次） */
+  let scrolledToCurrent = false;
   let unsubscribe: (() => void) | null = null;
   /** SDK UI Kit 搜索框 handle（分支搜索）：render 重建前与组件 dispose 时统一释放 */
   let searchHandle: SearchFieldHandle | null = null;
@@ -225,18 +229,17 @@ export function createBranchPanel(
       return branch.name.toLowerCase().includes(state.branchFilter.toLowerCase());
     });
 
-    // 本地分支：包含当前分支（对齐 IDEA，当前分支只出现在本地分组内，不再单列 HEAD 组）
-    const current = filteredBranches.filter(b => b.isCurrent);
-    // 本地分支：包含当前分支（对齐 IDEA，当前分支同时存在于 HEAD 组与本地组）
+    // 当前分支只在「本地」分组里出现一次（不再单列 HEAD 组），
+    // 首次拿到数据时自动展开它所在的文件夹，避免当前分支藏在默认折叠的文件夹里
+    if (!autoExpandedCurrent && state.branches.length > 0) {
+      autoExpandedCurrent = true;
+      const currentBranch = state.branches.find(b => b.isCurrent);
+      const parts = currentBranch?.name.split('/') ?? [];
+      if (parts.length > 1) expandedGroups.add(parts[0]!);
+    }
+
     const local = filteredBranches.filter(b => !b.isRemote);
     const remote = filteredBranches.filter(b => b.isRemote);
-
-    // HEAD(当前分支)：独立分组，点击即把提交列表过滤到当前分支提交
-    if (current.length > 0) {
-      groupsHost.appendChild(
-        createGroup(t('branch.groupHead'), current, expandedGroups.has(t('branch.groupHead')))
-      );
-    }
 
     // 本地分支 - 按文件夹分组
     if (local.length > 0) {
@@ -251,17 +254,27 @@ export function createBranchPanel(
         createGroup(t('branch.groupRemote'), remote, expandedGroups.has(t('branch.groupRemote')))
       );
     }
+
+    // 首次渲染后把当前分支滚入视野（只做一次，避免后续状态刷新抢走滚动位置）
+    if (!scrolledToCurrent) {
+      const currentItem = groupsHost.querySelector<HTMLElement>('.gm-branch-item-current');
+      if (currentItem) {
+        scrolledToCurrent = true;
+        if (typeof currentItem.scrollIntoView === 'function') {
+          currentItem.scrollIntoView({ block: 'nearest' });
+        }
+      }
+    }
   };
 
   /**
-   * 展开全部可折叠分组：HEAD(当前分支)/本地/远程 三大分组，
+   * 展开全部可折叠分组：本地/远程 两个分组，
    * 以及"本地"分组内由 createCollapsibleGroup 渲染的文件夹分组
    * （文件夹 key 与 groupBranches 一致，取分支名第一段）
    * dispose 后调用为安全空操作
    */
   const expandAll = () => {
     if (disposed) return;
-    expandedGroups.add(t('branch.groupHead'));
     expandedGroups.add(t('branch.groupLocal'));
     expandedGroups.add(t('branch.groupRemote'));
     for (const branch of getState().branches) {
@@ -294,7 +307,7 @@ export function createBranchPanel(
   };
   render();
   /**
-   * 折叠全部分组（HEAD / 本地 / 远程 / 文件夹），对齐 IDEA Collapse All
+   * 折叠全部分组（本地 / 远程 / 文件夹），对齐 IDEA Collapse All
    */
   const collapseAll = () => {
     if (disposed) return;
@@ -345,11 +358,12 @@ export function createBranchPanel(
   /** 创建可折叠分组 */
   function createCollapsibleGroup(title: string, groups: Map<string, Branch[]>): HTMLElement {
     const isExpanded = expandedGroups.has(title);
+    const total = [...groups.values()].reduce((sum, list) => sum + list.length, 0);
 
     const groupEl = html`
       <div class="gm-branch-group">
         <div data-group="${title}" class="gm-branch-group-header" aria-expanded="${isExpanded ? 'true' : 'false'}">
-          ${treeCaret(isExpanded)}${title}
+          ${treeCaret(isExpanded)}${title}<span class="gm-branch-group-count">(${total})</span>
         </div>
       </div>
     `;
@@ -373,7 +387,7 @@ export function createBranchPanel(
           if (folderExpanded) {
             for (const branch of branches) {
               const branchItem = createBranchItem(branch);
-              branchItem.style.paddingLeft = '76px';
+              branchItem.style.paddingLeft = '64px';
               folderEl.appendChild(branchItem);
             }
           }
@@ -397,7 +411,7 @@ export function createBranchPanel(
     const group = html`
       <div class="gm-branch-group">
         <div data-group="${title}" class="gm-branch-group-header" aria-expanded="${expanded ? 'true' : 'false'}">
-          ${treeCaret(expanded)}${title}
+          ${treeCaret(expanded)}${title}<span class="gm-branch-group-count">(${branches.length})</span>
         </div>
       </div>
     `;
@@ -436,10 +450,11 @@ export function createBranchPanel(
       <div 
         class="${itemClass}"
         data-branch="${branch.name}"
+        title="${branch.name}"
       >
         <span class="${iconClass}">${getIcon(itemIcon)}</span>
-        ${isFavorite ? raw(`<span class="gm-branch-item-star" title="${t('branch.unfavorite')}">${getIcon('favorite').value}</span>`) : ''}
         <span class="${nameClass}">${branch.name}</span>
+        ${isFavorite ? raw(`<span class="gm-branch-item-star" title="${t('branch.unfavorite')}">${getIcon('favorite').value}</span>`) : ''}
         ${branch.hasUnpushed && branch.unpushedCount
           ? html`<span class="gm-branch-badge gm-branch-badge-ahead"><span class="gm-branch-badge-count">${branch.unpushedCount}</span><span class="gm-branch-badge-arrow" aria-hidden="true">↑</span></span>`
           : ''}

@@ -138,20 +138,22 @@ describe('branch-panel', () => {
     // 搜索框存在
     expect(container.querySelector(`input[placeholder="${t('branch.searchPlaceholder')}"]`)).toBeTruthy();
 
-    // HEAD(当前分支) 分组存在且默认展开
-    expect(groupHeader('HEAD(当前分支)')).toBeTruthy();
-    expect(branchItem('main')).toBeTruthy();
-
-    // 本地分组默认展开：同样包含当前分支（HEAD 组与本地组各一份）
+    // 不再单列 HEAD 组：当前分支只在「本地」分组里出现一次
+    expect(groupHeader('HEAD(当前分支)')).toBeNull();
     expect(groupHeader('本地')).toBeTruthy();
+    expect(branchItem('main')).toBeTruthy();
     expect(branchItem('develop')).toBeTruthy();
-    expect(container.querySelectorAll('[data-branch="main"]').length).toBe(2);
+    expect(container.querySelectorAll('[data-branch="main"]').length).toBe(1);
     expect(groupHeader('feature')).toBeTruthy();
     expect(branchItem('feature/login')).toBeFalsy();
 
     // 远程分组默认折叠，展开后才显示远程分支
     expect(groupHeader('远程')).toBeTruthy();
     expect(branchItem('origin/main')).toBeFalsy();
+
+    // 分区标题显示分支数量（工作树分组有独立计数）
+    expect(groupHeader('本地').textContent).toContain('(3)');
+    expect(groupHeader('远程').textContent).toContain('(1)');
   });
 
   it('左栏顶部应渲染 Worktrees 分组且位于分支分组之上', async () => {
@@ -248,7 +250,25 @@ describe('branch-panel', () => {
     // 收藏分支带星标 svg（title 为「取消收藏」），未收藏分支没有
     const star = branchItem('develop').querySelector('span[title="取消收藏"]');
     expect(star?.querySelector('svg')).toBeTruthy();
+    // 星标在名字右侧，不再把名字列挤歪
+    expect(branchItem('develop').lastElementChild).toBe(star);
     expect(branchItem('main').querySelector('span[title="取消收藏"]')).toBeNull();
+  });
+
+  it('当前分支在文件夹内时应自动展开该文件夹，保证首屏可见', () => {
+    setState(s => {
+      s.branches = [
+        { name: 'main', isCurrent: false, isRemote: false },
+        { name: 'feature/current-work', isCurrent: true, isRemote: false },
+        { name: 'feature/other', isCurrent: false, isRemote: false },
+      ];
+    });
+    createPanel();
+
+    // 文件夹默认折叠，但当前分支所在文件夹自动展开
+    expect(groupHeader('feature').getAttribute('aria-expanded')).toBe('true');
+    expect(branchItem('feature/current-work')).toBeTruthy();
+    expect(branchItem('feature/current-work').classList.contains('gm-branch-item-current')).toBe(true);
   });
 
   it('点击分组标题应该展开/折叠分组（本地分组）', () => {
@@ -297,9 +317,9 @@ describe('branch-panel', () => {
     expect(groupHeader('本地').getAttribute('aria-expanded')).toBe('true');
     expect(branchItem('main')).toBeTruthy();
 
-    // 点击折叠：本地组内子项消失，箭头朝右
-    // 当前分支 main 在 HEAD 组仍有一份，故用仅存在于本地组的 develop 断言
+    // 点击折叠：本地组内子项消失，箭头朝右（当前分支只在本地组，折叠后同样不可见）
     groupHeader('本地').click();
+    expect(branchItem('main')).toBeFalsy();
     expect(branchItem('develop')).toBeFalsy();
     expect(groupHeader('本地').getAttribute('aria-expanded')).toBe('false');
 
@@ -433,8 +453,8 @@ describe('branch-panel', () => {
     const searchInput = container.querySelector('input');
     setState(s => { s.branches = makeBranches(); });
 
-    // 可见分支：main（HEAD 组一份 + 本地组一份）+ develop（本地组） = 3
-    expect(container.querySelectorAll('[data-branch]').length).toBe(3);
+    // 可见分支：main + develop（feature 文件夹默认折叠） = 2；当前分支不再重复
+    expect(container.querySelectorAll('[data-branch]').length).toBe(2);
     // 搜索框节点未被重建（仅列表局部渲染）
     expect(container.querySelector('input')).toBe(searchInput);
   });
@@ -700,7 +720,7 @@ describe('branch-panel', () => {
     expect(list.textContent).toContain('hotfix');
   });
 
-  it('没有当前分支与远程分支时不应该渲染 HEAD 与远程分组', () => {
+  it('没有远程分支时不应渲染远程分组，也不再单列 HEAD 组', () => {
     setState(s => {
       s.branches = [
         { name: 'dev-one', isCurrent: false, isRemote: false },
@@ -783,7 +803,7 @@ describe('branch-panel', () => {
     groupHeader('feature').click();
     expect(groupHeader('feature').getAttribute('aria-expanded')).toBe('true');
     expect(branchItem('feature/login')).toBeTruthy();
-    expect(branchItem('feature/login').style.paddingLeft).toBe('76px');
+    expect(branchItem('feature/login').style.paddingLeft).toBe('64px');
 
     // 再次折叠：箭头回到朝右
     groupHeader('feature').click();
@@ -824,6 +844,8 @@ describe('branch-panel', () => {
     // 当前分支的图标位是 ✓（带当前态类），普通分支不是
     expect(main.querySelector('.gm-branch-item-icon-current')).toBeTruthy();
     expect(develop.querySelector('.gm-branch-item-icon-current')).toBeNull();
+    // 截断时通过 title 查看完整分支名
+    expect(develop.getAttribute('title')).toBe('develop');
 
     // 去掉空白后文本恰好是分支名：非收藏分支没有多余标记文本
     expect(develop.textContent?.replace(/\s+/g, '')).toBe('develop');
@@ -886,12 +908,11 @@ describe('branch-panel', () => {
     expect(branchItem('inconsistent').textContent).not.toContain('↓');
   });
 
-  it('expandAll 应展开全部分组（HEAD/本地/远程/文件夹）', () => {
+  it('expandAll 应展开全部分组（本地/远程/文件夹）', () => {
     setState(s => { s.branches = makeBranches(); });
     const panel = createPanel();
 
-    // 预置折叠：HEAD 与本地点击折叠；远程与 feature 文件夹默认即折叠
-    groupHeader('HEAD(当前分支)').click();
+    // 预置折叠：本地点击折叠；远程与 feature 文件夹默认即折叠
     groupHeader('本地').click();
     expect(branchItem('main')).toBeFalsy();
     expect(branchItem('develop')).toBeFalsy();
@@ -900,8 +921,8 @@ describe('branch-panel', () => {
 
     panel.expandAll();
 
-    // 四个分组箭头全部朝下（含 createCollapsibleGroup 生成的 feature 文件夹分组）
-    for (const group of ['HEAD(当前分支)', '本地', '远程', 'feature']) {
+    // 三个分组箭头全部朝下（含 createCollapsibleGroup 生成的 feature 文件夹分组）
+    for (const group of ['本地', '远程', 'feature']) {
       expect(groupHeader(group).getAttribute('aria-expanded')).toBe('true');
     }
     // 所有子项可见
@@ -1039,14 +1060,14 @@ describe('branch-panel', () => {
 
     panel.expandAll();
 
-    // 集合 = 初始 {'HEAD(当前分支)','本地'} + '远程' + 多级分支首段 'a' + 远程首段 'origin' = 5；
+    // 集合 = 初始 {'本地'} + '远程' + 多级分支首段 'a' + 远程首段 'origin' = 4；
     // 无 '/' 的根分支（main/develop）不产生文件夹 key，'a/b/c' 只取第一段
     expect(parsePayloads(debugSpy.mock.calls)).toEqual([
-      { prefix: '[branch-panel]', event: 'expand_all', groupCount: 5 },
+      { prefix: '[branch-panel]', event: 'expand_all', groupCount: 4 },
     ]);
 
     expect(branchItem('a/b/c')).toBeTruthy();
-    expect(branchItem('a/b/c').style.paddingLeft).toBe('76px');
+    expect(branchItem('a/b/c').style.paddingLeft).toBe('64px');
   });
 
   it('expandAll 后再点击单个分组只应折叠该分组，其余分组保持展开', () => {
@@ -1135,7 +1156,7 @@ describe('branch-panel', () => {
     groupHeader('feat').click();
     expect(branchItem('feat/x')).toBeTruthy();
     expect(branchItem('feat/y')).toBeTruthy();
-    expect(branchItem('feat/x').style.paddingLeft).toBe('76px');
+    expect(branchItem('feat/x').style.paddingLeft).toBe('64px');
     // 展开文件夹不影响根分支渲染
     expect(branchItem('root-a')).toBeTruthy();
   });
