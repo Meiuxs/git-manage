@@ -209,8 +209,13 @@ export async function discardFiles(paths: string[], options: GitCommandOptions):
     if (x === '?' && y === '?') untracked.add(path);
     else if (y !== ' ') tracked.add(path);
   }
-  if (tracked.size > 0) await gitExecStrict(['checkout', '--', ...tracked], options);
-  if (untracked.size > 0) await gitExecStrict(['clean', '-f', '--', ...untracked], options);
+  // 用字面量 pathspec：文件名里的 [ ] * ? 不能被当成通配符，否则丢弃一个文件会误删同目录其它文件
+  if (tracked.size > 0) {
+    await gitExecStrict(['checkout', '--', ...[...tracked].map(path => `:(literal)${path}`)], options);
+  }
+  if (untracked.size > 0) {
+    await gitExecStrict(['clean', '-f', '--', ...[...untracked].map(path => `:(literal)${path}`)], options);
+  }
 }
 
 /** 创建提交的输入 */

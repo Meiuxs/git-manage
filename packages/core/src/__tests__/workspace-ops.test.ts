@@ -50,6 +50,14 @@ describe('工作区操作原语', () => {
     expect(existsSync(join(repoDir, 'new.txt'))).toBe(false);
   });
 
+  it('丢弃按字面量匹配路径，[ ] 不会被当成通配符', async () => {
+    writeFileSync(join(repoDir, 'a[1].txt'), 'x\n');
+    writeFileSync(join(repoDir, 'a1.txt'), 'y\n');
+    await discardFiles(['a[1].txt'], { cwd: repoDir });
+    expect(existsSync(join(repoDir, 'a[1].txt'))).toBe(false);
+    expect(existsSync(join(repoDir, 'a1.txt'))).toBe(true);
+  });
+
   it('提交写入 subject 与 body', async () => {
     writeFileSync(join(repoDir, 'a.txt'), 'one\n');
     await git(['add', '.']);
