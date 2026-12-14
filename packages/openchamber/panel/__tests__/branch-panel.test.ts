@@ -783,7 +783,7 @@ describe('branch-panel', () => {
     groupHeader('feature').click();
     expect(groupHeader('feature').getAttribute('aria-expanded')).toBe('true');
     expect(branchItem('feature/login')).toBeTruthy();
-    expect(branchItem('feature/login').style.paddingLeft).toBe('32px');
+    expect(branchItem('feature/login').style.paddingLeft).toBe('44px');
 
     // 再次折叠：箭头回到朝右
     groupHeader('feature').click();
@@ -821,6 +821,9 @@ describe('branch-panel', () => {
     // 分支图标（getIcon('branchIcon')）以 SVG 渲染
     expect(main.querySelector('svg')).toBeTruthy();
     expect(develop.querySelector('svg')).toBeTruthy();
+    // 当前分支的图标位是 ✓（带当前态类），普通分支不是
+    expect(main.querySelector('.gm-branch-item-icon-current')).toBeTruthy();
+    expect(develop.querySelector('.gm-branch-item-icon-current')).toBeNull();
 
     // 去掉空白后文本恰好是分支名：非收藏分支没有多余标记文本
     expect(develop.textContent?.replace(/\s+/g, '')).toBe('develop');
@@ -873,8 +876,9 @@ describe('branch-panel', () => {
     });
     createPanel();
 
-    expect(branchItem('main').textContent).toContain('↑3');
-    expect(branchItem('main').textContent).toContain('↓2');
+    // 数字在前、箭头在后，与参考树的「444↑ 29↓」一致
+    expect(branchItem('main').textContent).toContain('3↑');
+    expect(branchItem('main').textContent).toContain('2↓');
     expect(branchItem('clean').textContent).not.toContain('↑');
     expect(branchItem('clean').textContent).not.toContain('↓');
     // hasUnpushed/hasUnpulled 为 false 时，即使计数存在也不显示徽标
@@ -1042,7 +1046,7 @@ describe('branch-panel', () => {
     ]);
 
     expect(branchItem('a/b/c')).toBeTruthy();
-    expect(branchItem('a/b/c').style.paddingLeft).toBe('32px');
+    expect(branchItem('a/b/c').style.paddingLeft).toBe('44px');
   });
 
   it('expandAll 后再点击单个分组只应折叠该分组，其余分组保持展开', () => {
@@ -1131,7 +1135,7 @@ describe('branch-panel', () => {
     groupHeader('feat').click();
     expect(branchItem('feat/x')).toBeTruthy();
     expect(branchItem('feat/y')).toBeTruthy();
-    expect(branchItem('feat/x').style.paddingLeft).toBe('32px');
+    expect(branchItem('feat/x').style.paddingLeft).toBe('44px');
     // 展开文件夹不影响根分支渲染
     expect(branchItem('root-a')).toBeTruthy();
   });

@@ -388,7 +388,9 @@
   align-items: center;
   padding: 6px 10px;
   font-size: var(--gm-text-label);
-  color: var(--gm-muted);
+  /* 分组标题：前景色 + 加粗，与下层的分支项拉开层次 */
+  color: var(--gm-fg);
+  font-weight: 600;
   cursor: pointer;
   user-select: none;
 }
@@ -413,9 +415,21 @@
   transform: rotate(90deg);
 }
 
+/* 分组图标：位于 caret 与标题之间；弱化图标以突出标题文字 */
+.gm-group-icon {
+  width: 16px;
+  height: 16px;
+  margin-right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--gm-muted);
+}
+
 /* 文件夹分组容器（带缩进） */
 .gm-branch-folder {
-  margin-left: 12px;
+  margin-left: 14px;
 }
 
 /* 文件夹分组标题行 */
@@ -424,7 +438,8 @@
   align-items: center;
   padding: 5px 10px;
   font-size: var(--gm-text-label);
-  color: var(--gm-muted);
+  color: var(--gm-fg);
+  font-weight: 500;
   cursor: pointer;
   user-select: none;
 }
@@ -433,7 +448,7 @@
 .gm-branch-item {
   display: flex;
   align-items: center;
-  padding: 5px 10px 5px 20px;
+  padding: 5px 10px 5px 26px;
   cursor: pointer;
   font-size: var(--gm-text-sm);
   transition: background-color 120ms ease-out;
@@ -453,6 +468,11 @@
 .gm-branch-item-icon {
   margin-right: 6px;
   flex-shrink: 0;
+}
+
+/* 当前分支图标位是 ✓：用前景色而非弱化色，和加粗分支名一起突出 */
+.gm-branch-item-icon-current {
+  color: var(--gm-fg);
 }
 
 /* 收藏星标 */
@@ -479,18 +499,31 @@
   color: var(--gm-primary-text);
 }
 
-/* 未推送徽标 */
-.gm-branch-badge-unpushed {
-  font-size: 0.857rem;
-  color: var(--gm-success-text);
-  margin-left: 4px;
+/* 领先/落后徽标：数字在前、箭头在后，加粗 + 等宽数字，让提交差数更醒目 */
+.gm-branch-badge {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 1px;
+  margin-left: 6px;
+  font-size: var(--gm-text-xs);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  flex-shrink: 0;
 }
 
-/* 未拉取徽标 */
-.gm-branch-badge-unpulled {
-  font-size: 0.857rem;
+.gm-branch-badge-arrow {
+  font-size: 1.08em;
+}
+
+/* 领先（未推送）：成功色 */
+.gm-branch-badge-ahead {
+  color: var(--gm-success-text);
+}
+
+/* 落后（未拉取）：信息色 */
+.gm-branch-badge-behind {
   color: var(--gm-info-text);
-  margin-left: 4px;
 }
 
 /* ============ commit-list ============ */
@@ -2549,7 +2582,7 @@ body.gm-resizing-v {
 
 .gm-worktree-title {
   flex: 0 0 auto;
-  color: var(--gm-muted);
+  color: inherit;
 }
 
 .gm-worktree-count {
@@ -2572,7 +2605,7 @@ body.gm-resizing-v {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 10px 5px 20px;
+  padding: 5px 10px 5px 26px;
   font-size: var(--gm-text-sm);
   color: var(--gm-fg);
   cursor: default;
@@ -2615,7 +2648,7 @@ body.gm-resizing-v {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 10px 6px 20px;
+  padding: 6px 10px 6px 26px;
   font-size: var(--gm-text-xs);
   color: var(--gm-subtle);
 }
