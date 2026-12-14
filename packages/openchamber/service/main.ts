@@ -60,6 +60,12 @@ import {
   getGitVersion,
   isGitVersionAtLeast,
   MIN_GIT_VERSION,
+  getWorkspaceStatus,
+  getWorkspaceFileDiff,
+  add,
+  unstage,
+  discardFiles,
+  createCommit,
 } from "../../core/dist/index.js";
 
 /** 获取环境变量 */
@@ -130,6 +136,12 @@ function startJob(run: () => Promise<unknown>): string {
     },
   );
   return id;
+}
+
+/** 读取路径数组参数：只接受非空字符串，其余过滤 */
+function readPaths(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === "string" && item.length > 0);
 }
 
 /**
@@ -266,6 +278,45 @@ export async function handleRequest(request: Request): Promise<Response> {
       case "/git-status": {
         const status = await getStatus({ cwd: directory });
         return Response.json(status);
+      }
+      case "/git-workspace-status": {
+        return Response.json(await getWorkspaceStatus({ cwd: directory }));
+      }
+      case "/git-workspace-diff": {
+        const section = body.section;
+        if (section !== "staged" && section !== "unstaged" && section !== "untracked") {
+          return new Response("Invalid section", { status: 400 });
+        }
+        return Response.json(await getWorkspaceFileDiff(String(body.path ?? ""), section, { cwd: directory }));
+      }
+      case "/git-stage": {
+        const paths = readPaths(body.paths);
+        await add(paths, { cwd: directory });
+        return Response.json({ success: true, status: await getWorkspaceStatus({ cwd: directory }) });
+      }
+      case "/git-unstage": {
+        const paths = readPaths(body.paths);
+        await unstage(paths, { cwd: directory });
+        return Response.json({ success: true, status: await getWorkspaceStatus({ cwd: directory }) });
+      }
+      case "/git-discard": {
+        const paths = readPaths(body.paths);
+        await discardFiles(paths, { cwd: directory });
+        return Response.json({ success: true, status: await getWorkspaceStatus({ cwd: directory }) });
+      }
+      case "/git-commit": {
+        const jobId = startJob(async () => {
+          const hash = await createCommit(
+            {
+              subject: String(body.subject ?? ""),
+              body: typeof body.body === "string" ? body.body : undefined,
+              amend: body.amend === true,
+            },
+            { cwd: directory },
+          );
+          return { hash };
+        });
+        return Response.json({ jobId }, { status: 202 });
       }
       case "/git-branches": {
         const branches = await getBranches(directory);
@@ -583,7 +634,10 @@ export async function handleRequest(request: Request): Promise<Response> {
         return Response.json({ jobId }, { status: 202 });
       }
       case "/git-push": {
-        const jobId = startJob(() => push({ cwd: directory, timeout: LONG_OP_TIMEOUT_MS }));
+        const remote = typeof body.remote === "string" ? body.remote : undefined;
+        const branch = typeof body.branch === "string" ? body.branch : undefined;
+        const setUpstream = body.setUpstream === true;
+        const jobId = startJob(() => push({ cwd: directory, timeout: LONG_OP_TIMEOUT_MS }, remote, branch, setUpstream));
         return Response.json({ jobId }, { status: 202 });
       }
       case "/git-force-push": {

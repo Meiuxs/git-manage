@@ -1,0 +1,291 @@
+/**
+ * service 路由测试：工作区（本地更改）
+ * 用真实临时仓库验证「本地更改」相关路由的副作用与返回结构，
+ * 沿用 routes-commit.test.ts 的 call/waitJob 风格。
+ */
+
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const execFileAsync = promisify(execFile);
+/** 测试 token（verifyToken 依赖环境变量） */
+const TOKEN = 'test-token-workspace-workspace';
+/** 测试仓库目录 */
+let repoDir = '';
+
+/** 工作区状态的最小字段（只声明断言用到的部分） */
+interface WorkspaceStatusLike {
+  currentBranch: string;
+  hasCommits: boolean;
+  staged: Array<{ path: string }>;
+  unstaged: Array<{ path: string }>;
+  conflicted: Array<{ path: string }>;
+}
+
+/** 单文件差异的最小字段 */
+interface FileDiffLike {
+  path: string;
+  status?: string;
+  additions: number;
+  deletions: number;
+  lines: Array<{ type: string; content: string }>;
+  binary?: boolean;
+  truncated?: boolean;
+}
+
+/** 变更路由的返回结构 */
+interface MutationResult {
+  success: boolean;
+  status: WorkspaceStatusLike;
+}
+
+/**
+ * 在测试仓库执行 git 命令
+ * @param args git 参数
+ * @param cwd 工作目录，默认测试仓库
+ * @returns stdout
+ */
+async function git(args: string[], cwd = repoDir): Promise<string> {
+  const { stdout } = await execFileAsync('git', args, { cwd });
+  return stdout.trim();
+}
+
+/**
+ * 调用 service 路由
+ * @param path 路由路径（不含前导 /）
+ * @param body 请求体
+ * @returns 响应状态与解析后的数据
+ */
+async function call<T = unknown>(
+  path: string,
+  body: Record<string, unknown> = {},
+): Promise<{ status: number; data: T }> {
+  // 动态导入：避免模块顶层的 Bun.serve 在测试环境执行
+  const { handleRequest } = await import('../main');
+  const res = await handleRequest(
+    new Request(`http://localhost/${path}`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${TOKEN}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    }),
+  );
+  const text = await res.text();
+  let data: unknown = text;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    // 非 JSON 保留原文
+  }
+  return { status: res.status, data: data as T };
+}
+
+/**
+ * 轮询后台任务直到完成
+ * @param jobId 任务 id
+ * @returns 任务结果
+ */
+async function waitJob<T = unknown>(jobId: string): Promise<T> {
+  for (let i = 0; i < 400; i += 1) {
+    const { data } = await call<{ state: string; result?: T; error?: string }>('git-job-status', { jobId });
+    if (data.state === 'done') return data.result as T;
+    if (data.state === 'failed') throw new Error(data.error ?? 'job failed');
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  throw new Error('job 超时');
+}
+
+beforeEach(async () => {
+  repoDir = mkdtempSync(join(tmpdir(), 'gm-svc-ws-'));
+  process.env.OPENCHAMBER_SERVICE_TOKEN = TOKEN;
+  vi.resetModules();
+  await git(['init', '-b', 'main']);
+  await git(['config', 'user.email', 't@example.com']);
+  await git(['config', 'user.name', 'T']);
+  await git(['config', 'commit.gpgsign', 'false']);
+  // 固定行尾，避免 Windows 全局 core.autocrlf=true 让写入内容被 checkout 成 CRLF
+  await git(['config', 'core.autocrlf', 'false']);
+  writeFileSync(join(repoDir, 'a.txt'), 'one\n');
+  await git(['add', '.']);
+  await git(['commit', '-m', 'init']);
+});
+
+afterEach(() => {
+  rmSync(repoDir, { recursive: true, force: true });
+});
+
+describe('service 工作区路由', () => {
+  it('status → stage → unstage 返回最新状态', async () => {
+    writeFileSync(join(repoDir, 'a.txt'), 'two\n');
+    const status = await call<WorkspaceStatusLike>('git-workspace-status', { directory: repoDir });
+    expect(status.status).toBe(200);
+    expect(status.data.unstaged.map(e => e.path)).toContain('a.txt');
+
+    const staged = await call<MutationResult>('git-stage', { directory: repoDir, paths: ['a.txt'] });
+    expect(staged.status).toBe(200);
+    expect(staged.data.success).toBe(true);
+    expect(staged.data.status.staged.map(e => e.path)).toEqual(['a.txt']);
+
+    const unstaged = await call<MutationResult>('git-unstage', { directory: repoDir, paths: ['a.txt'] });
+    expect(unstaged.status).toBe(200);
+    expect(unstaged.data.success).toBe(true);
+    expect(unstaged.data.status.staged).toEqual([]);
+    expect(unstaged.data.status.unstaged.map(e => e.path)).toContain('a.txt');
+  });
+
+  it('workspace-diff 按 staged / unstaged / untracked 返回差异，非法 section 返回 400', async () => {
+    writeFileSync(join(repoDir, 'a.txt'), 'two\n');
+    const unstaged = await call<FileDiffLike>('git-workspace-diff', {
+      directory: repoDir,
+      path: 'a.txt',
+      section: 'unstaged',
+    });
+    expect(unstaged.status).toBe(200);
+    expect(unstaged.data.path).toBe('a.txt');
+    expect(unstaged.data.lines.map(l => l.content)).toContain('two');
+
+    await call('git-stage', { directory: repoDir, paths: ['a.txt'] });
+    const staged = await call<FileDiffLike>('git-workspace-diff', {
+      directory: repoDir,
+      path: 'a.txt',
+      section: 'staged',
+    });
+    expect(staged.status).toBe(200);
+    expect(staged.data.lines.map(l => l.content)).toContain('two');
+
+    writeFileSync(join(repoDir, 'new.txt'), 'x\n');
+    const untracked = await call<FileDiffLike>('git-workspace-diff', {
+      directory: repoDir,
+      path: 'new.txt',
+      section: 'untracked',
+    });
+    expect(untracked.status).toBe(200);
+    expect(untracked.data.status).toBe('untracked');
+    expect(untracked.data.lines.map(l => l.content)).toContain('x');
+
+    const invalid = await call('git-workspace-diff', {
+      directory: repoDir,
+      path: 'a.txt',
+      section: 'nope',
+    });
+    expect(invalid.status).toBe(400);
+  });
+
+  it('变更路由只接受字符串路径，非字符串与空串被过滤；空 paths 幂等', async () => {
+    writeFileSync(join(repoDir, 'a.txt'), 'two\n');
+    writeFileSync(join(repoDir, 'b.txt'), 'b\n');
+
+    // 非字符串/空串被过滤，只暂存 a.txt
+    const staged = await call<MutationResult>('git-stage', {
+      directory: repoDir,
+      paths: ['a.txt', 42, '', null, { path: 'b.txt' }],
+    });
+    expect(staged.status).toBe(200);
+    expect(staged.data.success).toBe(true);
+    expect(staged.data.status.staged.map(e => e.path)).toEqual(['a.txt']);
+    expect(staged.data.status.unstaged.map(e => e.path)).toContain('b.txt');
+
+    // 空数组直接成功，返回当前状态且不改动任何内容
+    const noop = await call<MutationResult>('git-stage', { directory: repoDir, paths: [] });
+    expect(noop.status).toBe(200);
+    expect(noop.data.success).toBe(true);
+    expect(noop.data.status.staged.map(e => e.path)).toEqual(['a.txt']);
+
+    // paths 不是数组时也按空数组处理
+    const missing = await call<MutationResult>('git-unstage', { directory: repoDir, paths: 'a.txt' });
+    expect(missing.status).toBe(200);
+    expect(missing.data.success).toBe(true);
+    expect(missing.data.status.staged.map(e => e.path)).toEqual(['a.txt']);
+  });
+
+  it('discard 分别处理已跟踪与未跟踪文件', async () => {
+    writeFileSync(join(repoDir, 'a.txt'), 'changed\n');
+    writeFileSync(join(repoDir, 'new.txt'), 'x\n');
+    const res = await call<MutationResult>('git-discard', {
+      directory: repoDir,
+      paths: ['a.txt', 'new.txt'],
+    });
+    expect(res.status).toBe(200);
+    expect(res.data.success).toBe(true);
+    expect(readFileSync(join(repoDir, 'a.txt'), 'utf8')).toBe('one\n');
+    expect(existsSync(join(repoDir, 'new.txt'))).toBe(false);
+    expect(res.data.status.unstaged).toEqual([]);
+  });
+
+  it('commit 作为后台任务执行并返回 hash', async () => {
+    writeFileSync(join(repoDir, 'a.txt'), 'two\n');
+    writeFileSync(join(repoDir, 'b.txt'), 'b\n');
+    await call('git-stage', { directory: repoDir, paths: ['a.txt', 'b.txt'] });
+    const started = await call<{ jobId: string }>('git-commit', {
+      directory: repoDir,
+      subject: '标题',
+      body: '正文',
+    });
+    expect(started.status).toBe(202);
+    const result = await waitJob<{ hash: string }>(started.data.jobId);
+    expect(result.hash).toMatch(/^[0-9a-f]{40}$/);
+    expect(result.hash).toBe(await git(['rev-parse', 'HEAD']));
+    expect(await git(['log', '-1', '--format=%B'])).toBe('标题\n\n正文');
+  });
+
+  it('commit amend 改写最近提交并返回新 hash', async () => {
+    writeFileSync(join(repoDir, 'a.txt'), 'two\n');
+    await call('git-stage', { directory: repoDir, paths: ['a.txt'] });
+    const before = await git(['rev-parse', 'HEAD']);
+    const started = await call<{ jobId: string }>('git-commit', {
+      directory: repoDir,
+      subject: '新标题',
+      amend: true,
+    });
+    expect(started.status).toBe(202);
+    const result = await waitJob<{ hash: string }>(started.data.jobId);
+    expect(result.hash).not.toBe(before);
+    expect(result.hash).toBe(await git(['rev-parse', 'HEAD']));
+    expect(await git(['log', '-1', '--format=%s'])).toBe('新标题');
+    expect((await git(['log', '--format=%H'])).split('\n')).toHaveLength(1);
+  });
+
+  it('commit 空 subject 由任务失败返回错误', async () => {
+    writeFileSync(join(repoDir, 'a.txt'), 'two\n');
+    await call('git-stage', { directory: repoDir, paths: ['a.txt'] });
+    const started = await call<{ jobId: string }>('git-commit', { directory: repoDir, subject: '   ' });
+    expect(started.status).toBe(202);
+    await expect(waitJob(started.data.jobId)).rejects.toThrow(/提交信息不能为空/);
+  });
+
+  it('commit 钩子失败把 stderr 带进任务错误', async () => {
+    writeFileSync(join(repoDir, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\necho boom >&2\nexit 1\n', { mode: 0o755 });
+    writeFileSync(join(repoDir, 'a.txt'), 'two\n');
+    await call('git-stage', { directory: repoDir, paths: ['a.txt'] });
+    const started = await call<{ jobId: string }>('git-commit', { directory: repoDir, subject: 'x' });
+    expect(started.status).toBe(202);
+    await expect(waitJob(started.data.jobId)).rejects.toThrow(/boom/);
+    // 失败后提交历史不变（仍只有 init）
+    expect((await git(['log', '--format=%H'])).split('\n')).toHaveLength(1);
+  });
+
+  it('push 带 setUpstream 推到本地 bare 仓库', async () => {
+    const bareDir = mkdtempSync(join(tmpdir(), 'gm-svc-bare-'));
+    try {
+      await git(['init', '--bare'], bareDir);
+      // 统一为正斜杠，避免 Windows 路径在远端 URL 中被转义
+      await git(['remote', 'add', 'origin', bareDir.replace(/\\/g, '/')]);
+      const started = await call<{ jobId: string }>('git-push', {
+        directory: repoDir,
+        branch: 'main',
+        setUpstream: true,
+      });
+      expect(started.status).toBe(202);
+      await waitJob(started.data.jobId);
+      expect(await git(['rev-parse', '--abbrev-ref', 'main@{u}'])).toBe('origin/main');
+    } finally {
+      rmSync(bareDir, { recursive: true, force: true });
+    }
+  });
+});

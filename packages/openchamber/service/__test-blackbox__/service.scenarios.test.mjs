@@ -343,3 +343,51 @@ describe('场景：查询一致性', () => {
     assert.ok(res.data.some(d => d.path === 'diff.txt'));
   });
 });
+
+describe('场景：工作区（本地更改）', () => {
+  test('暂存 → 提交 → 推送到本地 bare 仓库', async () => {
+    const dir = await createRepo();
+    const bare = mkdtempSync(join(tmpdir(), 'git-manage-sc-bare-'));
+    cleanups.push(bare);
+    await git(['init', '--bare'], bare);
+    await git(['remote', 'add', 'origin', bare], dir);
+
+    writeFileSync(join(dir, 'ws.txt'), 'hello\n');
+
+    const status = await post('git-workspace-status', { directory: dir });
+    assert.equal(status.status, 200);
+    assert.ok(status.data.unstaged.some(e => e.path === 'ws.txt'));
+
+    const staged = await post('git-stage', { directory: dir, paths: ['ws.txt'] });
+    assert.equal(staged.status, 200);
+    assert.ok(staged.data.status.staged.some(e => e.path === 'ws.txt'));
+    assert.ok(!staged.data.status.unstaged.some(e => e.path === 'ws.txt'));
+
+    const diff = await post('git-workspace-diff', { directory: dir, path: 'ws.txt', section: 'staged' });
+    assert.equal(diff.status, 200);
+    assert.ok(diff.data.lines.some(l => l.type === 'add' && l.content === 'hello'));
+
+    const started = await post('git-commit', { directory: dir, subject: '工作区提交', body: '正文' });
+    assert.equal(started.status, 202);
+    let result;
+    for (let i = 0; i < 200; i += 1) {
+      const poll = await post('git-job-status', { jobId: started.data.jobId });
+      if (poll.data.state === 'done') { result = poll.data.result; break; }
+      if (poll.data.state === 'failed') throw new Error(poll.data.error);
+      await new Promise(r => setTimeout(r, 25));
+    }
+    assert.match(result.hash, /^[0-9a-f]{40}$/);
+    assert.equal(await git(['log', '-1', '--format=%s'], dir), '工作区提交');
+    assert.equal(await git(['log', '-1', '--format=%B'], dir), '工作区提交\n\n正文');
+
+    const pushed = await post('git-push', { directory: dir, branch: 'main', setUpstream: true });
+    assert.equal(pushed.status, 202);
+    for (let i = 0; i < 200; i += 1) {
+      const poll = await post('git-job-status', { jobId: pushed.data.jobId });
+      if (poll.data.state === 'done') break;
+      if (poll.data.state === 'failed') throw new Error(poll.data.error);
+      await new Promise(r => setTimeout(r, 25));
+    }
+    assert.equal(await git(['rev-parse', 'main'], bare), await git(['rev-parse', 'HEAD'], dir));
+  });
+});
