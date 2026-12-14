@@ -214,6 +214,209 @@ describe('compare-view', () => {
     expect(getLog.mock.calls.map(c => c[1])).toEqual(['b..c', 'c..b']);
   });
 
+  it('展开文件后默认按并排渲染，可切换为统一视图且不重新请求', async () => {
+    // 每个视图实例的布局状态独立，默认应为并排（jsdom 宽度不属于窄屏）
+    const target = commit('aaaaaaa1', 'feat: 布局切换');
+    const withLines: FileDiff = {
+      path: 'src/a.ts',
+      additions: 1,
+      deletions: 1,
+      lines: [
+        { type: 'context', content: 'const a = 1;', oldLine: 1, newLine: 1 },
+        { type: 'delete', content: 'const b = 2;', oldLine: 2 },
+        { type: 'add', content: 'const b = 3;', newLine: 2 },
+      ],
+    };
+    const getCommitDetail = vi.fn(async () => target);
+    const service = {
+      getLog: vi.fn(async (_dir: string, range?: string) => (range === 'main..feature' ? [target] : [])),
+      getCommitDetail,
+      getCommitDiffs: vi.fn(async () => [withLines]),
+    } as unknown as ServiceClient;
+
+    const handle = showCompareBranchesView(
+      service, '/repo', [branch('feature'), branch('main', true)], 'feature', 'main');
+    disposed = handle.dispose;
+    await flush();
+
+    (document.querySelector('#compare-left-list [data-hash]') as HTMLElement).click();
+    await flush();
+
+    const root = document.getElementById('git-compare-branches')!;
+    // 默认并排，且不依赖其它用例留下的布局状态
+    expect(root.querySelector('[data-layout="split"]')!.getAttribute('aria-pressed')).toBe('true');
+
+    let content = root.querySelector('[data-compare-diff="src/a.ts"]') as HTMLElement;
+    (root.querySelector('[data-compare-path="src/a.ts"]') as HTMLElement).click();
+    content = root.querySelector('[data-compare-diff="src/a.ts"]') as HTMLElement;
+    expect(content.classList.contains('gm-split-diff')).toBe(true);
+    expect(content.textContent).toContain('原始');
+    expect(content.textContent).toContain('修改后');
+    // 3 条统一行配对后为 2 行并排（context + delete/add）
+    expect(content.querySelectorAll('.gm-split-row').length).toBe(2);
+
+    const detailCalls = getCommitDetail.mock.calls.length;
+    (root.querySelector('[data-layout="unified"]') as HTMLElement).click();
+
+    // 布局切换是就地重绘，不重新请求详情，且展开状态保留
+    expect(getCommitDetail.mock.calls.length).toBe(detailCalls);
+    content = root.querySelector('[data-compare-diff="src/a.ts"]') as HTMLElement;
+    expect(content.classList.contains('gm-compare-file-content-active')).toBe(true);
+    expect(content.classList.contains('gm-split-diff')).toBe(false);
+    expect(content.textContent).toContain('const b = 2;');
+    expect(content.textContent).toContain('const b = 3;');
+  });
+
+  it('详情加载中切换布局不应覆盖加载态', async () => {
+    const target = commit('aaaaaaa1', 'feat: 慢加载');
+    let resolveDetail: (value: CommitInfo) => void = () => {};
+    const pendingDetail = new Promise<CommitInfo>((resolve) => { resolveDetail = resolve; });
+    const service = {
+      getLog: vi.fn(async (_dir: string, range?: string) => (range === 'main..feature' ? [target] : [])),
+      getCommitDetail: vi.fn(() => pendingDetail),
+      getCommitDiffs: vi.fn(async () => [fileDiff('src/a.ts')]),
+    } as unknown as ServiceClient;
+
+    const handle = showCompareBranchesView(
+      service, '/repo', [branch('feature'), branch('main', true)], 'feature', 'main');
+    disposed = handle.dispose;
+    await flush();
+
+    (document.querySelector('#compare-left-list [data-hash]') as HTMLElement).click();
+    const root = document.getElementById('git-compare-branches')!;
+    const detail = root.querySelector('#compare-detail') as HTMLElement;
+    expect(detail.textContent).toContain('加载中');
+
+    (root.querySelector('[data-layout="unified"]') as HTMLElement).click();
+
+    // 加载态不能被上一个提交的旧渲染结果覆盖
+    expect(detail.textContent).toContain('加载中');
+    expect(detail.textContent).not.toContain('feat: 慢加载');
+
+    resolveDetail(target);
+    await flush();
+    expect(detail.textContent).toContain('feat: 慢加载');
+  });
+
+  it('文件行支持键盘展开并同步 aria-expanded', async () => {
+    const target = commit('aaaaaaa1', 'feat: 键盘展开');
+    const withLines: FileDiff = {
+      path: 'src/a.ts',
+      additions: 1,
+      deletions: 0,
+      lines: [{ type: 'add', content: 'const a = 1;', newLine: 1 }],
+    };
+    const service = {
+      getLog: vi.fn(async (_dir: string, range?: string) => (range === 'main..feature' ? [target] : [])),
+      getCommitDetail: vi.fn(async () => target),
+      getCommitDiffs: vi.fn(async () => [withLines]),
+    } as unknown as ServiceClient;
+
+    const handle = showCompareBranchesView(
+      service, '/repo', [branch('feature'), branch('main', true)], 'feature', 'main');
+    disposed = handle.dispose;
+    await flush();
+
+    (document.querySelector('#compare-left-list [data-hash]') as HTMLElement).click();
+    await flush();
+
+    const root = document.getElementById('git-compare-branches')!;
+    const row = root.querySelector('[data-compare-path="src/a.ts"]') as HTMLElement;
+    const content = root.querySelector('[data-compare-diff="src/a.ts"]') as HTMLElement;
+    expect(row.getAttribute('role')).toBe('button');
+    expect(row.getAttribute('aria-expanded')).toBe('false');
+
+    row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(row.getAttribute('aria-expanded')).toBe('true');
+    expect(content.classList.contains('gm-compare-file-content-active')).toBe(true);
+
+    row.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    expect(row.getAttribute('aria-expanded')).toBe('false');
+    expect(content.classList.contains('gm-compare-file-content-active')).toBe(false);
+  });
+
+  it('同一时间只展开一个文件，切换展开项时回收旧行状态', async () => {
+    const target = commit('aaaaaaa1', 'feat: 单个展开');
+    const first: FileDiff = {
+      path: 'src/a.ts',
+      additions: 1,
+      deletions: 0,
+      lines: [{ type: 'add', content: 'const a = 1;', newLine: 1 }],
+    };
+    const second: FileDiff = {
+      path: 'src/b.ts',
+      additions: 1,
+      deletions: 0,
+      lines: [{ type: 'add', content: 'const b = 1;', newLine: 1 }],
+    };
+    const service = {
+      getLog: vi.fn(async (_dir: string, range?: string) => (range === 'main..feature' ? [target] : [])),
+      getCommitDetail: vi.fn(async () => target),
+      getCommitDiffs: vi.fn(async () => [first, second]),
+    } as unknown as ServiceClient;
+
+    const handle = showCompareBranchesView(
+      service, '/repo', [branch('feature'), branch('main', true)], 'feature', 'main');
+    disposed = handle.dispose;
+    await flush();
+
+    (document.querySelector('#compare-left-list [data-hash]') as HTMLElement).click();
+    await flush();
+
+    const root = document.getElementById('git-compare-branches')!;
+    const rowA = root.querySelector('[data-compare-path="src/a.ts"]') as HTMLElement;
+    const rowB = root.querySelector('[data-compare-path="src/b.ts"]') as HTMLElement;
+    const contentA = root.querySelector('[data-compare-diff="src/a.ts"]') as HTMLElement;
+    const contentB = root.querySelector('[data-compare-diff="src/b.ts"]') as HTMLElement;
+
+    rowA.click();
+    expect(rowA.getAttribute('aria-expanded')).toBe('true');
+    expect(contentA.classList.contains('gm-compare-file-content-active')).toBe(true);
+
+    rowB.click();
+    expect(rowB.getAttribute('aria-expanded')).toBe('true');
+    expect(contentB.classList.contains('gm-compare-file-content-active')).toBe(true);
+    // 旧展开行已回收，不会同屏出现两种布局
+    expect(rowA.getAttribute('aria-expanded')).toBe('false');
+    expect(contentA.classList.contains('gm-compare-file-content-active')).toBe(false);
+
+    // 布局切换只重绘当前展开项
+    (root.querySelector('[data-layout="unified"]') as HTMLElement).click();
+    expect(contentB.classList.contains('gm-compare-file-content-active')).toBe(true);
+    expect(contentB.classList.contains('gm-split-diff')).toBe(false);
+    expect(contentA.classList.contains('gm-compare-file-content-active')).toBe(false);
+  });
+
+  it('左右分栏分隔条支持键盘调整与复位', async () => {
+    const service = { getLog: vi.fn(async () => []) } as unknown as ServiceClient;
+    const handle = showCompareBranchesView(
+      service, '/repo', [branch('a'), branch('b')], 'a', 'b');
+    disposed = handle.dispose;
+    await flush();
+
+    const root = document.getElementById('git-compare-branches')!;
+    const resizer = root.querySelector('#compare-resizer') as HTMLElement;
+    const columns = root.querySelector('.gm-compare-columns') as HTMLElement;
+    expect(resizer).toBeTruthy();
+    expect(resizer.getAttribute('role')).toBe('separator');
+
+    // 先复位，排除同一次视图内先前调整的影响
+    resizer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+    const initial = parseFloat(columns.style.width);
+    expect(initial).toBeCloseTo(56, 1);
+
+    resizer.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    expect(parseFloat(columns.style.width)).toBeCloseTo(initial + 2, 1);
+
+    resizer.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    expect(parseFloat(columns.style.width)).toBeCloseTo(initial, 1);
+
+    // 双击恢复默认比例
+    resizer.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    resizer.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    expect(parseFloat(columns.style.width)).toBeCloseTo(56, 1);
+  });
+
   it('Escape 应该关闭视图', async () => {
     const service = { getLog: vi.fn(async () => []) } as unknown as ServiceClient;
     const handle = showCompareBranchesView(

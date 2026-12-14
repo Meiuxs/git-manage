@@ -38,6 +38,7 @@ import {
 } from './components';
 import { showCreateBranchDialog } from './components/dialogs';
 import { showSettingsMenu } from './components/settings-menu';
+import { bindResizer } from './components/resizer';
 import { filterCommits } from './components/commit-list';
 import { fetchCommitPage } from './commits';
 import { loadFavorites as loadFavoritesFromStorage, saveFavorites as saveFavoritesToStorage } from './favorites';
@@ -55,6 +56,8 @@ let disposables: Array<{ dispose: () => void }> = [];
 let activeBottomTab: 'git' | 'console' | 'worktrees' = 'git';
 /** 右侧检查器页签：变更文件 / 提交详情（本次会话内记忆） */
 let activeDetailTab: 'changes' | 'details' = 'changes';
+/** 右侧详情栏宽度（拖动后本次会话内保持；null 表示使用 CSS 自适应宽度） */
+let detailWidth: number | null = null;
 let directory: string | null = null;
 let rendering = false;
 /** loadData 进行中标志：防止连点刷新等并发触发重复加载 */
@@ -370,11 +373,65 @@ async function render(): Promise<void> {
     });
     disposables.push(sidebarComp);
 
-    // C 区域: 右侧详情面板 (固定宽度 300px)
+    // C 区域: 右侧详情面板 (自适应宽度，可拖动左侧分隔条调整)
+    const detailResizer = html`
+      <div class="gm-detail-resizer" role="separator" aria-orientation="vertical" tabindex="0"
+        aria-label="${t('detail.resizePanel')}" title="${t('detail.resizePanel')}"></div>
+    `;
+    contentArea.appendChild(detailResizer);
+
     const detailPanel = html`
       <div class="gm-pane-detail"></div>
     `;
     contentArea.appendChild(detailPanel);
+
+    // 详情栏宽度：未手动拖动时使用 CSS 自适应；拖动过则按像素宽度并随窗口夹取
+    /** 左侧分支栏宽度（与 .gm-pane-branch 的 clamp(220px, 18vw, 300px) 一致） */
+    const branchPaneWidth = (): number => Math.min(300, Math.max(220, window.innerWidth * 0.18));
+    /** 详情栏上限：给中间提交列表至少留 266px（含分隔条），避免拖满后列表不可用 */
+    const detailMaxWidth = (): number => Math.max(
+      280,
+      Math.min(
+        window.innerWidth * 0.62,
+        window.innerWidth - branchPaneWidth() - 266,
+      ),
+    );
+    const clampDetailWidth = (width: number): number => Math.min(detailMaxWidth(), Math.max(280, width));
+    const applyDetailWidth = (): void => {
+      detailPanel.style.width = detailWidth === null
+        ? ''
+        : `${clampDetailWidth(detailWidth)}px`;
+    };
+    applyDetailWidth();
+
+    // 窗口尺寸变化后重新夹取人为设置的宽度，避免溢出
+    const onWindowResize = (): void => {
+      if (detailWidth !== null) detailWidth = clampDetailWidth(detailWidth);
+      applyDetailWidth();
+    };
+    window.addEventListener('resize', onWindowResize);
+    disposables.push({ dispose: () => window.removeEventListener('resize', onWindowResize) });
+
+    // 详情栏宽度拖动：向左拖变宽；双击复位；键盘 ←/→ 每次 16px
+    let resizeStartWidth = 0;
+    disposables.push(bindResizer(detailResizer, {
+      axis: 'x',
+      activeClass: 'gm-resizing-h',
+      min: 280,
+      max: detailMaxWidth,
+      getValue: () => detailWidth ?? detailPanel.getBoundingClientRect().width,
+      onStart: () => {
+        resizeStartWidth = detailPanel.getBoundingClientRect().width;
+      },
+      onDrag: (delta) => {
+        detailWidth = clampDetailWidth(resizeStartWidth - delta);
+        applyDetailWidth();
+      },
+      onReset: () => {
+        detailWidth = null;
+        applyDetailWidth();
+      },
+    }));
 
     // 右侧检查器页签：变更文件 / 提交详情 各自占满面板高度
     const detailTabs = html`

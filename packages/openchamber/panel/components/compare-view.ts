@@ -22,7 +22,10 @@ import { ServiceClient } from '../service';
 import { t, getLang } from '../i18n';
 import { getIcon } from '../icons';
 import { showDropdownMenu } from './dropdown-menu';
-import { createDiffLine } from './diff-lines';
+import { renderDiffLines, type DiffLayout } from './diff-lines';
+import { createDiffLayoutToggle, defaultDiffLayout } from './diff-layout-toggle';
+import { getStatusClass, getStatusLabel } from './file-status';
+import { bindResizer, type ResizerHandle } from './resizer';
 
 /** 视图关闭时的清理句柄 */
 export interface CompareViewHandle {
@@ -32,6 +35,22 @@ export interface CompareViewHandle {
 
 /** 比较视图覆盖层元素 id（单例，重复打开时先关闭旧的） */
 const OVERLAY_ID = 'git-compare-branches';
+/** 左右分栏默认占比 */
+const DEFAULT_SPLIT_RATIO = 0.56;
+/** 比较对话框最大宽度（与 styles.css 的 .gm-compare-dialog 保持一致） */
+const DIALOG_MAX_WIDTH = 1080;
+
+/**
+ * 估算右侧详情区可用宽度
+ *
+ * 对话框宽度取 min(1080, 96vw)，右侧占比为 1 - 分栏比例，再扣掉分隔条。
+ * 用估算值而不是 window.innerWidth * 0.44：宽窗口下对话框有上限，
+ * 直接按窗口算会高估详情区宽度。
+ */
+function estimateDetailWidth(): number {
+  const dialogWidth = Math.min(DIALOG_MAX_WIDTH, window.innerWidth * 0.96);
+  return dialogWidth * (1 - DEFAULT_SPLIT_RATIO) - 8;
+}
 
 /**
  * 格式化提交时间：7 天内显示相对时间，其余按当前语言显示日期
@@ -130,7 +149,12 @@ export function showCompareBranchesView(
   initialLeft: string,
   initialRight: string,
 ): CompareViewHandle {
-  document.getElementById(OVERLAY_ID)?.remove();
+  // 重复打开时先走上一实例的 close，移除它注册的 document 级监听
+  const previous = document.getElementById(OVERLAY_ID) as
+    | (HTMLElement & { __close?: () => void })
+    | null;
+  previous?.__close?.();
+  previous?.remove();
 
   let closed = false;
   /** 当前比较的左/右分支 */
@@ -138,6 +162,22 @@ export function showCompareBranchesView(
   let rightBranch = initialRight;
   /** 当前选中的提交（详情请求按它去重，避免竞态覆盖） */
   let selectedHash: string | null = null;
+  /** 当前展开的文件路径（布局切换时保留展开状态） */
+  let expandedPath: string | null = null;
+  /** 最近一次渲染的详情数据：布局切换时就地重绘，不重新请求 */
+  let rendered: { commit: CommitInfo; detail: CommitInfo | null; diffs: FileDiff[] } | null = null;
+  /** 左右分栏占比（每个视图实例独立，打开时复位） */
+  let splitRatio = DEFAULT_SPLIT_RATIO;
+  /** 差异布局：并排（默认）/ 统一；详情区过窄时默认统一 */
+  let compareLayout: DiffLayout = defaultDiffLayout(estimateDetailWidth(), 420);
+  /** 用户手动切换过布局后，不再随窗口宽度自动调整 */
+  let layoutPinned = false;
+  const layoutToggle = createDiffLayoutToggle(compareLayout, (next) => {
+    compareLayout = next;
+    layoutPinned = true;
+    console.debug(JSON.stringify({ prefix: '[compare]', event: 'layout_toggle', layout: compareLayout }));
+    rerenderExpandedDiff();
+  });
 
   const overlay = html`
     <div id="${OVERLAY_ID}" class="gm-compare-overlay">
@@ -150,6 +190,7 @@ export function showCompareBranchesView(
           <button id="compare-right-btn" class="gm-compare-branch-btn"></button>
           <span id="compare-summary" class="gm-compare-summary"></span>
           <span class="gm-compare-spacer"></span>
+          ${layoutToggle.element}
           <span id="compare-close" title="${t('sidebar.close')}" class="gm-compare-close">×</span>
         </div>
 
@@ -172,6 +213,10 @@ export function showCompareBranchesView(
               <div class="gm-compare-empty">${t('compare.loading')}</div>
             </div>
           </div>
+
+          <!-- 可拖动的左右分栏分隔条 -->
+          <div id="compare-resizer" class="gm-compare-resizer" role="separator" aria-orientation="vertical"
+            tabindex="0" aria-label="${t('compare.resizePanel')}" title="${t('compare.resizePanel')}"></div>
 
           <!-- 右：选中提交的详情 + 变更文件 + 具体 diff -->
           <div class="gm-compare-detail-container">
@@ -196,14 +241,68 @@ export function showCompareBranchesView(
   const rightBtn = overlay.querySelector('#compare-right-btn') as HTMLButtonElement;
   const detailEl = overlay.querySelector('#compare-detail') as HTMLElement;
   const summaryEl = overlay.querySelector('#compare-summary') as HTMLElement;
+  const columnsEl = overlay.querySelector('.gm-compare-columns') as HTMLElement;
+  const bodyEl = overlay.querySelector('.gm-compare-body') as HTMLElement;
+  const resizerEl = overlay.querySelector('#compare-resizer') as HTMLElement;
+
+  /** 把左右分栏比例写到内联宽度 */
+  const applySplitRatio = (): void => {
+    columnsEl.style.width = `${(splitRatio * 100).toFixed(1)}%`;
+  };
+  applySplitRatio();
+
+  /**
+   * 详情区可用宽度变化时自动切换默认布局
+   * 用户手动选过布局（layoutPinned）后不再干预。
+   */
+  const onWindowResize = (): void => {
+    if (layoutPinned) return;
+    const width = detailEl.clientWidth > 0 ? detailEl.clientWidth : estimateDetailWidth();
+    const next = defaultDiffLayout(width, 420);
+    if (next === compareLayout) return;
+    compareLayout = next;
+    layoutToggle.update(next);
+    rerenderExpandedDiff();
+  };
+  window.addEventListener('resize', onWindowResize);
+
+  // 左右分栏拖动：双击复位，键盘 ←/→ 每次 2%
+  let resizeStartRatio = splitRatio;
+  let resizerHandle: ResizerHandle | null = null;
+  resizerHandle = bindResizer(resizerEl, {
+    axis: 'x',
+    activeClass: 'gm-resizing-h',
+    min: 32,
+    max: 74,
+    getValue: () => splitRatio * 100,
+    keyStep: () => (bodyEl.getBoundingClientRect().width || 1) * 0.02,
+    onStart: () => {
+      resizeStartRatio = splitRatio;
+    },
+    onDrag: (delta) => {
+      const width = bodyEl.getBoundingClientRect().width || 1;
+      splitRatio = Math.min(0.74, Math.max(0.32, resizeStartRatio + delta / width));
+      applySplitRatio();
+      // 分栏改宽会改变详情区可用宽度，用户未手动锁定布局时跟随切换
+      onWindowResize();
+    },
+    onReset: () => {
+      splitRatio = DEFAULT_SPLIT_RATIO;
+      applySplitRatio();
+    },
+  });
 
   /** 关闭视图并释放资源（幂等） */
   const close = (): void => {
     if (closed) return;
     closed = true;
+    window.removeEventListener('resize', onWindowResize);
+    resizerHandle?.dispose();
+    document.body.classList.remove('gm-resizing-h');
     document.removeEventListener('keydown', onKeydown);
     overlay.remove();
   };
+  (overlay as HTMLElement & { __close?: () => void }).__close = close;
 
   /** Escape 键关闭 */
   const onKeydown = (e: KeyboardEvent): void => {
@@ -217,6 +316,42 @@ export function showCompareBranchesView(
   });
 
   /**
+   * 填充文件展开区（按当前布局渲染，布局切换时复用）
+   * @param content 展开区容器
+   * @param diff 文件差异
+   */
+  const fillFileContent = (content: HTMLElement, diff: FileDiff): void => {
+    content.innerHTML = '';
+    if (!diff.lines || diff.lines.length === 0) {
+      const noDiff = document.createElement('div');
+      noDiff.className = 'gm-compare-no-diff';
+      noDiff.textContent = t('file.noDiff');
+      content.appendChild(noDiff);
+      return;
+    }
+    renderDiffLines(content, diff.lines, { layout: compareLayout });
+  };
+
+  /**
+   * 按当前布局重绘已展开的文件差异
+   *
+   * 只替换展开区内容，保留详情滚动位置与布局按钮焦点；
+   * 详情正在加载（DOM 中还没有展开区）时什么也不做，避免用旧数据覆盖加载态。
+   */
+  const rerenderExpandedDiff = (): void => {
+    if (!rendered || expandedPath === null) return;
+    const content = Array.from(detailEl.querySelectorAll<HTMLElement>('[data-compare-diff]'))
+      .find(el => el.dataset.compareDiff === expandedPath);
+    const diff = rendered.diffs.find(item => item.path === expandedPath);
+    if (!content || !diff) return;
+    const scrollTop = content.scrollTop;
+    const scrollLeft = content.scrollLeft;
+    fillFileContent(content, diff);
+    content.scrollTop = scrollTop;
+    content.scrollLeft = scrollLeft;
+  };
+
+  /**
    * 渲染提交详情与变更文件到右侧面板
    * 点击文件行会在其下方展开该文件的具体改动（逐行 diff）
    * @param commit 提交
@@ -225,8 +360,6 @@ export function showCompareBranchesView(
    */
   const renderDetail = (commit: CommitInfo, detail: CommitInfo | null, diffs: FileDiff[]): void => {
     detailEl.innerHTML = '';
-    /** 当前展开的文件路径（null 表示全部收起） */
-    let expandedPath: string | null = null;
 
     const head = document.createElement('div');
     head.className = 'gm-compare-detail-head';
@@ -278,6 +411,13 @@ export function showCompareBranchesView(
       caret.textContent = expandedPath === diff.path ? '▾' : '▸';
       row.appendChild(caret);
 
+      const statusLabel = getStatusLabel(diff);
+      const statusEl = document.createElement('span');
+      statusEl.className = `gm-file-diff-status ${getStatusClass(statusLabel)}`;
+      statusEl.textContent = statusLabel;
+      statusEl.title = statusLabel;
+      row.appendChild(statusEl);
+
       const pathEl = document.createElement('span');
       pathEl.className = 'gm-compare-file-path';
       pathEl.textContent = diff.path;
@@ -299,26 +439,53 @@ export function showCompareBranchesView(
       content.dataset.compareDiff = diff.path;
       content.className = 'gm-compare-file-content';
 
-      row.addEventListener('click', () => {
+      const expanded = expandedPath === diff.path;
+      if (expanded) {
+        fillFileContent(content, diff);
+        row.classList.add('gm-compare-row-selected');
+      }
+      content.classList.toggle('gm-compare-file-content-active', expanded);
+      row.tabIndex = 0;
+      row.setAttribute('role', 'button');
+      row.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+
+      /** 展开/收起该文件的差异 */
+      const toggleRow = (): void => {
         const willExpand = expandedPath !== diff.path;
+        // 同一时间只允许展开一个文件：先收起其它已展开行，保持布局与 aria 一致
+        if (willExpand) {
+          detailEl.querySelectorAll<HTMLElement>('.gm-compare-file-content-active').forEach((el) => {
+            if (el === content) return;
+            el.classList.remove('gm-compare-file-content-active');
+            el.innerHTML = '';
+          });
+          detailEl.querySelectorAll<HTMLElement>('[data-compare-path]').forEach((el) => {
+            if (el === row) return;
+            el.classList.remove('gm-compare-row-selected');
+            el.setAttribute('aria-expanded', 'false');
+            const otherCaret = el.querySelector('.gm-compare-caret');
+            if (otherCaret) otherCaret.textContent = '▸';
+          });
+        }
+
         expandedPath = willExpand ? diff.path : null;
         caret.textContent = willExpand ? '▾' : '▸';
         row.classList.toggle('gm-compare-row-selected', willExpand);
+        row.setAttribute('aria-expanded', willExpand ? 'true' : 'false');
+        content.classList.toggle('gm-compare-file-content-active', willExpand);
 
         if (willExpand) {
-          content.innerHTML = '';
-          if (!diff.lines || diff.lines.length === 0) {
-            const noDiff = document.createElement('div');
-            noDiff.className = 'gm-compare-no-diff';
-            noDiff.textContent = t('file.noDiff');
-            content.appendChild(noDiff);
-          } else {
-            for (const line of diff.lines) content.appendChild(createDiffLine(line));
-          }
-          content.classList.add('gm-compare-file-content-active');
+          fillFileContent(content, diff);
         } else {
-          content.classList.remove('gm-compare-file-content-active');
+          content.innerHTML = '';
         }
+      };
+
+      row.addEventListener('click', toggleRow);
+      row.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        toggleRow();
       });
 
       const wrapper = document.createElement('div');
@@ -349,6 +516,9 @@ export function showCompareBranchesView(
    */
   const loadCommitInto = async (commit: CommitInfo): Promise<void> => {
     selectedHash = commit.hash;
+    // 切换提交时收起上一个提交的展开文件，并丢弃旧渲染结果
+    expandedPath = null;
+    rendered = null;
     detailEl.innerHTML = `<div class="gm-compare-error">${t('compare.loading')}</div>`;
     try {
       const [detail, diffs] = await Promise.all([
@@ -356,6 +526,7 @@ export function showCompareBranchesView(
         service.getCommitDiffs(directory, commit.hash),
       ]);
       if (closed || selectedHash !== commit.hash) return;
+      rendered = { commit, detail, diffs: diffs ?? [] };
       renderDetail(commit, detail, diffs ?? []);
     } catch (e) {
       if (closed || selectedHash !== commit.hash) return;

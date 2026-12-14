@@ -198,7 +198,11 @@
 | §4.2 视图 | Group By Directory | P2 | ❌ | 无分组逻辑 |
 | §4.2 视图 | Group By Module | P2 | ❌ | 无 |
 | §4.2 视图 | Show Details（显示提交详情面板） | P1 | 🟡 | 提交详情面板常驻显示（`main.ts` C2 区域 + `commit-detail.ts`），但无视图选项菜单/开关 |
-| §4.2 视图 | Show Diff Preview（差异预览面板） | P1 | 🟡 | 差异预览面板常驻显示（`file-diff.ts` previewContainer 固定 120px），但无开关/菜单 |
+| §4.2 视图 | Show Diff Preview（差异预览面板） | P1 | 🟡 | 差异预览面板常驻显示（`file-diff.ts` previewContainer，高度可拖分隔条调整），但无开关/菜单；差异内容支持并排（GitLab 风格）/ 统一视图切换与自动换行；宽度足够时默认并排，窄侧栏默认统一，分隔条可拖动 |
+
+> 差异视图 UX 补充（2026-12-14）：`diff-lines.ts` 提供并排四列网格渲染（旧行号/旧代码/新行号/新代码，按行配对，单侧缺失留空，行内高亮差异片段），侧栏预览、大窗口与分支比较三处共用；并排不折行时内容区整体横向滚动（不折行时按内容撑开列宽），开启换行或分支比较展开区固定折行；三处默认布局随可用宽度自适应，窗口/分栏宽度变化时自动切换（用户手动切换后不再干预）；分支比较对话框支持左右分栏拖动。
+>
+> 关于复用 OpenChamber 内置 Git 对比页（2026-12-14 核对 SDK 2.10.0）：`@openchamber/sdk` 的 `HostClient.navigation.openCommit(sha)` 可以请求宿主打开**单个提交**的 diff 页面（`packages/sdk/src/navigation.ts`），但它不提供「分支 A vs 分支 B」的并列对照，也不能把宿主 diff 渲染器嵌进本面板；宿主渲染依赖 `@pierre/diffs`（React + Shiki），与当前无框架、轻量 DOM 渲染方式不兼容。因此分支比较与树状并列对照仍采用自研渲染；`openCommit` 可作为后续「在宿主中打开提交」的入口，本次未接入。
 
 ### §4.3 文件右键菜单
 

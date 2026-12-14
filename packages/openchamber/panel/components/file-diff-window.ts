@@ -10,19 +10,18 @@ import { html } from '../html';
 import type { FileDiff } from '../state';
 import type { ServiceClient } from '../service';
 import { t } from '../i18n';
-import { renderDiffLines } from './diff-lines';
+import { renderDiffLines, type DiffLayout } from './diff-lines';
+import { createDiffLayoutToggle, defaultDiffLayout } from './diff-layout-toggle';
 import { createFileDiffRow } from './file-row';
 import { renderFileTree } from './file-tree';
+import { getStatusClass, getStatusLabel } from './file-status';
 import { isTopmostOverlay } from './overlay-stack';
+import { bindResizer, type ResizerHandle } from './resizer';
 
 /** 大窗口覆盖层 id（单例，重复打开先关闭旧的） */
 const OVERLAY_ID = 'git-file-diff-window';
-/** 视图模式：树状（默认）/ 扁平，本次会话内记忆 */
-let windowView: 'tree' | 'flat' = 'tree';
-/** 差异行是否自动换行 */
-let windowWrapLines = false;
-/** 左侧文件区宽度（拖动后本次会话内保持） */
-let sideWidth = 320;
+/** 左侧文件区默认宽度 */
+const DEFAULT_SIDE_WIDTH = 320;
 
 /** 大窗口打开参数 */
 export interface FileDiffWindowOptions {
@@ -68,9 +67,29 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
   previous?.remove();
 
   let closed = false;
+  /** 视图模式：树状（默认）/ 扁平 */
+  let windowView: 'tree' | 'flat' = 'tree';
+  /** 差异行是否自动换行 */
+  let windowWrapLines = false;
+  /** 差异布局：并排（默认）/ 统一；预览区过窄时默认统一 */
+  let windowLayout: DiffLayout = defaultDiffLayout(window.innerWidth - DEFAULT_SIDE_WIDTH - 40, 420);
+  /** 用户手动切换过布局后，不再随窗口宽度自动调整 */
+  let layoutPinned = false;
+  /** 左侧文件区宽度（本窗口内保持） */
+  let sideWidth = DEFAULT_SIDE_WIDTH;
   let selectedPath = options.selectedPath ?? options.diffs[0]?.path ?? null;
   let query = '';
   const collapsedDirs = new Set<string>();
+  const layoutToggle = createDiffLayoutToggle(windowLayout, (next) => {
+    windowLayout = next;
+    layoutPinned = true;
+    console.debug(JSON.stringify({ prefix: '[file-diff-window]', event: 'layout_toggle', layout: windowLayout }));
+    // 只重绘差异内容，保留工具栏按钮焦点与内容滚动位置
+    renderContent();
+  });
+
+  /** 视图按钮的按下态（在函数内比较，避免 TS 把局部状态收窄成单一字面量） */
+  const pressed = (view: 'tree' | 'flat'): string => (windowView === view ? 'true' : 'false');
 
   const overlay = html`
     <div id="${OVERLAY_ID}" class="gm-filediff-overlay">
@@ -81,12 +100,14 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
           <span class="gm-filediff-toolbar-spacer"></span>
           <span class="gm-filediff-viewgroup">
             <button type="button" class="gm-file-diff-viewbtn" data-view="tree"
-              aria-pressed="${windowView === 'tree' ? 'true' : 'false'}"
+              aria-pressed="${pressed('tree')}"
               title="${t('file.treeView')}">${t('file.treeView')}</button>
             <button type="button" class="gm-file-diff-viewbtn" data-view="flat"
-              aria-pressed="${windowView === 'flat' ? 'true' : 'false'}"
+              aria-pressed="${pressed('flat')}"
               title="${t('file.flatView')}">${t('file.flatView')}</button>
           </span>
+          <span class="gm-filediff-toolbar-divider" aria-hidden="true"></span>
+          ${layoutToggle.element}
           <button type="button" class="gm-file-diff-wrap" data-action="wrap"
             aria-pressed="${windowWrapLines ? 'true' : 'false'}"
             title="${t('file.wrapLines')}">${t('file.wrapLines')}</button>
@@ -102,9 +123,10 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
             <div class="gm-filediff-window-list" role="tree"></div>
           </div>
           <div class="gm-filediff-side-resizer" role="separator" aria-orientation="vertical"
-            tabindex="0" aria-label="${t('file.resizeList')}" title="${t('file.resizeList')}"></div>
+            tabindex="0" aria-label="${t('file.resizeSidebar')}" title="${t('file.resizeSidebar')}"></div>
           <div class="gm-filediff-window-preview">
             <div class="gm-filediff-preview-title">
+              <span class="gm-file-diff-status" data-role="preview-status"></span>
               <span class="gm-file-diff-preview-path" data-role="preview-path"></span>
               <span class="gm-file-diff-preview-stats" data-role="preview-stats"></span>
             </div>
@@ -120,6 +142,7 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
   const contentEl = overlay.querySelector('[data-role="content"]') as HTMLElement;
   const pathEl = overlay.querySelector('[data-role="preview-path"]') as HTMLElement;
   const previewStatsEl = overlay.querySelector('[data-role="preview-stats"]') as HTMLElement;
+  const previewStatusEl = overlay.querySelector('[data-role="preview-status"]') as HTMLElement;
   const windowStatsEl = overlay.querySelector('[data-role="stats"]') as HTMLElement;
   const filterEl = overlay.querySelector('[data-role="filter"]') as HTMLInputElement;
 
@@ -128,10 +151,30 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
   const totalDeletions = options.diffs.reduce((sum, diff) => sum + diff.deletions, 0);
   windowStatsEl.textContent = `${options.diffs.length} · +${totalAdditions} -${totalDeletions}`;
 
+  /**
+   * 窗口宽度变化时自动切换默认布局
+   * 用户手动选过布局（layoutPinned）后不再干预。
+   */
+  const onWindowResize = (): void => {
+    if (layoutPinned) return;
+    const width = contentEl.clientWidth > 0
+      ? contentEl.clientWidth
+      : window.innerWidth - sideWidth - 40;
+    const next = defaultDiffLayout(width, 420);
+    if (next === windowLayout) return;
+    windowLayout = next;
+    layoutToggle.update(next);
+    renderContent();
+  };
+  window.addEventListener('resize', onWindowResize);
+
   /** 关闭窗口（幂等） */
   const close = (): void => {
     if (closed) return;
     closed = true;
+    window.removeEventListener('resize', onWindowResize);
+    resizerHandle?.dispose();
+    document.body.classList.remove('gm-resizing-h');
     document.removeEventListener('keydown', onKeydown);
     overlay.remove();
   };
@@ -170,35 +213,60 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
     });
   };
 
-  const renderPreview = (): void => {
+  /**
+   * 重绘差异内容（不触碰标题栏与工具栏）
+   * 布局/换行切换时复用，保留内容滚动位置。
+   */
+  const renderContent = (): void => {
     const diff = options.diffs.find(item => item.path === selectedPath) ?? null;
     if (!diff) {
-      pathEl.textContent = '';
-      pathEl.removeAttribute('title');
-      previewStatsEl.textContent = '';
       contentEl.innerHTML = `<div class="gm-file-diff-empty-inline">${t('file.selectDiff')}</div>`;
+      contentEl.classList.remove('gm-split-diff');
       return;
     }
 
-    const label = diff.oldPath ? `${diff.oldPath} → ${diff.path}` : diff.path;
-    pathEl.textContent = label;
-    pathEl.title = label;
-    previewStatsEl.innerHTML = '';
-    const add = document.createElement('span');
-    add.className = 'gm-file-diff-additions';
-    add.textContent = `+${diff.additions}`;
-    const del = document.createElement('span');
-    del.className = 'gm-file-diff-deletions';
-    del.textContent = `-${diff.deletions}`;
-    previewStatsEl.append(add, del);
-
+    const scrollTop = contentEl.scrollTop;
+    const scrollLeft = contentEl.scrollLeft;
     contentEl.innerHTML = '';
     contentEl.classList.toggle('gm-wrap-lines', windowWrapLines);
     if (diff.lines.length === 0) {
+      contentEl.classList.remove('gm-split-diff');
       contentEl.innerHTML = `<div class="gm-file-diff-empty-inline">${t('file.noDiff')}</div>`;
       return;
     }
-    renderDiffLines(contentEl, diff.lines);
+    renderDiffLines(contentEl, diff.lines, { layout: windowLayout });
+    contentEl.scrollTop = scrollTop;
+    contentEl.scrollLeft = scrollLeft;
+  };
+
+  const renderPreview = (): void => {
+    const diff = options.diffs.find(item => item.path === selectedPath) ?? null;
+    if (!diff) {
+      previewStatusEl.textContent = '';
+      previewStatusEl.className = 'gm-file-diff-status';
+      previewStatusEl.removeAttribute('title');
+      pathEl.textContent = '';
+      pathEl.removeAttribute('title');
+      previewStatsEl.textContent = '';
+    } else {
+      const statusLabel = getStatusLabel(diff);
+      previewStatusEl.textContent = statusLabel;
+      previewStatusEl.className = `gm-file-diff-status ${getStatusClass(statusLabel)}`;
+      previewStatusEl.title = statusLabel;
+
+      const label = diff.oldPath ? `${diff.oldPath} → ${diff.path}` : diff.path;
+      pathEl.textContent = label;
+      pathEl.title = label;
+      previewStatsEl.innerHTML = '';
+      const add = document.createElement('span');
+      add.className = 'gm-file-diff-additions';
+      add.textContent = `+${diff.additions}`;
+      const del = document.createElement('span');
+      del.className = 'gm-file-diff-deletions';
+      del.textContent = `-${diff.deletions}`;
+      previewStatsEl.append(add, del);
+    }
+    renderContent();
   };
 
   /** 选中文件并刷新预览 */
@@ -291,45 +359,30 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
 
   // 左侧宽度拖动（双击复位）
   const resizer = overlay.querySelector('.gm-filediff-side-resizer') as HTMLElement;
-  let dragging = false;
-  let startX = 0;
-  let startWidth = sideWidth;
-  resizer.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    dragging = true;
-    startX = event.clientX;
-    startWidth = sideWidth;
-    resizer.setPointerCapture?.(event.pointerId);
-    document.body.classList.add('gm-resizing-h');
-  });
-  resizer.addEventListener('pointermove', (event) => {
-    if (!dragging) return;
-    sideWidth = Math.min(600, Math.max(220, startWidth + event.clientX - startX));
+  let resizeStartWidth = sideWidth;
+  const applySideWidth = (): void => {
     sideEl.style.width = `${sideWidth}px`;
-  });
-  const stopDrag = (event: PointerEvent): void => {
-    if (!dragging) return;
-    dragging = false;
-    resizer.releasePointerCapture?.(event.pointerId);
-    document.body.classList.remove('gm-resizing-h');
   };
-  resizer.addEventListener('pointerup', stopDrag);
-  resizer.addEventListener('pointercancel', stopDrag);
-  resizer.addEventListener('dblclick', () => {
-    sideWidth = 320;
-    sideEl.style.width = `${sideWidth}px`;
-  });
-  resizer.addEventListener('keydown', (event) => {
-    if (event.key === 'ArrowLeft') {
-      event.preventDefault();
-      sideWidth = Math.max(220, sideWidth - 16);
-      sideEl.style.width = `${sideWidth}px`;
-    } else if (event.key === 'ArrowDown') {
-      event.preventDefault();
-      sideWidth = Math.min(600, sideWidth + 16);
-      sideEl.style.width = `${sideWidth}px`;
-    }
+  let resizerHandle: ResizerHandle | null = null;
+  resizerHandle = bindResizer(resizer, {
+    axis: 'x',
+    activeClass: 'gm-resizing-h',
+    min: 220,
+    max: 600,
+    getValue: () => sideWidth,
+    onStart: () => {
+      resizeStartWidth = sideWidth;
+    },
+    onDrag: (delta) => {
+      sideWidth = Math.min(600, Math.max(220, resizeStartWidth + delta));
+      applySideWidth();
+      // 侧栏改宽会改变预览可用宽度，用户未手动锁定布局时跟随切换
+      onWindowResize();
+    },
+    onReset: () => {
+      sideWidth = DEFAULT_SIDE_WIDTH;
+      applySideWidth();
+    },
   });
 
   document.body.appendChild(overlay);

@@ -1,0 +1,181 @@
+/**
+ * 差异行渲染测试
+ * 覆盖并排（side-by-side）行配对、行号归属、折叠展开与行内差异高亮。
+ */
+import { describe, it, expect, afterEach } from 'vitest';
+import {
+  buildSplitRows,
+  renderDiffLines,
+  type SplitDiffRow,
+} from '../components/diff-lines';
+import type { DiffLine } from '../state';
+
+/** 取并排行中的某一侧单元格 */
+function cell(row: Element, side: 'num-left' | 'content-left' | 'num-right' | 'content-right') {
+  return row.querySelector(`.gm-split-${side}`) as HTMLElement;
+}
+
+/** 渲染到临时容器并返回容器 */
+function render(lines: DiffLine[], layout: 'split' | 'unified' = 'split'): HTMLElement {
+  const target = document.createElement('div');
+  document.body.appendChild(target);
+  renderDiffLines(target, lines, { layout });
+  return target;
+}
+
+afterEach(() => {
+  document.body.innerHTML = '';
+});
+
+describe('buildSplitRows', () => {
+  it('应按顺序把删除行与新增行配对，上下文行两侧共用', () => {
+    const lines: DiffLine[] = [
+      { type: 'context', content: 'ctx', oldLine: 1, newLine: 1 },
+      { type: 'delete', content: 'old a', oldLine: 2 },
+      { type: 'delete', content: 'old b', oldLine: 3 },
+      { type: 'add', content: 'new a', newLine: 2 },
+      { type: 'add', content: 'new b', newLine: 3 },
+      { type: 'context', content: 'tail', oldLine: 4, newLine: 4 },
+    ];
+
+    const rows = buildSplitRows(lines);
+
+    expect(rows.map(row => row.kind)).toEqual(['context', 'change', 'change', 'context']);
+    expect(rows[0]!.left).toBe(rows[0]!.right);
+    expect((rows[1] as SplitDiffRow).left?.content).toBe('old a');
+    expect((rows[1] as SplitDiffRow).right?.content).toBe('new a');
+    expect((rows[2] as SplitDiffRow).left?.content).toBe('old b');
+    expect((rows[2] as SplitDiffRow).right?.content).toBe('new b');
+  });
+
+  it('删除行多于新增行时，多出的行只占左侧并留空右侧', () => {
+    const rows = buildSplitRows([
+      { type: 'delete', content: 'old a', oldLine: 1 },
+      { type: 'delete', content: 'old b', oldLine: 2 },
+      { type: 'add', content: 'new a', newLine: 1 },
+    ]);
+
+    expect(rows).toHaveLength(2);
+    expect(rows[0]!.left?.content).toBe('old a');
+    expect(rows[0]!.right?.content).toBe('new a');
+    expect(rows[1]!.left?.content).toBe('old b');
+    expect(rows[1]!.right).toBeUndefined();
+  });
+
+  it('新增行多于删除行时，多出的行只占右侧并留空左侧', () => {
+    const rows = buildSplitRows([
+      { type: 'delete', content: 'old a', oldLine: 1 },
+      { type: 'add', content: 'new a', newLine: 1 },
+      { type: 'add', content: 'new b', newLine: 2 },
+    ]);
+
+    expect(rows).toHaveLength(2);
+    expect(rows[0]!.left?.content).toBe('old a');
+    expect(rows[0]!.right?.content).toBe('new a');
+    expect(rows[1]!.left).toBeUndefined();
+    expect(rows[1]!.right?.content).toBe('new b');
+  });
+});
+
+describe('renderDiffLines（并排）', () => {
+  it('应渲染四列网格行：左行号/左内容/右行号/右内容', () => {
+    const target = render([
+      { type: 'context', content: 'ctx', oldLine: 1, newLine: 1 },
+      { type: 'delete', content: 'old', oldLine: 2 },
+      { type: 'add', content: 'new', newLine: 2 },
+    ]);
+
+    const rows = Array.from(target.querySelectorAll('.gm-split-row')) as HTMLElement[];
+    expect(rows).toHaveLength(2);
+
+    const context = rows[0]!;
+    expect(cell(context, 'num-left').textContent).toBe('1');
+    expect(cell(context, 'num-right').textContent).toBe('1');
+    expect(cell(context, 'content-left').textContent).toContain('ctx');
+    expect(cell(context, 'content-right').textContent).toContain('ctx');
+
+    const change = rows[1]!;
+    expect(cell(change, 'num-left').textContent).toBe('2');
+    expect(cell(change, 'num-right').textContent).toBe('2');
+    expect(cell(change, 'content-left').textContent).toContain('-');
+    expect(cell(change, 'content-left').textContent).toContain('old');
+    expect(cell(change, 'content-right').textContent).toContain('+');
+    expect(cell(change, 'content-right').textContent).toContain('new');
+    expect(cell(change, 'content-left').classList.contains('gm-split-cell-delete')).toBe(true);
+    expect(cell(change, 'content-right').classList.contains('gm-split-cell-add')).toBe(true);
+  });
+
+  it('单侧缺失时应对应单元格渲染为空占位', () => {
+    const target = render([
+      { type: 'delete', content: 'only old', oldLine: 1 },
+    ]);
+
+    const row = target.querySelector('.gm-split-row') as HTMLElement;
+    expect(cell(row, 'content-left').classList.contains('gm-split-cell-delete')).toBe(true);
+    expect(cell(row, 'content-right').classList.contains('gm-split-cell-empty')).toBe(true);
+    expect(cell(row, 'num-right').textContent).toBe('');
+  });
+
+  it('应渲染原始/修改后的表头', () => {
+    const target = render([{ type: 'context', content: 'ctx', oldLine: 1, newLine: 1 }]);
+    const head = target.querySelector('.gm-split-head') as HTMLElement;
+    expect(head).toBeTruthy();
+    expect(head.textContent).toContain('原始');
+    expect(head.textContent).toContain('修改后');
+  });
+
+  it('长段未变更行折叠为跨两列的展开入口，展开后补回中间行', () => {
+    const lines: DiffLine[] = [{ type: 'add', content: 'start', newLine: 1 }];
+    for (let i = 0; i < 20; i += 1) {
+      lines.push({ type: 'context', content: `ctx ${i}`, oldLine: i + 1, newLine: i + 2 });
+    }
+    lines.push({ type: 'add', content: 'end', newLine: 22 });
+
+    const target = render(lines);
+    const gap = target.querySelector('.gm-split-gap-row .gm-diff-gap') as HTMLElement;
+    expect(gap).not.toBeNull();
+    expect(gap.textContent).toContain('14');
+
+    const before = target.querySelectorAll('.gm-split-row').length;
+    gap.click();
+    const after = target.querySelectorAll('.gm-split-row').length;
+    expect(after).toBe(before + 14);
+    expect(target.querySelector('.gm-split-gap-row')).toBeNull();
+  });
+
+  it('行内差异按码点比较，不拆分 emoji 代理对', () => {
+    const target = render([
+      { type: 'delete', content: 'a😀b', oldLine: 1 },
+      { type: 'add', content: 'a😃b', newLine: 1 },
+    ]);
+
+    expect(target.querySelector('.gm-split-word-delete')?.textContent).toBe('😀');
+    expect(target.querySelector('.gm-split-word-add')?.textContent).toBe('😃');
+  });
+
+  it('配对的增删行应只高亮行内差异片段', () => {
+    const target = render([
+      { type: 'delete', content: 'const value = 1;', oldLine: 1 },
+      { type: 'add', content: 'const value = 2;', newLine: 1 },
+    ]);
+
+    const wordDelete = target.querySelector('.gm-split-word-delete');
+    const wordAdd = target.querySelector('.gm-split-word-add');
+    expect(wordDelete?.textContent).toBe('1');
+    expect(wordAdd?.textContent).toBe('2');
+  });
+});
+
+describe('renderDiffLines（统一视图）', () => {
+  it('默认仍渲染现有的统一差异行结构', () => {
+    const target = render([
+      { type: 'context', content: 'ctx', oldLine: 1, newLine: 1 },
+      { type: 'add', content: 'new', newLine: 2 },
+    ], 'unified');
+
+    const lines = Array.from(target.querySelectorAll('.gm-diff-line')) as HTMLElement[];
+    expect(lines).toHaveLength(2);
+    expect(lines[1]!.children[2]!.textContent).toBe('+');
+    expect(target.querySelector('.gm-split-diff')).toBeNull();
+  });
+});
