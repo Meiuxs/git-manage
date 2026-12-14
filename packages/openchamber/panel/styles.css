@@ -379,7 +379,8 @@
 
 /* 分组块（含文件夹分组） */
 .gm-branch-group {
-  margin-bottom: 2px;
+  /* 分区之间留 6px，三个分区不再粘成一块 */
+  margin: 6px 0 2px;
 }
 
 /* 分组标题行 */
@@ -393,6 +394,14 @@
   font-weight: 600;
   cursor: pointer;
   user-select: none;
+}
+
+/* 分区标题计数：弱化小字，规模信息不抢标题 */
+.gm-branch-group-count {
+  margin-left: 4px;
+  font-size: var(--gm-text-xs);
+  font-weight: 400;
+  color: var(--gm-subtle);
 }
 
 /* 分组折叠箭头（chevron）：展开时旋转 90° 朝下，替代旧版 ▼/▶ 文本箭头 */
@@ -429,14 +438,15 @@
 
 /* 文件夹分组容器（带缩进） */
 .gm-branch-folder {
-  margin-left: 14px;
+  /* 缩进完全由行内 padding 控制，容器不再叠加偏移 */
+  margin-left: 0;
 }
 
 /* 文件夹分组标题行 */
 .gm-branch-folder-header {
   display: flex;
   align-items: center;
-  padding: 5px 10px;
+  padding: 5px 10px 5px 28px;
   font-size: var(--gm-text-label);
   color: var(--gm-fg);
   font-weight: 500;
@@ -444,11 +454,28 @@
   user-select: none;
 }
 
+/* 远程 origin 分组行（一级，缩进同本地文件夹） */
+.gm-branch-remote-header {
+  display: flex;
+  align-items: center;
+  padding: 5px 10px 5px 28px;
+  font-size: var(--gm-text-label);
+  color: var(--gm-fg);
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+}
+
+/* 远程文件夹分组行（二级，再缩进 20px） */
+.gm-branch-remote-folder-header {
+  padding-left: 48px;
+}
+
 /* 分支项 */
 .gm-branch-item {
   display: flex;
   align-items: center;
-  padding: 5px 10px 5px 26px;
+  padding: 5px 10px 5px 44px;
   cursor: pointer;
   font-size: var(--gm-text-sm);
   transition: background-color 120ms ease-out;
@@ -477,7 +504,8 @@
 
 /* 收藏星标 */
 .gm-branch-item-star {
-  margin-right: 4px;
+  margin-left: 6px;
+  margin-right: 0;
   display: flex;
   align-items: center;
   width: 12px;
@@ -2578,7 +2606,7 @@ body.gm-resizing-v {
  */
 
 .gm-worktree-group {
-  margin-bottom: 4px;
+  margin: 4px 0;
 }
 
 .gm-worktree-title {
@@ -2606,7 +2634,7 @@ body.gm-resizing-v {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 10px 5px 26px;
+  padding: 5px 10px 5px 44px;
   font-size: var(--gm-text-sm);
   color: var(--gm-fg);
   cursor: default;
@@ -2649,7 +2677,7 @@ body.gm-resizing-v {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 10px 6px 26px;
+  padding: 6px 10px 6px 64px;
   font-size: var(--gm-text-xs);
   color: var(--gm-subtle);
 }

@@ -42,7 +42,11 @@ export function createBranchPanel(
   let groupsHost: HTMLElement | null = null;
   /** Worktrees 分组句柄 */
   let worktreesGroup: WorktreesGroupHandle | null = null;
-  const expandedGroups = new Set<string>([t('branch.groupHead'), t('branch.groupLocal')]);
+  const expandedGroups = new Set<string>([t('branch.groupLocal')]);
+  /** 是否已按当前分支自动展开过文件夹（每个面板实例只做一次） */
+  let autoExpandedCurrent = false;
+  /** 是否已把当前分支滚入视野（每个面板实例只做一次） */
+  let scrolledToCurrent = false;
   let unsubscribe: (() => void) | null = null;
   /** SDK UI Kit 搜索框 handle（分支搜索）：render 重建前与组件 dispose 时统一释放 */
   let searchHandle: SearchFieldHandle | null = null;
@@ -225,18 +229,21 @@ export function createBranchPanel(
       return branch.name.toLowerCase().includes(state.branchFilter.toLowerCase());
     });
 
-    // 本地分支：包含当前分支（对齐 IDEA，当前分支只出现在本地分组内，不再单列 HEAD 组）
-    const current = filteredBranches.filter(b => b.isCurrent);
-    // 本地分支：包含当前分支（对齐 IDEA，当前分支同时存在于 HEAD 组与本地组）
+    // 当前分支只在「本地」分组里出现一次（不再单列 HEAD 组），
+    // 首次拿到数据时自动展开它所在的文件夹，避免当前分支藏在默认折叠的文件夹里
+    if (!autoExpandedCurrent && state.branches.length > 0) {
+      autoExpandedCurrent = true;
+      const currentBranch = state.branches.find(b => b.isCurrent);
+      const parts = currentBranch?.name.split('/') ?? [];
+      if (parts.length > 1) expandedGroups.add(parts[0]!);
+      // 远程的 origin 分组默认展开（远程分区本身仍默认折叠）
+      for (const branch of state.branches) {
+        if (branch.isRemote) expandedGroups.add(`remote:${remoteNameOf(branch)}`);
+      }
+    }
+
     const local = filteredBranches.filter(b => !b.isRemote);
     const remote = filteredBranches.filter(b => b.isRemote);
-
-    // HEAD(当前分支)：独立分组，点击即把提交列表过滤到当前分支提交
-    if (current.length > 0) {
-      groupsHost.appendChild(
-        createGroup(t('branch.groupHead'), current, expandedGroups.has(t('branch.groupHead')), 'currentBranch')
-      );
-    }
 
     // 本地分支 - 按文件夹分组
     if (local.length > 0) {
@@ -247,27 +254,44 @@ export function createBranchPanel(
 
     // 远程分支
     if (remote.length > 0) {
-      groupsHost.appendChild(
-        createGroup(t('branch.groupRemote'), remote, expandedGroups.has(t('branch.groupRemote')), 'remote')
-      );
+      groupsHost.appendChild(createRemoteSection(remote));
+    }
+
+    // 首次渲染后把当前分支滚入视野（只做一次，避免后续状态刷新抢走滚动位置）
+    if (!scrolledToCurrent) {
+      const currentItem = groupsHost.querySelector<HTMLElement>('.gm-branch-item-current');
+      if (currentItem) {
+        scrolledToCurrent = true;
+        if (typeof currentItem.scrollIntoView === 'function') {
+          currentItem.scrollIntoView({ block: 'nearest' });
+        }
+      }
     }
   };
 
   /**
-   * 展开全部可折叠分组：HEAD(当前分支)/本地/远程 三大分组，
+   * 展开全部可折叠分组：本地/远程 两个分组，
    * 以及"本地"分组内由 createCollapsibleGroup 渲染的文件夹分组
    * （文件夹 key 与 groupBranches 一致，取分支名第一段）
    * dispose 后调用为安全空操作
    */
   const expandAll = () => {
     if (disposed) return;
-    expandedGroups.add(t('branch.groupHead'));
     expandedGroups.add(t('branch.groupLocal'));
     expandedGroups.add(t('branch.groupRemote'));
     for (const branch of getState().branches) {
       const parts = branch.name.split('/');
       if (parts.length > 1) {
         expandedGroups.add(parts[0]);
+      }
+      if (branch.isRemote) {
+        const remoteName = remoteNameOf(branch);
+        expandedGroups.add(`remote:${remoteName}`);
+        const relative = relativeRemoteName(branch, remoteName);
+        const relativeParts = relative.split('/');
+        if (relativeParts.length > 1) {
+          expandedGroups.add(`remote:${remoteName}/${relativeParts[0]!}`);
+        }
       }
     }
     worktreesGroup?.expand();
@@ -294,7 +318,7 @@ export function createBranchPanel(
   };
   render();
   /**
-   * 折叠全部分组（HEAD / 本地 / 远程 / 文件夹），对齐 IDEA Collapse All
+   * 折叠全部分组（本地 / 远程 / 文件夹），对齐 IDEA Collapse All
    */
   const collapseAll = () => {
     if (disposed) return;
@@ -309,13 +333,21 @@ export function createBranchPanel(
 
   return { dispose, expandAll, collapseAll };
 
-  /** 按文件夹名分组分支 */
-  function groupBranches(branches: Branch[]): Map<string, Branch[]> {
+  /**
+   * 按文件夹名分组分支
+   * @param branches 分支列表
+   * @param nameOf 取用于分组的名字（本地用完整名；远程用去掉 origin/ 前缀的相对名）
+   * @returns 根分支在前、文件夹分组在后的有序 Map（根分支 key 为完整分支名）
+   */
+  function groupBranches(
+    branches: Branch[],
+    nameOf: (branch: Branch) => string = (branch) => branch.name,
+  ): Map<string, Branch[]> {
     const groups = new Map<string, Branch[]>();
     const rootBranches: Branch[] = [];
 
     for (const branch of branches) {
-      const parts = branch.name.split('/');
+      const parts = nameOf(branch).split('/');
       if (parts.length > 1) {
         const folderName = parts[0];
         if (!groups.has(folderName)) {
@@ -345,11 +377,12 @@ export function createBranchPanel(
   /** 创建可折叠分组 */
   function createCollapsibleGroup(title: string, groups: Map<string, Branch[]>): HTMLElement {
     const isExpanded = expandedGroups.has(title);
+    const total = [...groups.values()].reduce((sum, list) => sum + list.length, 0);
 
     const groupEl = html`
       <div class="gm-branch-group">
         <div data-group="${title}" class="gm-branch-group-header" aria-expanded="${isExpanded ? 'true' : 'false'}">
-          ${treeCaret(isExpanded)}<span class="gm-group-icon">${getIcon('localBranch')}</span>${title}
+          ${treeCaret(isExpanded)}${title}<span class="gm-branch-group-count">(${total})</span>
         </div>
       </div>
     `;
@@ -373,7 +406,7 @@ export function createBranchPanel(
           if (folderExpanded) {
             for (const branch of branches) {
               const branchItem = createBranchItem(branch);
-              branchItem.style.paddingLeft = '44px';
+              branchItem.style.paddingLeft = '64px';
               folderEl.appendChild(branchItem);
             }
           }
@@ -387,32 +420,116 @@ export function createBranchPanel(
   }
 
   /**
-   * 创建简单分组 (HEAD, 远程)
-   * @param title 分组标题
-   * @param branches 分支列表
-   * @param expanded 是否展开
-   * @param icon 分组图标名
-   * @returns 分组元素
+   * 取分支所属远程名：优先 branch.remote，其次分支名首段
+   * @param branch 分支
+   * @returns 远程名（origin 等）
    */
-  function createGroup(title: string, branches: Branch[], expanded: boolean, icon = 'branchIcon'): HTMLElement {
-    const group = html`
+  function remoteNameOf(branch: Branch): string {
+    return branch.remote || branch.name.split('/')[0] || 'origin';
+  }
+
+  /**
+   * 取远程分支的相对名（去掉 origin/ 前缀）
+   * @param branch 分支
+   * @param remoteName 远程名
+   * @returns 相对名；无前缀时原样返回
+   */
+  function relativeRemoteName(branch: Branch, remoteName: string): string {
+    const prefix = `${remoteName}/`;
+    return branch.name.startsWith(prefix) ? branch.name.slice(prefix.length) : branch.name;
+  }
+
+  /**
+   * 创建远程分区：远程 → origin → 文件夹/分支
+   * @param branches 远程分支
+   * @returns 分区元素
+   */
+  function createRemoteSection(branches: Branch[]): HTMLElement {
+    const title = t('branch.groupRemote');
+    const isExpanded = expandedGroups.has(title);
+    const section = html`
       <div class="gm-branch-group">
-        <div data-group="${title}" class="gm-branch-group-header" aria-expanded="${expanded ? 'true' : 'false'}">
-          ${treeCaret(expanded)}<span class="gm-group-icon">${getIcon(icon)}</span>${title}
+        <div data-group="${title}" class="gm-branch-group-header" aria-expanded="${isExpanded ? 'true' : 'false'}">
+          ${treeCaret(isExpanded)}${title}<span class="gm-branch-group-count">(${branches.length})</span>
         </div>
       </div>
     `;
+    if (!isExpanded) return section;
 
-    if (expanded) {
-      for (const branch of branches) {
-        group.appendChild(createBranchItem(branch));
-      }
+    // 按远程名分组（origin、upstream…）
+    const byRemote = new Map<string, Branch[]>();
+    for (const branch of branches) {
+      const remoteName = remoteNameOf(branch);
+      const list = byRemote.get(remoteName);
+      if (list) list.push(branch);
+      else byRemote.set(remoteName, [branch]);
     }
+    for (const [remoteName, list] of byRemote) {
+      section.appendChild(createRemoteOrigin(remoteName, list));
+    }
+    return section;
+  }
 
+  /**
+   * 创建单个远程（如 origin）分组，内部再按文件夹分层
+   * @param remoteName 远程名
+   * @param branches 该远程的分支
+   * @returns 远程分组元素
+   */
+  function createRemoteOrigin(remoteName: string, branches: Branch[]): HTMLElement {
+    const key = `remote:${remoteName}`;
+    const isExpanded = expandedGroups.has(key);
+    const group = html`
+      <div class="gm-branch-group">
+        <div data-group="${key}" class="gm-branch-remote-header" aria-expanded="${isExpanded ? 'true' : 'false'}">
+          ${treeCaret(isExpanded)}<span class="gm-group-icon">${getIcon('remote')}</span>${remoteName}
+        </div>
+      </div>
+    `;
+    if (!isExpanded) return group;
+
+    const relative = (branch: Branch): string => relativeRemoteName(branch, remoteName);
+    const groups = groupBranches(branches, relative);
+
+    for (const [folder, items] of groups) {
+      if (items.length === 1 && folder === items[0]!.name) {
+        // 远程根分支：origin/main → 显示 main
+        const branch = items[0]!;
+        const item = createBranchItem(branch, relative(branch));
+        item.style.paddingLeft = '64px';
+        group.appendChild(item);
+        continue;
+      }
+
+      // 远程文件夹：origin/feature/xxx
+      const folderKey = `remote:${remoteName}/${folder}`;
+      const folderExpanded = expandedGroups.has(folderKey);
+      const folderEl = html`
+        <div class="gm-branch-folder gm-branch-remote-folder">
+          <div data-group="${folderKey}" class="gm-branch-folder-header gm-branch-remote-folder-header" aria-expanded="${folderExpanded ? 'true' : 'false'}">
+            ${treeCaret(folderExpanded)}<span class="gm-group-icon">${getIcon('folder')}</span>${folder}
+          </div>
+        </div>
+      `;
+      if (folderExpanded) {
+        for (const branch of items) {
+          const item = createBranchItem(branch, relative(branch));
+          item.style.paddingLeft = '84px';
+          folderEl.appendChild(item);
+        }
+      }
+      group.appendChild(folderEl);
+    }
     return group;
   }
 
-  function createBranchItem(branch: Branch): HTMLElement {
+  /**
+   * 创建分支行
+   * @param branch 分支数据
+   * @param displayName 显示名（远程分支去掉 origin/ 前缀；默认完整分支名）
+   * @returns 分支行元素
+   */
+  function createBranchItem(branch: Branch, displayName: string = branch.name): HTMLElement {
     const state = getState();
     const isFavorite = state.favorites.has(branch.name);
     // 选中态：点击的分支（多选集合优先，其次单选分支；区别于 HEAD 当前分支）
@@ -437,10 +554,11 @@ export function createBranchPanel(
       <div 
         class="${itemClass}"
         data-branch="${branch.name}"
+        title="${branch.name}"
       >
         <span class="${iconClass}">${getIcon(itemIcon)}</span>
+        <span class="${nameClass}">${displayName}</span>
         ${isFavorite ? raw(`<span class="gm-branch-item-star" title="${t('branch.unfavorite')}">${getIcon('favorite').value}</span>`) : ''}
-        <span class="${nameClass}">${branch.name}</span>
         ${branch.hasUnpushed && branch.unpushedCount
           ? html`<span class="gm-branch-badge gm-branch-badge-ahead"><span class="gm-branch-badge-count">${branch.unpushedCount}</span><span class="gm-branch-badge-arrow" aria-hidden="true">↑</span></span>`
           : ''}
