@@ -48,6 +48,8 @@ function createService() {
     }),
     unstageFiles: vi.fn(),
     discardFiles: vi.fn(),
+    stageAll: vi.fn(),
+    unstageAll: vi.fn(),
     createCommit: vi.fn().mockResolvedValue({ hash: 'abcdef1234567890' }),
     push: vi.fn().mockResolvedValue(undefined),
   };
@@ -86,12 +88,25 @@ function mount(): { center: HTMLElement; preview: HTMLElement } {
   return { center, preview };
 }
 
+/** 创建视图并登记清理 */
+function setup(service: ReturnType<typeof createService>, options = createOptions(service)) {
+  const { center, preview } = mount();
+  const view = createWorkspaceView(center, preview, options);
+  disposers.push(view.dispose);
+  return { view, options };
+}
+
+/** 填写 Subject 并触发 input */
+function fillSubject(value: string): void {
+  const subject = document.querySelector('[data-role="subject"]') as HTMLInputElement;
+  subject.value = value;
+  subject.dispatchEvent(new Event('input'));
+}
+
 describe('createWorkspaceView', () => {
   it('刷新后默认选中第一个未暂存文件并加载差异', async () => {
     const service = createService();
-    const { center, preview } = mount();
-    const view = createWorkspaceView(center, preview, createOptions(service));
-    disposers.push(view.dispose);
+    const { view } = setup(service);
 
     await view.refreshNow();
 
@@ -101,13 +116,10 @@ describe('createWorkspaceView', () => {
 
   it('暂存后选中推进到同列表下一个文件', async () => {
     const service = createService();
-    const { center, preview } = mount();
-    const view = createWorkspaceView(center, preview, createOptions(service));
-    disposers.push(view.dispose);
+    const { view } = setup(service);
     await view.refreshNow();
 
-    const toggle = document.querySelector('[data-path="u1.ts"] [data-action="toggle"]') as HTMLElement;
-    toggle.click();
+    (document.querySelector('[data-path="u1.ts"] [data-action="toggle"]') as HTMLElement).click();
 
     await vi.waitFor(() => {
       expect(getState().workspace.selected).toEqual({ path: 'u2.ts', section: 'unstaged' });
@@ -118,9 +130,7 @@ describe('createWorkspaceView', () => {
   it('可见时轮询，setActive(false) 后停止', async () => {
     vi.useFakeTimers();
     const service = createService();
-    const { center, preview } = mount();
-    const view = createWorkspaceView(center, preview, createOptions(service));
-    disposers.push(view.dispose);
+    const { view } = setup(service);
 
     view.setActive(true);
     await vi.advanceTimersByTimeAsync(0);
@@ -134,17 +144,29 @@ describe('createWorkspaceView', () => {
     expect(service.getWorkspaceStatus.mock.calls.length).toBe(afterStop);
   });
 
+  it('上一次状态请求未返回时轮询不叠加', async () => {
+    vi.useFakeTimers();
+    const service = createService();
+    let resolveStatus: (value: WorkspaceStatus) => void = () => {};
+    service.getWorkspaceStatus.mockImplementation(() => new Promise<WorkspaceStatus>((resolve) => {
+      resolveStatus = resolve;
+    }));
+    const { view } = setup(service);
+
+    view.setActive(true);
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(service.getWorkspaceStatus).toHaveBeenCalledTimes(1);
+    resolveStatus(baseStatus);
+    await vi.advanceTimersByTimeAsync(0);
+    view.setActive(false);
+  });
+
   it('提交成功后清空表单并刷新历史', async () => {
     const service = createService();
-    const options = createOptions(service);
-    const { center, preview } = mount();
-    const view = createWorkspaceView(center, preview, options);
-    disposers.push(view.dispose);
+    const { view, options } = setup(service);
     await view.refreshNow();
 
-    const subject = document.querySelector('[data-role="subject"]') as HTMLInputElement;
-    subject.value = '标题';
-    subject.dispatchEvent(new Event('input'));
+    fillSubject('标题');
     (document.querySelector('[data-action="commit"]') as HTMLElement).click();
 
     await vi.waitFor(() => {
@@ -157,15 +179,10 @@ describe('createWorkspaceView', () => {
   it('提交失败时弹出错误且保留表单内容', async () => {
     const service = createService();
     service.createCommit.mockRejectedValue(new Error('hook boom'));
-    const options = createOptions(service);
-    const { center, preview } = mount();
-    const view = createWorkspaceView(center, preview, options);
-    disposers.push(view.dispose);
+    const { view, options } = setup(service);
     await view.refreshNow();
 
-    const subject = document.querySelector('[data-role="subject"]') as HTMLInputElement;
-    subject.value = '标题';
-    subject.dispatchEvent(new Event('input'));
+    fillSubject('标题');
     (document.querySelector('[data-action="commit"]') as HTMLElement).click();
 
     await vi.waitFor(() => {
@@ -178,15 +195,10 @@ describe('createWorkspaceView', () => {
   it('无 upstream 时确认后带 setUpstream 推送', async () => {
     const service = createService();
     service.getWorkspaceStatus.mockResolvedValue({ ...baseStatus, upstream: null });
-    const options = createOptions(service);
-    const { center, preview } = mount();
-    const view = createWorkspaceView(center, preview, options);
-    disposers.push(view.dispose);
+    const { view, options } = setup(service);
     await view.refreshNow();
 
-    const subject = document.querySelector('[data-role="subject"]') as HTMLInputElement;
-    subject.value = '标题';
-    subject.dispatchEvent(new Event('input'));
+    fillSubject('标题');
     (document.querySelector('[data-action="commit-push"]') as HTMLElement).click();
 
     await vi.waitFor(() => {
@@ -198,20 +210,153 @@ describe('createWorkspaceView', () => {
   it('没有远程仓库时不弹 upstream 确认并提示', async () => {
     const service = createService();
     service.getWorkspaceStatus.mockResolvedValue({ ...baseStatus, remotes: [], upstream: null });
-    const options = createOptions(service);
-    const { center, preview } = mount();
-    const view = createWorkspaceView(center, preview, options);
-    disposers.push(view.dispose);
+    const { view, options } = setup(service);
     await view.refreshNow();
 
-    const subject = document.querySelector('[data-role="subject"]') as HTMLInputElement;
-    subject.value = '标题';
-    subject.dispatchEvent(new Event('input'));
+    fillSubject('标题');
     (document.querySelector('[data-action="commit-push"]') as HTMLElement).click();
 
     await vi.waitFor(() => {
       expect(options.alert).toHaveBeenCalled();
     });
     expect(service.push).not.toHaveBeenCalled();
+  });
+
+  it('暂存中间项后推进到同列表的下一个文件', async () => {
+    const service = createService();
+    const three = {
+      ...baseStatus,
+      staged: [],
+      unstaged: [
+        { path: 'a.ts', status: 'modified', additions: 1, deletions: 0 },
+        { path: 'b.ts', status: 'modified', additions: 1, deletions: 0 },
+        { path: 'c.ts', status: 'modified', additions: 1, deletions: 0 },
+      ],
+    };
+    service.getWorkspaceStatus.mockResolvedValue(three);
+    service.stageFiles.mockResolvedValue({
+      success: true,
+      status: {
+        ...three,
+        staged: [three.unstaged[1]],
+        unstaged: [three.unstaged[0], three.unstaged[2]],
+      },
+    });
+    const { view } = setup(service);
+    await view.refreshNow();
+
+    (document.querySelector('[data-path="b.ts"] [data-action="toggle"]') as HTMLElement).click();
+    await vi.waitFor(() => {
+      expect(getState().workspace.selected).toEqual({ path: 'c.ts', section: 'unstaged' });
+    });
+  });
+
+  it('重命名文件取消暂存时同时传旧路径', async () => {
+    const service = createService();
+    const renamed = {
+      ...baseStatus,
+      staged: [{ path: 'b.txt', oldPath: 'a.txt', status: 'renamed', additions: 0, deletions: 0 }],
+      unstaged: [],
+    };
+    service.getWorkspaceStatus.mockResolvedValue(renamed);
+    service.unstageFiles.mockResolvedValue({ success: true, status: { ...renamed, staged: [], unstaged: [] } });
+    const { view } = setup(service);
+    await view.refreshNow();
+
+    (document.querySelector('[data-path="b.txt"] [data-action="toggle"]') as HTMLElement).click();
+    await vi.waitFor(() => {
+      expect(service.unstageFiles).toHaveBeenCalledWith('/repo', ['a.txt', 'b.txt']);
+    });
+  });
+
+  it('已有 upstream 时按 upstream 的远程与分支推送', async () => {
+    const service = createService();
+    service.getWorkspaceStatus.mockResolvedValue({
+      ...baseStatus,
+      remotes: ['origin', 'upstream'],
+      upstream: 'upstream/dev',
+    });
+    const { view } = setup(service);
+    await view.refreshNow();
+
+    fillSubject('标题');
+    (document.querySelector('[data-action="commit-push"]') as HTMLElement).click();
+
+    await vi.waitFor(() => {
+      expect(service.push).toHaveBeenCalledWith('/repo', { remote: 'upstream', branch: 'dev', setUpstream: false });
+    });
+  });
+
+  it('分离 HEAD 时不推送并给出提示', async () => {
+    const service = createService();
+    service.getWorkspaceStatus.mockResolvedValue({ ...baseStatus, currentBranch: 'HEAD', upstream: null });
+    const { view, options } = setup(service);
+    await view.refreshNow();
+
+    fillSubject('标题');
+    (document.querySelector('[data-action="commit-push"]') as HTMLElement).click();
+
+    await vi.waitFor(() => {
+      expect(options.alert).toHaveBeenCalled();
+    });
+    expect(service.push).not.toHaveBeenCalled();
+  });
+
+  it('提交失败只展示 stderr 尾部 10 行', async () => {
+    const service = createService();
+    const lines = Array.from({ length: 20 }, (_, index) => `line-${index}`);
+    service.createCommit.mockRejectedValue(new Error(lines.join('\n')));
+    const { view, options } = setup(service);
+    await view.refreshNow();
+
+    fillSubject('标题');
+    (document.querySelector('[data-action="commit"]') as HTMLElement).click();
+
+    await vi.waitFor(() => {
+      expect(options.alert).toHaveBeenCalled();
+    });
+    const message = options.alert.mock.calls[0]![0] as string;
+    expect(message).toContain('line-19');
+    expect(message).not.toContain('line-0');
+  });
+
+  it('选中未跟踪文件后回填行数统计', async () => {
+    const service = createService();
+    service.getWorkspaceDiff.mockResolvedValue({ path: 'u2.ts', additions: 7, deletions: 0, lines: [] });
+    const { view } = setup(service);
+    await view.refreshNow();
+
+    (document.querySelector('[data-path="u2.ts"]') as HTMLElement).click();
+    await vi.waitFor(() => {
+      const entry = getState().workspace.status?.unstaged.find(item => item.path === 'u2.ts');
+      expect(entry?.additions).toBe(7);
+    });
+  });
+
+  it('全部暂存后选中已暂存列表的第一个文件', async () => {
+    const service = createService();
+    const onlyUnstaged = {
+      ...baseStatus,
+      staged: [],
+      unstaged: [{ path: 'a.ts', status: 'modified', additions: 1, deletions: 0 }],
+    };
+    service.getWorkspaceStatus.mockResolvedValue(onlyUnstaged);
+    service.stageAll.mockResolvedValue({
+      success: true,
+      status: {
+        ...onlyUnstaged,
+        staged: [{ path: 'a.ts', status: 'modified', additions: 1, deletions: 0 }],
+        unstaged: [],
+      },
+    });
+    const { view } = setup(service);
+    await view.refreshNow();
+
+    (document.querySelector('[data-action="all"]') as HTMLElement).click();
+
+    await vi.waitFor(() => {
+      expect(getState().workspace.selected).toEqual({ path: 'a.ts', section: 'staged' });
+    });
+    expect(service.stageAll).toHaveBeenCalledWith('/repo');
   });
 });

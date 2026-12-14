@@ -288,4 +288,26 @@ describe('service 工作区路由', () => {
       rmSync(bareDir, { recursive: true, force: true });
     }
   });
+  it('all=true 时整侧暂存与取消暂存', async () => {
+    writeFileSync(join(repoDir, 'a.txt'), 'two\n');
+    writeFileSync(join(repoDir, 'new.txt'), 'n\n');
+    type StageResult = {
+      status: {
+        staged: Array<{ path: string }>;
+        unstaged: Array<{ path: string }>;
+      };
+    };
+    const staged = await call<StageResult>('git-stage', { directory: repoDir, all: true });
+    expect(staged.status).toBe(200);
+    expect(staged.data.status.unstaged).toEqual([]);
+    expect(staged.data.status.staged.map(entry => entry.path).sort()).toEqual(['a.txt', 'new.txt']);
+
+    const unstaged = await call<StageResult>('git-unstage', { directory: repoDir, all: true });
+    expect(unstaged.data.status.staged).toEqual([]);
+  });
+
+  it('非法路径返回 400 而不是交给 git', async () => {
+    const res = await call('git-stage', { directory: repoDir, paths: ['../evil.txt'] });
+    expect(res.status).toBe(400);
+  });
 });

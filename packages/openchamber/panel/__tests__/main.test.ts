@@ -65,6 +65,7 @@ vi.mock('../components', () => ({
     refreshNow: workspaceRefreshMock,
   }),
   hideContextMenu: vi.fn(),
+  hideWorkspaceContextMenu: vi.fn(),
   showCompareBranchesView: vi.fn(),
 }));
 

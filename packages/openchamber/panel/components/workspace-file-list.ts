@@ -63,6 +63,23 @@ export function createWorkspaceFileList(
   const collapsedDirs = new Set<string>();
   let listElement: HTMLElement | null = null;
   let entryByPath = new Map<string, WorkspaceFileEntry>();
+  /** 上次渲染的内容指纹：轮询状态未变化时跳过重建，保留焦点与滚动 */
+  let lastKey = '';
+
+  /** 内容指纹（只含影响渲染的字段） */
+  const fingerprint = (): string => JSON.stringify({
+    section: options.section,
+    selectedPath: options.selectedPath,
+    busy: options.busy,
+    entries: options.entries.map(entry => [
+      entry.path,
+      entry.oldPath ?? '',
+      entry.status,
+      entry.additions ?? null,
+      entry.deletions ?? null,
+    ]),
+    other: [...options.otherSidePaths].sort(),
+  });
 
   const titleKey = (): string => (
     options.section === 'staged' ? 'workspace.staged' : 'workspace.unstaged'
@@ -75,8 +92,14 @@ export function createWorkspaceFileList(
   /** 渲染单行文件 */
   const renderRow = (diff: FileDiff, name: string, depth: number): HTMLElement => {
     const entry = entryByPath.get(diff.path);
-    const statusLabel = getStatusLabel(diff);
-    const statusClass = getStatusClass(statusLabel);
+    const baseLabel = getStatusLabel(diff);
+    const statusClass = getStatusClass(baseLabel);
+    // 未跟踪/冲突要显示专门文案，普通 A/M 会让人误判
+    const statusText = entry?.status === 'conflicted'
+      ? t('workspace.conflictBadge')
+      : entry?.status === 'untracked'
+        ? t('workspace.untracked')
+        : baseLabel;
     const selected = options.selectedPath === diff.path;
     const hasStats = entry?.additions !== undefined;
     const otherSide = options.otherSidePaths.has(diff.path);
@@ -87,7 +110,7 @@ export function createWorkspaceFileList(
       <div class="gm-workspace-file gm-file-diff-item${selected ? ' gm-file-diff-item-selected' : ''}"
         data-path="${diff.path}" role="option" aria-selected="${selected ? 'true' : 'false'}"
         style="padding-left: ${depth * 14}px" title="${title}">
-        <span class="gm-file-diff-status ${statusClass}">${statusLabel}</span>
+        <span class="gm-file-diff-status ${statusClass}">${statusText}</span>
         <span class="gm-file-diff-path">${name}</span>
         ${hasStats
           ? html`<span class="gm-file-diff-additions">+${entry?.additions ?? 0}</span><span class="gm-file-diff-deletions">-${entry?.deletions ?? 0}</span>`
@@ -140,6 +163,7 @@ export function createWorkspaceFileList(
   /** 渲染整块（标题 + 列表） */
   const render = (): void => {
     if (disposed) return;
+    const hadFocus = listElement !== null && listElement.contains(document.activeElement);
     container.innerHTML = '';
     entryByPath = new Map(options.entries.map(entry => [entry.path, entry]));
 
@@ -188,13 +212,18 @@ export function createWorkspaceFileList(
     });
 
     container.appendChild(listElement);
+    if (hadFocus) listElement.focus({ preventScroll: true });
   };
 
   render();
+  lastKey = fingerprint();
 
   return {
     update: (next: Partial<WorkspaceFileListOptions>) => {
       options = { ...options, ...next };
+      const key = fingerprint();
+      if (key === lastKey) return;
+      lastKey = key;
       render();
     },
     dispose: () => {

@@ -63,7 +63,9 @@ import {
   getWorkspaceStatus,
   getWorkspaceFileDiff,
   add,
+  addAll,
   unstage,
+  unstageAll,
   discardFiles,
   createCommit,
 } from "../../core/dist/index.js";
@@ -142,6 +144,22 @@ function startJob(run: () => Promise<unknown>): string {
 function readPaths(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value.filter((item): item is string => typeof item === "string" && item.length > 0);
+}
+
+/**
+ * 校验路径都是仓库相对路径
+ * @param paths 路径列表
+ * @returns 第一个非法路径；全部合法返回 null
+ */
+function invalidRepoPath(paths: string[]): string | null {
+  for (const path of paths) {
+    try {
+      assertRepoRelativePath(path);
+    } catch {
+      return path;
+    }
+  }
+  return null;
 }
 
 /**
@@ -291,16 +309,30 @@ export async function handleRequest(request: Request): Promise<Response> {
       }
       case "/git-stage": {
         const paths = readPaths(body.paths);
-        await add(paths, { cwd: directory });
+        if (body.all === true) {
+          await addAll({ cwd: directory });
+        } else {
+          const invalid = invalidRepoPath(paths);
+          if (invalid) return new Response(`Invalid path: ${invalid}`, { status: 400 });
+          await add(paths, { cwd: directory });
+        }
         return Response.json({ success: true, status: await getWorkspaceStatus({ cwd: directory }) });
       }
       case "/git-unstage": {
         const paths = readPaths(body.paths);
-        await unstage(paths, { cwd: directory });
+        if (body.all === true) {
+          await unstageAll({ cwd: directory });
+        } else {
+          const invalid = invalidRepoPath(paths);
+          if (invalid) return new Response(`Invalid path: ${invalid}`, { status: 400 });
+          await unstage(paths, { cwd: directory });
+        }
         return Response.json({ success: true, status: await getWorkspaceStatus({ cwd: directory }) });
       }
       case "/git-discard": {
         const paths = readPaths(body.paths);
+        const invalid = invalidRepoPath(paths);
+        if (invalid) return new Response(`Invalid path: ${invalid}`, { status: 400 });
         await discardFiles(paths, { cwd: directory });
         return Response.json({ success: true, status: await getWorkspaceStatus({ cwd: directory }) });
       }

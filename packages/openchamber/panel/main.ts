@@ -20,7 +20,7 @@ import type { TabsHandle } from "@openchamber/sdk/ui";
 
 import { html } from './html';
 import { host } from './host';
-import { getState, setState } from './state';
+import { createInitialState, getState, setState } from './state';
 import { setLocale, t } from './i18n';
 import { createServiceClient } from './service';
 import { deleteBranches, resolveDeleteTargets } from './components/batch-delete';
@@ -37,6 +37,7 @@ import {
   showCompareBranchesView,
   createViewNav,
   createWorkspaceView,
+  hideWorkspaceContextMenu,
 } from './components';
 import { showAlertDialog, showConfirmDialog, showCreateBranchDialog } from './components/dialogs';
 import { showSettingsMenu } from './components/settings-menu';
@@ -89,6 +90,8 @@ function clearAll(): void {
   }
   disposables = [];
   root.innerHTML = '';
+  // 工作区菜单挂在 document.body，不随 root 清空，需要显式关闭
+  hideWorkspaceContextMenu();
 }
 
 /** 清理首屏加载提示的计时器 */
@@ -538,16 +541,16 @@ async function render(): Promise<void> {
     });
     setDetailTab(activeDetailTab);
 
-    // 首次加载决定落地视图；之后重建（目录切换等）沿用会话内选择
+    // 先按当前视图挂载，不在 render 临界区 await；首次加载再异步探测改动后切换
+    setView(getState().view);
     if (!viewInitialized) {
       viewInitialized = true;
-      const initialStatus = await workspaceComp.refreshNow();
-      const dirty = initialStatus
-        ? initialStatus.staged.length + initialStatus.unstaged.length > 0
-        : false;
-      setView(dirty ? 'workspace' : 'history');
-    } else {
-      setView(getState().view);
+      void (async () => {
+        const initialStatus = await workspaceComp.refreshNow();
+        if (!initialStatus) return;
+        const dirty = initialStatus.staged.length + initialStatus.unstaged.length > 0;
+        setView(dirty ? 'workspace' : 'history');
+      })();
     }
 
     root.appendChild(mainLayout);
@@ -1132,7 +1135,12 @@ async function loadData(options: { reset?: boolean } = {}): Promise<void> {
         s.filterDateFrom = '';
         s.filterDateTo = '';
         s.filterPaths = [];
+        // 工作区切片随目录一起清空：否则旧仓库的 status/diff/表单会带到新仓库
+        s.workspace = createInitialState().workspace;
+        s.view = 'history';
       });
+      // 目录切换后重新按新仓库是否有改动决定落地视图
+      viewInitialized = false;
 
       updateBootStep('boot.readingRepo');
       const probeStarted = performance.now();

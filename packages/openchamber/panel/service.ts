@@ -675,6 +675,16 @@ export function createServiceClient(host: HostClient) {
     return serviceCall<{ success: true; status: WorkspaceStatus }>('git-discard', { directory, paths });
   }
 
+  /** 暂存全部（走 git add -A，避免数千路径拼命令行） */
+  async function stageAll(directory: string): Promise<{ success: true; status: WorkspaceStatus }> {
+    return serviceCall<{ success: true; status: WorkspaceStatus }>('git-stage', { directory, all: true });
+  }
+
+  /** 取消暂存全部（走 unstageAll，空仓库自动回退，且能正确处理 staged rename） */
+  async function unstageAll(directory: string): Promise<{ success: true; status: WorkspaceStatus }> {
+    return serviceCall<{ success: true; status: WorkspaceStatus }>('git-unstage', { directory, all: true });
+  }
+
   /** 创建提交（后台任务），成功时返回新提交哈希 */
   async function createCommit(
     directory: string,
@@ -756,6 +766,8 @@ export function createServiceClient(host: HostClient) {
     stageFiles,
     unstageFiles,
     discardFiles,
+    stageAll,
+    unstageAll,
     createCommit,
     getLegacyFavorites,
     isGitRepository,

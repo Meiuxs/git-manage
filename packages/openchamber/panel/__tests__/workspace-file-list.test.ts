@@ -3,6 +3,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { createWorkspaceFileList } from '../components/workspace-file-list';
+import { setLocale } from '../i18n';
 import type { WorkspaceFileEntry } from '../state';
 
 const entries: WorkspaceFileEntry[] = [
@@ -84,5 +85,17 @@ describe('createWorkspaceFileList', () => {
     handle.update({ entries: [entries[0]!], selectedPath: 'a.ts' });
     expect(container.querySelectorAll('[data-path]').length).toBe(1);
     expect(container.querySelector('[data-path="a.ts"]')?.getAttribute('aria-selected')).toBe('true');
+  });
+  it('冲突与未跟踪文件显示专门文案', () => {
+    setLocale('en');
+    const { container } = setup({
+      entries: [
+        { path: 'c.ts', status: 'conflicted' },
+        { path: 'u.ts', status: 'untracked' },
+      ],
+    });
+    expect(container.textContent).toContain('Conflict');
+    expect(container.textContent).toContain('Untracked');
+    setLocale('zh-CN');
   });
 });
