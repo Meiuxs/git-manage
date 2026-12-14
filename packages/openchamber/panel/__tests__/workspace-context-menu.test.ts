@@ -50,4 +50,42 @@ describe('showWorkspaceContextMenu', () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     expect(document.querySelector('#gm-workspace-menu')).toBeNull();
   });
+
+  it('方向键移动高亮项，Enter 执行当前项并关闭菜单', () => {
+    const callbacks = actions();
+    showWorkspaceContextMenu(new MouseEvent('contextmenu'), 'unstaged', 'modified', callbacks);
+    const items = Array.from(document.querySelectorAll<HTMLElement>('.gm-ctx-item:not(:disabled)'));
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }));
+    expect(items[0]!.classList.contains('gm-menu-active')).toBe(true);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }));
+    expect(items[1]!.classList.contains('gm-menu-active')).toBe(true);
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    expect(callbacks.onDiscard).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('#gm-workspace-menu')).toBeNull();
+  });
+
+  it('菜单靠近视口边缘时夹取在视口内', () => {
+    showWorkspaceContextMenu(
+      new MouseEvent('contextmenu', { clientX: 0, clientY: 0 }),
+      'staged',
+      'modified',
+      actions(),
+    );
+    const menu = document.querySelector('#gm-workspace-menu') as HTMLElement;
+    expect(parseFloat(menu.style.left)).toBeGreaterThanOrEqual(8);
+    expect(parseFloat(menu.style.top)).toBeGreaterThanOrEqual(8);
+    hideWorkspaceContextMenu();
+
+    showWorkspaceContextMenu(
+      new MouseEvent('contextmenu', { clientX: window.innerWidth, clientY: window.innerHeight }),
+      'staged',
+      'modified',
+      actions(),
+    );
+    const clamped = document.querySelector('#gm-workspace-menu') as HTMLElement;
+    expect(parseFloat(clamped.style.left)).toBeLessThanOrEqual(window.innerWidth - 8);
+    expect(parseFloat(clamped.style.top)).toBeLessThanOrEqual(window.innerHeight - 8);
+  });
 });

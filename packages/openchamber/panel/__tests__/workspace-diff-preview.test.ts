@@ -1,7 +1,7 @@
 /**
  * workspace-diff-preview 组件测试：空态、二进制/截断/无差异提示、标题统计、布局与换行
  */
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   createWorkspaceDiffPreview,
   type WorkspaceDiffPreviewUpdate,
@@ -174,6 +174,90 @@ describe('createWorkspaceDiffPreview', () => {
     }
   });
 
+  it('本地化状态文案按语义类型着色，与文件列表一致', () => {
+    const { container, handle } = setup();
+    update(handle, {
+      ...sampleUpdate,
+      statusLabel: '未跟踪',
+      statusKind: 'A',
+    });
+    const badge = container.querySelector('.gm-file-diff-status') as HTMLElement;
+    expect(badge.textContent).toBe('未跟踪');
+    expect(badge.className).toContain('gm-file-diff-status-add');
+
+    update(handle, {
+      ...sampleUpdate,
+      statusLabel: '冲突',
+      statusKind: 'M',
+    });
+    expect((container.querySelector('.gm-file-diff-status') as HTMLElement).className)
+      .toContain('gm-file-diff-status-mod');
+  });
+
+  it('按容器实际宽度选择初始布局，并在窗口宽度变化时自动切换', () => {
+    const container = document.createElement('div');
+    let width = 320;
+    Object.defineProperty(container, 'clientWidth', { configurable: true, get: () => width });
+    const handle = createWorkspaceDiffPreview(container);
+    handle.update(sampleUpdate);
+    const content = () => container.querySelector('[data-role="diff-content"]') as HTMLElement;
+    expect(content().classList.contains('gm-split-diff')).toBe(false);
+    expect((container.querySelector('[data-layout="unified"]') as HTMLButtonElement).getAttribute('aria-pressed')).toBe('true');
+
+    width = 720;
+    window.dispatchEvent(new Event('resize'));
+    expect(content().classList.contains('gm-split-diff')).toBe(true);
+    expect((container.querySelector('[data-layout="split"]') as HTMLButtonElement).getAttribute('aria-pressed')).toBe('true');
+    // 自动切换只重绘内容，保留同一个内容容器与标题
+    expect((container.querySelector('[data-layout="split"]') as HTMLButtonElement)).not.toBeNull();
+    handle.dispose();
+  });
+
+  it('用户手动切换布局后，窗口宽度变化不再自动改写布局', () => {
+    const container = document.createElement('div');
+    let width = 320;
+    Object.defineProperty(container, 'clientWidth', { configurable: true, get: () => width });
+    const handle = createWorkspaceDiffPreview(container);
+    handle.update(sampleUpdate);
+    (container.querySelector('[data-layout="split"]') as HTMLButtonElement).click();
+    expect((container.querySelector('[data-role="diff-content"]') as HTMLElement).classList.contains('gm-split-diff')).toBe(true);
+
+    width = 300;
+    window.dispatchEvent(new Event('resize'));
+    expect((container.querySelector('[data-role="diff-content"]') as HTMLElement).classList.contains('gm-split-diff')).toBe(true);
+    width = 900;
+    window.dispatchEvent(new Event('resize'));
+    expect((container.querySelector('[data-role="diff-content"]') as HTMLElement).classList.contains('gm-split-diff')).toBe(true);
+    handle.dispose();
+  });
+
+  it('容器宽度经 ResizeObserver 变化时自动切换布局', () => {
+    const callbacks: Array<() => void> = [];
+    class FakeResizeObserver {
+      constructor(callback: () => void) { callbacks.push(callback); }
+      observe(): void {}
+      disconnect(): void {}
+    }
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+    try {
+      const container = document.createElement('div');
+      let width = 700;
+      Object.defineProperty(container, 'clientWidth', { configurable: true, get: () => width });
+      const handle = createWorkspaceDiffPreview(container);
+      handle.update(sampleUpdate);
+      const content = () => container.querySelector('[data-role="diff-content"]') as HTMLElement;
+      expect(content().classList.contains('gm-split-diff')).toBe(true);
+
+      width = 300;
+      callbacks[callbacks.length - 1]!();
+      expect(content().classList.contains('gm-split-diff')).toBe(false);
+      expect((container.querySelector('[data-layout="unified"]') as HTMLButtonElement).getAttribute('aria-pressed')).toBe('true');
+      handle.dispose();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('重命名路径标签原样显示（old → new）', () => {
     const { container } = setup({
       ...sampleUpdate,
@@ -312,6 +396,65 @@ describe('createWorkspaceDiffPreview', () => {
     handle.update({ ...sampleUpdate, pathLabel: 'b.ts' });
     expect(container.querySelector('.gm-file-diff-preview-title')).not.toBe(title);
     expect(container.querySelector('.gm-file-diff-preview-path')?.textContent).toBe('b.ts');
+  });
+
+  it('加载失败显示错误与重试按钮，点击重试触发 onRetry', () => {
+    const onRetry = vi.fn();
+    const { container, handle } = setup();
+    update(handle, { ...sampleUpdate, diff: null, error: true, onRetry });
+    expect(container.querySelector('.gm-workspace-diff-error')).not.toBeNull();
+    expect(container.textContent).toContain('Failed to load diff');
+    expect(container.textContent).not.toContain('No differences');
+    // 错误态不显示无效的布局/换行工具
+    expect(container.querySelector('[data-layout]')).toBeNull();
+    expect(container.querySelector('[data-action="wrap"]')).toBeNull();
+
+    (container.querySelector('.gm-workspace-diff-retry') as HTMLButtonElement).click();
+    expect(onRetry).toHaveBeenCalledTimes(1);
+
+    update(handle, { ...sampleUpdate, error: false });
+    expect(container.querySelector('.gm-workspace-diff-error')).toBeNull();
+    expect(container.querySelector('[data-role="diff-content"]')?.textContent).toContain('const c = 3;');
+  });
+
+  it('二进制与截断文件标题不显示 +0 -0 统计', () => {
+    const { container, handle } = setup();
+    update(handle, {
+      ...sampleUpdate,
+      pathLabel: 'a.png',
+      selection: { path: 'a.png', section: 'unstaged' },
+      diff: { path: 'a.png', additions: 0, deletions: 0, lines: [], binary: true },
+    });
+    expect(container.querySelector('.gm-file-diff-preview-stats')).toBeNull();
+    expect(container.querySelector('.gm-file-diff-preview-title')?.textContent).not.toContain('+0');
+
+    update(handle, {
+      ...sampleUpdate,
+      pathLabel: 'big.txt',
+      selection: { path: 'big.txt', section: 'unstaged' },
+      diff: { path: 'big.txt', additions: 0, deletions: 0, lines: [], truncated: true },
+    });
+    expect(container.querySelector('.gm-file-diff-preview-stats')).toBeNull();
+  });
+
+  it('同一文件内容刷新时保留滚动位置，切换文件回到顶部', () => {
+    const { container, handle } = setup(sampleUpdate);
+    const content = () => container.querySelector('[data-role="diff-content"]') as HTMLElement;
+    content().scrollTop = 40;
+    content().scrollLeft = 12;
+
+    handle.update({ ...sampleUpdate, diff: { ...sampleDiff, additions: 4 } });
+    expect(content().scrollTop).toBe(40);
+    expect(content().scrollLeft).toBe(12);
+
+    content().scrollTop = 30;
+    handle.update({
+      ...sampleUpdate,
+      selection: { path: 'b.ts', section: 'unstaged' },
+      pathLabel: 'b.ts',
+      diff: { ...sampleDiff, path: 'b.ts' },
+    });
+    expect(content().scrollTop).toBe(0);
   });
 
   it('dispose 清空容器，之后的 update 不再渲染', () => {

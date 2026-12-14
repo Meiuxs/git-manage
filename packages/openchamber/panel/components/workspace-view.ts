@@ -78,6 +78,33 @@ function entryAsDiff(entry: WorkspaceFileEntry): FileDiff {
 }
 
 /**
+ * 判断两次差异内容是否完全一致
+ * 轮询静默刷新时内容未变要复用旧对象引用，避免预览与列表无谓重绘
+ */
+function sameDiffContent(a: FileDiff, b: FileDiff): boolean {
+  if (
+    a.path !== b.path
+    || a.oldPath !== b.oldPath
+    || a.status !== b.status
+    || a.additions !== b.additions
+    || a.deletions !== b.deletions
+    || Boolean(a.binary) !== Boolean(b.binary)
+    || Boolean(a.truncated) !== Boolean(b.truncated)
+    || a.lines.length !== b.lines.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.lines.length; i += 1) {
+    const x = a.lines[i]!;
+    const y = b.lines[i]!;
+    if (x.type !== y.type || x.content !== y.content || x.oldLine !== y.oldLine || x.newLine !== y.newLine) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
  * 创建工作区视图
  * @param center 中栏容器
  * @param preview 右栏预览容器
@@ -154,22 +181,30 @@ export function createWorkspaceView(
   /** 渲染列表 / 表单 / 预览 */
   const sync = (): void => {
     if (disposed) return;
-    const { status, selected, diff, diffLoading, refreshFailed, loading } = getState().workspace;
+    const { status, selected, diff, diffLoading, diffError, refreshFailed, loading } = getState().workspace;
     const unstaged = status?.unstaged ?? [];
     const staged = status?.staged ?? [];
     const stagedPaths = new Set(staged.map(entry => entry.path));
     const unstagedPaths = new Set(unstaged.map(entry => entry.path));
+    // 只有整个工作区确实干净时才显示「工作区是干净的」；单侧为空时标题与计数已足够说明
+    const workspaceClean = status !== null && unstaged.length === 0 && staged.length === 0;
+
+    // 空分区只占自然高度，非空分区在空间不足时才有最小可视高度并可内部滚动
+    unstagedHost.classList.toggle('gm-workspace-section--empty', unstaged.length === 0);
+    stagedHost.classList.toggle('gm-workspace-section--empty', staged.length === 0);
 
     unstagedList.update({
       entries: unstaged,
       selectedPath: selected?.section === 'unstaged' ? selected.path : null,
       busy,
+      emptyMessage: workspaceClean ? t('workspace.cleanBody') : null,
       otherSidePaths: stagedPaths,
     });
     stagedList.update({
       entries: staged,
       selectedPath: selected?.section === 'staged' ? selected.path : null,
       busy,
+      emptyMessage: null,
       otherSidePaths: unstagedPaths,
     });
     form.update({
@@ -190,10 +225,12 @@ export function createWorkspaceView(
           ? t('workspace.untracked')
           : getStatusLabel(entryAsDiff(entry))
       : null;
+    // 着色仍按原始状态语义（未跟踪=A 绿色、冲突=M 警告色），与列表保持一致
+    const statusKind = entry ? getStatusLabel(entryAsDiff(entry)) : null;
     // 未选中时右栏展示的统计合计：已知条目相加；存在未跟踪（统计未知）时标注 unknown
     const allEntries = [...staged, ...unstaged];
     const knownEntries = allEntries.filter(item => item.additions !== undefined);
-    const emptyStats = status
+    const emptyStats = status && allEntries.length > 0
       ? {
           additions: knownEntries.reduce((sum, item) => sum + (item.additions ?? 0), 0),
           deletions: knownEntries.reduce((sum, item) => sum + (item.deletions ?? 0), 0),
@@ -204,36 +241,61 @@ export function createWorkspaceView(
       selection: status ? selected : null,
       pathLabel: entry ? (entry.oldPath ? `${entry.oldPath} → ${entry.path}` : entry.path) : null,
       statusLabel,
+      statusKind,
       sectionLabel: selected
         ? t(selected.section === 'staged' ? 'workspace.staged' : 'workspace.unstaged')
         : null,
       diff,
       loading: diffLoading || (!status && loading),
+      error: diffError,
+      onRetry: retryDiff,
       emptyStats,
     });
   };
 
-  /** 载入选中文件差异（序号防串台） */
-  const loadDiff = async (selection: Selection): Promise<void> => {
+  /** 重新加载当前选中文件的差异（错误态重试） */
+  function retryDiff(): void {
+    const current = getState().workspace.selected;
+    if (current) void loadDiff(current);
+  }
+
+  /**
+   * 载入选中文件差异（序号防串台）
+   * @param selection 选中项
+   * @param options.silent 静默刷新（轮询触发）：不显示加载态，内容未变不重绘，失败不清空当前差异
+   */
+  const loadDiff = async (
+    selection: Selection,
+    loadOptions: { silent?: boolean } = {},
+  ): Promise<void> => {
+    const silent = Boolean(loadOptions.silent);
+    if (silent && getState().workspace.diffLoading) return;
     const seq = ++diffSeq;
-    patchWorkspace({ diffLoading: true });
-    sync();
+    if (!silent) {
+      patchWorkspace({ diffLoading: true, diffError: false });
+      sync();
+    }
     try {
       const status = currentStatus();
       const entry = status ? findEntry(status, selection) : null;
       // 已跟踪的二进制文件 git diff 没有 hunk，直接给出二进制提示，避免落到「无差异」
       if (entry?.binary) {
+        const previousDiff = getState().workspace.diff;
+        const binaryDiff: FileDiff = {
+          path: entry.path,
+          oldPath: entry.oldPath,
+          status: entry.status as FileDiff['status'],
+          additions: 0,
+          deletions: 0,
+          lines: [],
+          binary: true,
+        };
+        const stableDiff = previousDiff && sameDiffContent(previousDiff, binaryDiff) ? previousDiff : binaryDiff;
+        if (silent && stableDiff === previousDiff) return;
         patchWorkspace({
-          diff: {
-            path: entry.path,
-            oldPath: entry.oldPath,
-            status: entry.status as FileDiff['status'],
-            additions: 0,
-            deletions: 0,
-            lines: [],
-            binary: true,
-          },
+          diff: stableDiff,
           diffLoading: false,
+          diffError: false,
         });
         sync();
         return;
@@ -243,57 +305,119 @@ export function createWorkspaceView(
       const section: WorkspaceDiffSection = selection.section === 'staged'
         ? 'staged'
         : (entry?.status === 'untracked' || entry?.status === 'conflicted') ? 'untracked' : 'unstaged';
-      const diff = await options.service.getWorkspaceDiff(options.directory, selection.path, section);
+      const fetched = await options.service.getWorkspaceDiff(options.directory, selection.path, section);
       if (disposed || seq !== diffSeq) return;
-      const statusNow = getState().workspace.status;
+      const workspaceNow = getState().workspace;
+      const statusNow = workspaceNow.status;
+      const previousDiff = workspaceNow.diff;
+      const diff = previousDiff && sameDiffContent(previousDiff, fetched) ? previousDiff : fetched;
+      const needsStatsBackfill = Boolean(
+        statusNow && (entry?.status === 'untracked' || entry?.status === 'conflicted'),
+      );
+      if (silent && diff === previousDiff && !needsStatsBackfill) return;
       // 未跟踪/冲突文件首次打开差异后回填行数统计，列表与合计不再显示未知
-      if (statusNow && (entry?.status === 'untracked' || entry?.status === 'conflicted')) {
-        patchWorkspace({
-          status: {
-            ...statusNow,
-            unstaged: statusNow.unstaged.map(item => item.path === selection.path
-              ? { ...item, additions: diff.additions, deletions: diff.deletions }
-              : item),
-          },
-          diff,
-          diffLoading: false,
-        });
+      if (statusNow && needsStatsBackfill) {
+        const target = statusNow.unstaged.find(item => item.path === selection.path);
+        const statsChanged = !target
+          || target.additions !== diff.additions
+          || target.deletions !== diff.deletions;
+        if (!silent || statsChanged || diff !== previousDiff) {
+          patchWorkspace({
+            status: {
+              ...statusNow,
+              unstaged: statusNow.unstaged.map(item => item.path === selection.path
+                ? { ...item, additions: diff.additions, deletions: diff.deletions }
+                : item),
+            },
+            diff,
+            diffLoading: false,
+            diffError: false,
+          });
+          sync();
+        }
       } else {
-        patchWorkspace({ diff, diffLoading: false });
+        patchWorkspace({ diff, diffLoading: false, diffError: false });
+        sync();
       }
-      sync();
     } catch (error) {
-      if (seq !== diffSeq) return;
-      patchWorkspace({ diff: null, diffLoading: false });
-      sync();
+      if (disposed || seq !== diffSeq) return;
       console.error(JSON.stringify({ prefix: '[workspace]', event: 'diff_error', error: errorText(error) }));
+      if (silent) return;
+      patchWorkspace({ diff: null, diffLoading: false, diffError: true });
+      sync();
     }
   };
 
   /** 选中文件 */
   const select = (path: string, section: WorkspaceSection): void => {
     const current = getState().workspace.selected;
-    if (current?.path === path && current.section === section) return;
-    patchWorkspace({ selected: { path, section }, diff: null });
+    if (current?.path === path && current.section === section) {
+      // 再次点击已选中的文件：重新加载差异（文件可能在外部被修改）
+      if (!getState().workspace.diffLoading) void loadDiff({ path, section });
+      return;
+    }
+    patchWorkspace({ selected: { path, section }, diff: null, diffError: false, diffLoading: false });
     sync();
     void loadDiff({ path, section });
   };
 
+  /**
+   * 把上一轮已回填的未跟踪/冲突文件统计合并进新状态
+   * 轮询每次拿到的这类条目都没有 numstat，直接替换会让已打开文件的统计闪回未知
+   */
+  const mergeKnownStats = (incoming: WorkspaceStatus, previous: WorkspaceStatus | null): WorkspaceStatus => {
+    if (!previous) return incoming;
+    const known = new Map<string, { additions: number; deletions: number }>();
+    for (const entry of previous.unstaged) {
+      if (entry.additions !== undefined && entry.deletions !== undefined) {
+        known.set(entry.path, { additions: entry.additions, deletions: entry.deletions });
+      }
+    }
+    if (known.size === 0) return incoming;
+    let changed = false;
+    const unstaged = incoming.unstaged.map((entry) => {
+      if (entry.additions !== undefined) return entry;
+      if (entry.status !== 'untracked' && entry.status !== 'conflicted') return entry;
+      const cached = known.get(entry.path);
+      if (!cached) return entry;
+      changed = true;
+      return { ...entry, additions: cached.additions, deletions: cached.deletions };
+    });
+    return changed ? { ...incoming, unstaged } : incoming;
+  };
+
   /** 应用新状态并尽量保持选中 */
   const applyStatus = (status: WorkspaceStatus): void => {
+    const previous = getState().workspace.status;
     const current = getState().workspace.selected;
-    const stillThere = current ? findEntry(status, current) : null;
-    const next = stillThere ? current : defaultSelection(status);
+    const merged = mergeKnownStats(status, previous);
+    const stillThere = current ? findEntry(merged, current) : null;
+    const next = stillThere ? current : defaultSelection(merged);
     const selectionChanged = !stillThere;
 
     patchWorkspace({
-      status,
+      status: merged,
       loading: false,
       refreshFailed: false,
-      ...(selectionChanged ? { selected: next, diff: null } : {}),
+      ...(selectionChanged ? { selected: next, diff: null, diffError: false, diffLoading: false } : {}),
     });
     sync();
-    if (selectionChanged && next) void loadDiff(next);
+    if (selectionChanged) {
+      if (next) void loadDiff(next);
+      return;
+    }
+    if (!current || !stillThere || getState().workspace.diffLoading) return;
+    const previousEntry = previous ? findEntry(previous, current) : null;
+    const untracked = stillThere.status === 'untracked' || stillThere.status === 'conflicted';
+    const statsChanged = Boolean(previousEntry) && (
+      previousEntry!.status !== stillThere.status
+      || previousEntry!.additions !== stillThere.additions
+      || previousEntry!.deletions !== stillThere.deletions
+      || Boolean(previousEntry!.binary) !== Boolean(stillThere.binary)
+    );
+    // 轮询静默刷新选中文件：未跟踪/冲突文件没有 numstat，需主动重算统计；
+    // 其他文件仅在状态统计变化时刷新，无变化不会触发重绘
+    if (untracked || statsChanged) void loadDiff(current, { silent: true });
   };
 
   /** 拉取状态 */
@@ -306,22 +430,25 @@ export function createWorkspaceView(
       patchWorkspace({ loading: true });
       sync();
     }
+    let status: WorkspaceStatus;
     try {
-      const status = await options.service.getWorkspaceStatus(options.directory);
-      if (disposed || seq !== statusSeq) return null;
-      failureCount = 0;
-      applyStatus(status);
-      return status;
+      status = await options.service.getWorkspaceStatus(options.directory);
     } catch (error) {
-      if (seq !== statusSeq) return null;
-      failureCount += 1;
-      console.error(JSON.stringify({ prefix: '[workspace]', event: 'status_error', error: errorText(error) }));
-      patchWorkspace({ loading: false, refreshFailed: failureCount >= REFRESH_FAILURE_THRESHOLD });
-      sync();
+      // 只有网络/命令失败计入刷新失败；渲染异常不应被误报为状态刷新失败
+      if (seq === statusSeq) {
+        failureCount += 1;
+        console.error(JSON.stringify({ prefix: '[workspace]', event: 'status_error', error: errorText(error) }));
+        patchWorkspace({ loading: false, refreshFailed: failureCount >= REFRESH_FAILURE_THRESHOLD });
+        sync();
+      }
       return null;
     } finally {
       inFlight = false;
     }
+    if (disposed || seq !== statusSeq) return null;
+    failureCount = 0;
+    applyStatus(status);
+    return status;
   };
 
   /** 操作后的下一个选中项 */
@@ -365,7 +492,7 @@ export function createWorkspaceView(
       const untracked = entry.status === 'untracked';
       const ok = await options.confirm(
         t(untracked ? 'workspace.discardUntrackedConfirm' : 'workspace.discardTrackedConfirm', { path }),
-        untracked,
+        true,
       );
       if (!ok) return;
     }
@@ -384,7 +511,14 @@ export function createWorkspaceView(
       // 让在途轮询的旧快照失效，避免它覆盖操作后的新状态
       statusSeq += 1;
       const next = nextSelectionAfter(result.status, section, path, originalIndex);
-      patchWorkspace({ status: result.status, selected: next, diff: null });
+      const merged = mergeKnownStats(result.status, currentStatus());
+      patchWorkspace({
+        status: merged,
+        selected: next,
+        diff: null,
+        diffError: false,
+        diffLoading: false,
+      });
       sync();
       if (next) void loadDiff(next);
     } catch (error) {
@@ -415,7 +549,14 @@ export function createWorkspaceView(
       const otherSection: WorkspaceSection = section === 'staged' ? 'unstaged' : 'staged';
       const otherList = otherSection === 'staged' ? result.status.staged : result.status.unstaged;
       const next = otherList[0] ? { path: otherList[0].path, section: otherSection } : null;
-      patchWorkspace({ status: result.status, selected: next, diff: null });
+      const merged = mergeKnownStats(result.status, currentStatus());
+      patchWorkspace({
+        status: merged,
+        selected: next,
+        diff: null,
+        diffError: false,
+        diffLoading: false,
+      });
       sync();
       if (next) void loadDiff(next);
     } catch (error) {
@@ -435,7 +576,7 @@ export function createWorkspaceView(
       try {
         await navigator.clipboard.writeText(path);
       } catch {
-        options.toast('error', t('workspace.copyPath'));
+        options.toast('error', t('workspace.copyFailed'));
       }
     }
   };

@@ -136,6 +136,17 @@ describe('sidebar', () => {
     expect([...nodes].map(n => n.getAttribute('title'))).toEqual(TITLES_ZH);
   });
 
+  it('图标按钮使用原生 button 并提供无障碍名称', () => {
+    createBar();
+    for (const key of KEYS) {
+      const el = btn(key);
+      expect(el.tagName).toBe('BUTTON');
+      expect(el.getAttribute('type')).toBe('button');
+      expect(el.getAttribute('aria-label')).toBe(el.title);
+      expect(el.getAttribute('aria-label')).toBeTruthy();
+    }
+  });
+
   it('容器应该沿用 40px 图标栏样式', () => {
     createBar();
 

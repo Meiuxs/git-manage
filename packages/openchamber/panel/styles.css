@@ -208,6 +208,17 @@
   outline: none;
 }
 
+/* 键盘导航必须可见：鼠标点击不触发 focus-visible，仅键盘操作时显示焦点环 */
+button:focus-visible,
+a:focus-visible,
+[role="button"]:focus-visible,
+[role="option"]:focus-visible,
+[role="tab"]:focus-visible,
+[role="menuitem"]:focus-visible {
+  outline: 2px solid var(--gm-focus);
+  outline-offset: -2px;
+}
+
 ::selection {
   background: var(--gm-selection);
   color: var(--gm-selection-fg);
@@ -233,6 +244,15 @@
   .gm-ctx-panel,
   .gm-compare-dialog {
     animation: none;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 
@@ -291,10 +311,14 @@
   gap: 2px;
 }
 
-/* 侧边栏按钮 */
+/* 侧边栏按钮（button 元素重置浏览器默认外观） */
 .gm-sidebar-btn {
   width: 32px;
   height: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1081,13 +1105,16 @@ body.gm-resizing-v {
   background: var(--gm-selection);
 }
 
-/* 状态标记 */
+/* 状态标记：单字母对齐用等宽底宽，本地化多字文案（未跟踪/冲突）必须单行不换行 */
 .gm-file-diff-status {
-  width: 14px;
-  text-align: center;
+  flex-shrink: 0;
+  min-width: 14px;
   margin-right: 6px;
+  text-align: center;
   font-size: 0.857rem;
   font-weight: bold;
+  line-height: 1.4;
+  white-space: nowrap;
 }
 
 /* 状态色 - 新增 (A) */
@@ -1145,21 +1172,27 @@ body.gm-resizing-v {
   box-shadow: inset 0 0.5px 0 var(--gm-hairline);
 }
 
-/* 预览标题 */
+/* 预览标题：窄栏时操作组换行，路径优先占满一行避免被截成几个字符 */
 .gm-file-diff-preview-title {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   min-height: 32px;
   padding: 4px 10px;
   background: transparent;
   box-shadow: inset 0 -0.5px 0 var(--gm-hairline);
   font-size: var(--gm-text-xs);
   color: var(--gm-fg);
+  flex-shrink: 0;
+}
+
+.gm-file-diff-preview-title .gm-file-diff-status {
+  margin-right: 0;
 }
 
 .gm-file-diff-preview-path {
-  flex: 1;
+  flex: 1 1 120px;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1174,6 +1207,7 @@ body.gm-resizing-v {
   gap: 6px;
   flex-shrink: 0;
   font-size: var(--gm-text-xs);
+  font-variant-numeric: tabular-nums;
 }
 
 .gm-file-diff-preview-stats .gm-file-diff-additions,
@@ -1188,6 +1222,7 @@ body.gm-resizing-v {
   align-items: center;
   gap: 2px;
   flex-shrink: 0;
+  margin-left: auto;
 }
 
 /* 并排 / 统一布局切换 */
@@ -2753,6 +2788,18 @@ body.gm-resizing-v {
   background: var(--gm-muted-surface);
 }
 
+/* 收起分支树：只隐藏分支面板宿主，保留视图导航（本地更改 / 所有提交）可切换 */
+.gm-pane-branch--collapsed {
+  width: auto;
+  min-width: 132px;
+  max-width: 180px;
+  flex: 0 0 auto;
+}
+
+.gm-pane-branch--collapsed .gm-branch-panel-host {
+  display: none;
+}
+
 /* B 区域：提交列表（中间） */
 .gm-pane-commits {
   flex: 1;
@@ -3782,9 +3829,13 @@ body.gm-resizing-h {
   border: 0;
   color: var(--gm-fg);
   font-family: var(--gm-font);
-  font-size: var(--gm-text-sm);
+  /* 与详情页签、分组标题同一刻度（--gm-text-label），不再比周围文字大一档 */
+  font-size: var(--gm-text-label);
+  font-weight: 500;
+  line-height: 1.4;
   cursor: pointer;
   text-align: left;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
 }
 
 .gm-view-nav-item:hover {
@@ -3794,6 +3845,7 @@ body.gm-resizing-h {
 .gm-view-nav-active {
   background: var(--gm-selection);
   color: var(--gm-selection-fg);
+  font-weight: 600;
 }
 
 .gm-view-nav-label {
@@ -3838,12 +3890,21 @@ body.gm-resizing-h {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  overflow: auto;
+  overflow: hidden;
 }
 
+/* 两个分区按内容高度分配剩余空间；内容超出时各自收缩并在列表内滚动，避免互相覆盖 */
 .gm-workspace-section {
   display: flex;
   flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 80px;
+  overflow: hidden;
+}
+
+/* 空分区不参与收缩、不占最小高度，只保留标题与空态文案 */
+.gm-workspace-section--empty {
+  flex: 0 0 auto;
   min-height: 0;
 }
 
@@ -3878,7 +3939,9 @@ body.gm-resizing-h {
 }
 
 .gm-workspace-section-list {
+  flex: 1 1 auto;
   min-height: 0;
+  overflow: auto;
 }
 
 .gm-workspace-section-list:focus-visible {
@@ -3976,7 +4039,8 @@ body.gm-resizing-h {
 }
 
 .gm-workspace-file:hover .gm-workspace-file-action,
-.gm-workspace-file:focus-within .gm-workspace-file-action {
+.gm-workspace-file:focus-within .gm-workspace-file-action,
+.gm-workspace-file[aria-selected="true"] .gm-workspace-file-action {
   visibility: visible;
 }
 
@@ -3998,13 +4062,104 @@ body.gm-resizing-h {
   align-items: center;
   flex-shrink: 0;
   padding: 6px 10px;
+  background: color-mix(in srgb, var(--gm-warning) 10%, transparent);
+  box-shadow: inset 0 -0.5px 0 var(--gm-hairline);
   color: var(--gm-warning-text);
+  font-size: var(--gm-text-label);
+}
+
+/* 作者样式 display:flex 会覆盖 UA 的 [hidden]，必须显式隐藏 */
+.gm-workspace-refresh-error[hidden] {
+  display: none;
+}
+
+.gm-workspace-refresh-error button {
+  margin-left: auto;
+  height: 24px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--gm-control-radius);
+  background: transparent;
+  color: var(--gm-primary-text);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-xs);
+  cursor: pointer;
+  transition: background-color 120ms ease-out;
+}
+
+.gm-workspace-refresh-error button:hover {
+  background: var(--gm-hover);
 }
 
 .gm-workspace-diff-loading {
   padding: 16px;
   color: var(--gm-muted);
   text-align: center;
+}
+
+/* 差异加载失败：与「无差异」区分，提供重试 */
+.gm-workspace-diff-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 24px 16px;
+  color: var(--gm-warning-text);
+  font-size: var(--gm-text-label);
+  text-align: center;
+}
+
+.gm-workspace-diff-retry {
+  height: 26px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--gm-control-radius);
+  background: var(--gm-elevated);
+  color: var(--gm-fg);
+  box-shadow: var(--gm-raised-shadow);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-xs);
+  cursor: pointer;
+  transition: background-color 120ms ease-out;
+}
+
+.gm-workspace-diff-retry:hover {
+  background: var(--gm-hover);
+}
+
+.gm-workspace-diff-message {
+  padding: 16px;
+  color: var(--gm-muted);
+  text-align: center;
+}
+
+/* 预览标题里的所在侧标签 / 空态统计合计 */
+.gm-workspace-diff-section {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--gm-muted-surface);
+  color: var(--gm-muted);
+  font-size: var(--gm-text-xs);
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.gm-workspace-diff-total {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.gm-workspace-diff-total .gm-file-diff-additions,
+.gm-workspace-diff-total .gm-file-diff-deletions {
+  margin-left: 0;
+  font-size: inherit;
+}
+
+.gm-workspace-diff-unknown {
+  color: var(--gm-muted);
 }
 
 /* 工作区右键菜单：复用 .gm-ctx-* 外观，按钮元素补上无边框与整行点击 */
@@ -4063,6 +4218,12 @@ body.gm-resizing-h {
   resize: vertical;
 }
 
+.gm-commit-form input[type="text"]::placeholder,
+.gm-commit-form textarea::placeholder {
+  color: var(--gm-muted);
+  opacity: 1;
+}
+
 .gm-commit-form input[type="text"]:focus,
 .gm-commit-form textarea:focus {
   box-shadow: var(--gm-field-shadow), inset 0 0 0 0.5px var(--gm-focus);
@@ -4072,6 +4233,42 @@ body.gm-resizing-h {
   display: flex;
   gap: 8px;
   justify-content: flex-end;
+}
+
+/* 提交按钮：比预览工具栏按钮更大更明确；主操作「提交并推送」用主色填充 */
+.gm-commit-actions .gm-commit-btn {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--gm-control-radius);
+  font-size: var(--gm-text-label);
+  font-weight: 500;
+}
+
+.gm-commit-actions .gm-commit-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+  pointer-events: none;
+}
+
+.gm-commit-actions [data-action="commit"] {
+  background: var(--gm-elevated);
+  color: var(--gm-fg);
+  box-shadow: var(--gm-raised-shadow);
+}
+
+.gm-commit-actions [data-action="commit"]:hover:not(:disabled) {
+  background: var(--gm-hover);
+  color: var(--gm-fg);
+}
+
+.gm-commit-actions [data-action="commit-push"] {
+  background: var(--gm-primary);
+  color: var(--gm-primary-fg);
+}
+
+.gm-commit-actions [data-action="commit-push"]:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--gm-primary) 88%, var(--gm-fg));
+  color: var(--gm-primary-fg);
 }
 
 .gm-commit-amend {

@@ -217,8 +217,11 @@ async function render(): Promise<void> {
     const branchPanel = html`
       <div class="gm-pane-branch"></div>
     `;
-    // 会话级保留上次的显隐状态
-    branchPanel.style.display = getState().branchPanelHidden ? 'none' : '';
+    // 会话级保留上次的显隐状态：只收起分支树，视图导航（本地更改/所有提交）保持可用
+    const applyBranchPanelVisibility = (): void => {
+      branchPanel.classList.toggle('gm-pane-branch--collapsed', getState().branchPanelHidden);
+    };
+    applyBranchPanelVisibility();
     contentArea.appendChild(branchPanel);
 
     const viewNavHost = html`<div class="gm-view-nav-host"></div>`;
@@ -266,7 +269,7 @@ async function render(): Promise<void> {
     const sidebarComp = createSidebar(sidebarHost, {
       onToggleBranchPanel: () => {
         setState(s => { s.branchPanelHidden = !s.branchPanelHidden; });
-        branchPanel.style.display = getState().branchPanelHidden ? 'none' : '';
+        applyBranchPanelVisibility();
       },
       onNewBranch: () => {
         try {

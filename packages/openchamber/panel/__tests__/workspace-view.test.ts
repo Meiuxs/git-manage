@@ -114,6 +114,35 @@ describe('createWorkspaceView', () => {
     expect(service.getWorkspaceDiff).toHaveBeenCalledWith('/repo', 'u1.ts', 'unstaged');
   });
 
+  it('按条目是否为空切换分区空态类', async () => {
+    const service = createService();
+    const { view } = setup(service);
+    const unstaged = document.querySelector('.gm-workspace-section--unstaged') as HTMLElement;
+    const staged = document.querySelector('.gm-workspace-section--staged') as HTMLElement;
+    // 初始尚无状态，两个分区都为空
+    expect(unstaged.classList.contains('gm-workspace-section--empty')).toBe(true);
+    expect(staged.classList.contains('gm-workspace-section--empty')).toBe(true);
+
+    await view.refreshNow();
+    expect(unstaged.classList.contains('gm-workspace-section--empty')).toBe(false);
+    expect(staged.classList.contains('gm-workspace-section--empty')).toBe(false);
+  });
+
+  it('单侧为空时不显示「工作区是干净的」，整个工作区干净时才显示', async () => {
+    const service = createService();
+    service.getWorkspaceStatus.mockResolvedValue({ ...baseStatus, staged: [] });
+    const { view } = setup(service);
+    await view.refreshNow();
+    expect(document.querySelector('.gm-workspace-section--staged .gm-workspace-empty')).toBeNull();
+
+    service.getWorkspaceStatus.mockResolvedValue({ ...baseStatus, staged: [], unstaged: [] });
+    await view.refreshNow();
+    expect(document.querySelector('.gm-workspace-section--unstaged .gm-workspace-empty')?.textContent)
+      .toBe('工作区是干净的');
+    // 空工作区的预览空态不再显示无意义的 +0 -0 合计
+    expect(document.querySelector('.gm-workspace-diff-total')).toBeNull();
+  });
+
   it('暂存后选中推进到同列表下一个文件', async () => {
     const service = createService();
     const { view } = setup(service);
@@ -331,6 +360,166 @@ describe('createWorkspaceView', () => {
       const entry = getState().workspace.status?.unstaged.find(item => item.path === 'u2.ts');
       expect(entry?.additions).toBe(7);
     });
+    // 未跟踪文件在预览标题里按新增色着色，与列表一致
+    expect(document.querySelector('.gm-file-diff-preview-title .gm-file-diff-status')?.className)
+      .toContain('gm-file-diff-status-add');
+  });
+
+  it('轮询返回的新状态保留已回填的未跟踪文件统计', async () => {
+    const service = createService();
+    service.getWorkspaceDiff.mockResolvedValue({ path: 'u2.ts', additions: 7, deletions: 0, lines: [] });
+    const { view } = setup(service);
+    await view.refreshNow();
+
+    (document.querySelector('[data-path="u2.ts"]') as HTMLElement).click();
+    await vi.waitFor(() => {
+      const entry = getState().workspace.status?.unstaged.find(item => item.path === 'u2.ts');
+      expect(entry?.additions).toBe(7);
+    });
+
+    // 模拟轮询：core 返回的未跟踪条目没有 numstat
+    await view.refreshNow();
+    const entry = getState().workspace.status?.unstaged.find(item => item.path === 'u2.ts');
+    expect(entry?.additions).toBe(7);
+    expect(entry?.deletions).toBe(0);
+    expect(document.querySelector('[data-path="u2.ts"] .gm-file-diff-additions')?.textContent).toBe('+7');
+  });
+
+  it('连续 3 次刷新失败显示提示条，恢复成功后隐藏', async () => {
+    const service = createService();
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      service.getWorkspaceStatus
+        .mockRejectedValueOnce(new Error('boom'))
+        .mockRejectedValueOnce(new Error('boom'))
+        .mockRejectedValueOnce(new Error('boom'))
+        .mockResolvedValue(baseStatus);
+      const { view } = setup(service);
+      const bar = () => document.querySelector('.gm-workspace-refresh-error') as HTMLElement;
+      expect(bar().hidden).toBe(true);
+
+      await view.refreshNow();
+      await view.refreshNow();
+      expect(bar().hidden).toBe(true);
+
+      await view.refreshNow();
+      expect(bar().hidden).toBe(false);
+      expect(bar().textContent).toContain('重试');
+
+      await view.refreshNow();
+      expect(bar().hidden).toBe(true);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('差异加载失败显示错误与重试按钮，重试成功后恢复差异', async () => {
+    const service = createService();
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      service.getWorkspaceDiff.mockRejectedValueOnce(new Error('diff boom'));
+      const { view } = setup(service);
+      await view.refreshNow();
+
+      await vi.waitFor(() => {
+        expect(document.querySelector('.gm-workspace-diff-error')).not.toBeNull();
+      });
+      expect(getState().workspace.diffError).toBe(true);
+      expect(document.querySelector('.gm-workspace-diff-message')).toBeNull();
+      expect(document.querySelector('.gm-workspace-diff-error')?.textContent).toContain('重试');
+
+      service.getWorkspaceDiff.mockResolvedValueOnce({
+        path: 'u1.ts',
+        additions: 1,
+        deletions: 0,
+        lines: [{ type: 'add', content: 'retried', newLine: 1 }],
+      });
+      (document.querySelector('.gm-workspace-diff-retry') as HTMLButtonElement).click();
+      await vi.waitFor(() => {
+        expect(document.querySelector('.gm-workspace-diff-error')).toBeNull();
+        expect(document.querySelector('.gm-workspace-diff-content')?.textContent).toContain('retried');
+      });
+      expect(getState().workspace.diffError).toBe(false);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('轮询发现统计变化时静默刷新差异，不闪加载态', async () => {
+    const service = createService();
+    service.getWorkspaceDiff.mockResolvedValueOnce({
+      path: 'u1.ts',
+      additions: 2,
+      deletions: 1,
+      lines: [{ type: 'add', content: 'old line', newLine: 1 }],
+    });
+    const { view } = setup(service);
+    await view.refreshNow();
+    await vi.waitFor(() => {
+      expect(document.querySelector('.gm-workspace-diff-content')?.textContent).toContain('old line');
+    });
+
+    let resolveNext!: (value: unknown) => void;
+    service.getWorkspaceDiff.mockReturnValueOnce(new Promise<unknown>((resolve) => { resolveNext = resolve; }));
+    service.getWorkspaceStatus.mockResolvedValueOnce({
+      ...baseStatus,
+      unstaged: [
+        { path: 'u1.ts', status: 'modified', additions: 3, deletions: 1 },
+        baseStatus.unstaged[1]!,
+      ],
+    });
+    await view.refreshNow();
+    // 请求尚未返回时：不出现加载态，旧差异仍可见
+    expect(getState().workspace.diffLoading).toBe(false);
+    expect(document.querySelector('.gm-workspace-diff-loading')).toBeNull();
+    expect(document.querySelector('.gm-workspace-diff-content')?.textContent).toContain('old line');
+
+    resolveNext({
+      path: 'u1.ts',
+      additions: 3,
+      deletions: 1,
+      lines: [{ type: 'add', content: 'new line', newLine: 1 }],
+    });
+    await vi.waitFor(() => {
+      expect(document.querySelector('.gm-workspace-diff-content')?.textContent).toContain('new line');
+    });
+    expect(service.getWorkspaceDiff).toHaveBeenCalledTimes(2);
+  });
+
+  it('静默刷新失败时保留已有差异，不显示错误态', async () => {
+    const service = createService();
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      service.getWorkspaceDiff.mockResolvedValueOnce({
+        path: 'u1.ts',
+        additions: 2,
+        deletions: 1,
+        lines: [{ type: 'add', content: 'keep me', newLine: 1 }],
+      });
+      const { view } = setup(service);
+      await view.refreshNow();
+      await vi.waitFor(() => {
+        expect(document.querySelector('.gm-workspace-diff-content')?.textContent).toContain('keep me');
+      });
+
+      service.getWorkspaceDiff.mockRejectedValueOnce(new Error('poll diff boom'));
+      service.getWorkspaceStatus.mockResolvedValueOnce({
+        ...baseStatus,
+        unstaged: [
+          { path: 'u1.ts', status: 'modified', additions: 3, deletions: 1 },
+          baseStatus.unstaged[1]!,
+        ],
+      });
+      await view.refreshNow();
+      await vi.waitFor(() => {
+        expect(service.getWorkspaceDiff).toHaveBeenCalledTimes(2);
+      });
+      expect(getState().workspace.diffError).toBe(false);
+      expect(document.querySelector('.gm-workspace-diff-error')).toBeNull();
+      expect(document.querySelector('.gm-workspace-diff-content')?.textContent).toContain('keep me');
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 
   it('全部暂存后选中已暂存列表的第一个文件', async () => {

@@ -67,6 +67,35 @@ describe('createWorkspaceFileList', () => {
     expect((container.querySelector('[data-action="all"]') as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it('空列表文案可关闭（仅一侧为空时不显示「工作区是干净的」）', () => {
+    setLocale('en');
+    const withDefault = setup({ entries: [] });
+    expect(withDefault.container.querySelector('.gm-workspace-empty')?.textContent).toBe('Working tree is clean');
+    const silent = setup({ entries: [], emptyMessage: null });
+    expect(silent.container.querySelector('.gm-workspace-empty')).toBeNull();
+    const custom = setup({ entries: [], emptyMessage: 'custom' });
+    expect(custom.container.querySelector('.gm-workspace-empty')?.textContent).toBe('custom');
+    // 仅空列表文案变化也要触发重绘（例如加载完成后工作区为干净）
+    const fresh = document.createElement('div');
+    const handle = createWorkspaceFileList(fresh, {
+      section: 'unstaged',
+      entries: [],
+      selectedPath: null,
+      busy: false,
+      emptyMessage: null,
+      otherSidePaths: new Set(),
+      onSelect: () => {},
+      onAction: () => {},
+      onAll: () => {},
+      onContextMenu: () => {},
+    });
+    expect(fresh.querySelector('.gm-workspace-empty')).toBeNull();
+    handle.update({ emptyMessage: 'now clean' });
+    expect(fresh.querySelector('.gm-workspace-empty')?.textContent).toBe('now clean');
+    handle.dispose();
+    setLocale('zh-CN');
+  });
+
   it('busy 时行内按钮与全部按钮禁用', () => {
     const { container } = setup({ busy: true });
     expect((container.querySelector('[data-path="a.ts"] [data-action="toggle"]') as HTMLButtonElement).disabled).toBe(true);
@@ -85,6 +114,34 @@ describe('createWorkspaceFileList', () => {
     handle.update({ entries: [entries[0]!], selectedPath: 'a.ts' });
     expect(container.querySelectorAll('[data-path]').length).toBe(1);
     expect(container.querySelector('[data-path="a.ts"]')?.getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('重建列表后保留滚动位置', () => {
+    const { container, handle } = setup();
+    const list = container.querySelector('.gm-workspace-section-list') as HTMLElement;
+    list.scrollTop = 72;
+    list.scrollLeft = 6;
+    handle.update({ selectedPath: 'a.ts' });
+    const next = container.querySelector('.gm-workspace-section-list') as HTMLElement;
+    expect(next).not.toBe(list);
+    expect(next.scrollTop).toBe(72);
+    expect(next.scrollLeft).toBe(6);
+  });
+
+  it('目录行可用键盘展开/折叠并同步 aria-expanded', () => {
+    const { container } = setup();
+    const dir = container.querySelector('[data-dir-path="dir"]') as HTMLElement;
+    expect(dir.getAttribute('role')).toBe('button');
+    expect(dir.tabIndex).toBe(0);
+    expect(dir.getAttribute('aria-expanded')).toBe('true');
+
+    dir.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    const collapsed = container.querySelector('[data-dir-path="dir"]') as HTMLElement;
+    expect(collapsed.getAttribute('aria-expanded')).toBe('false');
+    expect(container.querySelector('[data-path="dir/b.ts"]')).toBeNull();
+
+    collapsed.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    expect(container.querySelector('[data-path="dir/b.ts"]')).not.toBeNull();
   });
   it('冲突与未跟踪文件显示专门文案', () => {
     setLocale('en');

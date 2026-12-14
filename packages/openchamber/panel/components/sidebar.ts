@@ -86,6 +86,12 @@ function buildToggleIcon(): RawHtml {
     : getIcon('hideBranches');
 }
 
+/** 同步按钮的 tooltip 与无障碍名称 */
+function setButtonTitle(btn: HTMLElement, text: string): void {
+  btn.title = text;
+  btn.setAttribute('aria-label', text);
+}
+
 /** 侧栏图标项（顺序对齐 IDEA 分支面板工具栏） */
 const ITEMS: readonly SidebarItem[] = [
   // 顺序对齐 IDEA：收起/展开分支面板位于最前，其余动作紧随其后
@@ -127,9 +133,10 @@ export function createSidebar(
     const title = isToggle ? buildToggleTitle() : t(item.titleKey);
 
     const btn = html`
-      <div data-sidebar="${item.key}" class="${BUTTON_CLASS}" title="${title}">
+      <button type="button" data-sidebar="${item.key}" class="${BUTTON_CLASS}"
+        title="${title}" aria-label="${title}">
         ${isToggle ? buildToggleIcon() : (item.customSvg ?? getIcon(item.icon))}
-      </div>
+      </button>
     `;
 
     // 记录按钮的初始 SVG，切换禁用态时需要还原/置灰
@@ -185,9 +192,9 @@ export function createSidebar(
     btn.style.cursor = enabled ? 'pointer' : 'not-allowed';
     btn.style.opacity = enabled ? '1' : '0.45';
     if (!enabled) {
-      btn.title = disabledTitle;
+      setButtonTitle(btn, disabledTitle);
     } else {
-      btn.title = active ? t('sidebar.showMyBranchesOn') : t('sidebar.showMyBranches');
+      setButtonTitle(btn, active ? t('sidebar.showMyBranchesOn') : t('sidebar.showMyBranches'));
     }
   };
 
@@ -276,9 +283,9 @@ export function createSidebar(
       btn.style.opacity = enabled ? '1' : '0.45';
       const item = ITEMS.find(i => i.key === key);
       if (enabled) {
-        btn.title = t(item!.titleKey);
+        setButtonTitle(btn, t(item!.titleKey));
       } else {
-        btn.title = reason;
+        setButtonTitle(btn, reason);
       }
     }
     syncFavoriteIcon();
@@ -307,7 +314,7 @@ export function createSidebar(
   // 收起/展开按钮的 title 与图标跟随面板显隐变化
   const unsubscribeToggle = subscribeFields(['branchPanelHidden'], () => {
     if (disposed || !toggleBtn) return;
-    toggleBtn.title = buildToggleTitle();
+    setButtonTitle(toggleBtn, buildToggleTitle());
     toggleBtn.innerHTML = buildToggleIcon().value;
     toggleBtn.dataset.baseSvg = toggleBtn.innerHTML;
   });

@@ -58,4 +58,18 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
     // 控件使用半像素描边
     expect(css).toContain('--gm-edge: inset 0 0 0 0.5px');
   });
+
+  it('工作区回归：刷新失败条遵守 hidden、状态徽标不换行、分区独立滚动、导航字号统一', () => {
+    expect(css).toMatch(/\.gm-workspace-refresh-error\[hidden\]\s*\{[^}]*display:\s*none/);
+    expect(css).toMatch(/\.gm-file-diff-status\s*\{[^}]*white-space:\s*nowrap/);
+    expect(css).toMatch(/\.gm-workspace-section-list\s*\{[^}]*overflow:\s*auto/);
+    expect(css).toMatch(/\.gm-view-nav-item\s*\{[^}]*font-size:\s*var\(--gm-text-label\)/);
+  });
+
+  it('交互可访问性：键盘焦点环、收起分支保留导航、差异错误态与选中行操作可见', () => {
+    expect(css).toContain(':focus-visible');
+    expect(css).toMatch(/\.gm-pane-branch--collapsed\s+\.gm-branch-panel-host\s*\{[^}]*display:\s*none/);
+    expect(css).toMatch(/\.gm-workspace-diff-error\s*\{/);
+    expect(css).toMatch(/\.gm-workspace-file\[aria-selected="true"\]\s+\.gm-workspace-file-action/);
+  });
 });

@@ -18,6 +18,8 @@ export interface WorkspaceFileListOptions {
   entries: WorkspaceFileEntry[];
   selectedPath: string | null;
   busy: boolean;
+  /** 空列表时显示的文案：undefined 用默认的「工作区是干净的」，null 表示不显示（如仅一侧为空） */
+  emptyMessage?: string | null;
   /** 另一侧列表里也存在的路径（用于 MM 提示） */
   otherSidePaths: Set<string>;
   onSelect: (path: string) => void;
@@ -71,6 +73,7 @@ export function createWorkspaceFileList(
     section: options.section,
     selectedPath: options.selectedPath,
     busy: options.busy,
+    emptyMessage: options.emptyMessage === undefined ? 'default' : options.emptyMessage,
     entries: options.entries.map(entry => [
       entry.path,
       entry.oldPath ?? '',
@@ -141,16 +144,30 @@ export function createWorkspaceFileList(
     for (const node of nodes) {
       if (node.kind === 'dir') {
         const isCollapsed = collapsedDirs.has(node.path);
-        const dirRow = html`
-          <div class="gm-workspace-dir" data-dir-path="${node.path}" style="padding-left: ${depth * 14}px">
-            <span class="gm-workspace-dir-caret">${isCollapsed ? '▸' : '▾'}</span>
-            <span class="gm-workspace-dir-name">${node.name}</span>
-          </div>
-        `;
-        dirRow.addEventListener('click', () => {
+        const toggleDir = (): void => {
           if (collapsedDirs.has(node.path)) collapsedDirs.delete(node.path);
           else collapsedDirs.add(node.path);
           render();
+        };
+        const dirRow = html`
+          <div class="gm-workspace-dir" data-dir-path="${node.path}" role="button" tabindex="0"
+            aria-expanded="${isCollapsed ? 'false' : 'true'}" style="padding-left: ${depth * 14}px">
+            <span class="gm-workspace-dir-caret" aria-hidden="true">${isCollapsed ? '▸' : '▾'}</span>
+            <span class="gm-workspace-dir-name">${node.name}</span>
+          </div>
+        `;
+        dirRow.addEventListener('click', toggleDir);
+        dirRow.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            toggleDir();
+          } else if (event.key === 'ArrowLeft' && !isCollapsed) {
+            event.preventDefault();
+            toggleDir();
+          } else if (event.key === 'ArrowRight' && isCollapsed) {
+            event.preventDefault();
+            toggleDir();
+          }
         });
         parent.appendChild(dirRow);
         if (!isCollapsed) renderNodes(node.children, depth + 1, parent);
@@ -163,7 +180,12 @@ export function createWorkspaceFileList(
   /** 渲染整块（标题 + 列表） */
   const render = (): void => {
     if (disposed) return;
+    const activeElement = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const hadFocus = listElement !== null && listElement.contains(document.activeElement);
+    const focusedDirPath = hadFocus ? activeElement?.getAttribute('data-dir-path') ?? null : null;
+    // 重建列表前记住滚动位置，选中/暂存/折叠/轮询更新后不跳回顶部
+    const previousScrollTop = listElement?.scrollTop ?? 0;
+    const previousScrollLeft = listElement?.scrollLeft ?? 0;
     container.innerHTML = '';
     entryByPath = new Map(options.entries.map(entry => [entry.path, entry]));
 
@@ -186,7 +208,12 @@ export function createWorkspaceFileList(
     `;
 
     if (options.entries.length === 0) {
-      listElement.innerHTML = `<div class="gm-workspace-empty">${t('workspace.cleanBody')}</div>`;
+      if (options.emptyMessage !== null) {
+        const empty = document.createElement('div');
+        empty.className = 'gm-workspace-empty';
+        empty.textContent = options.emptyMessage ?? t('workspace.cleanBody');
+        listElement.appendChild(empty);
+      }
     } else {
       renderNodes(buildFileTree(options.entries.map(toDiffLike)), 0, listElement);
     }
@@ -207,12 +234,23 @@ export function createWorkspaceFileList(
       const path = rows[next]?.getAttribute('data-path');
       if (path) {
         options.onSelect(path);
-        rows[next]?.scrollIntoView?.({ block: 'nearest' });
+        // onSelect 会触发重绘，滚动到重建后列表里的同一行
+        const currentRows = Array.from(listElement?.querySelectorAll<HTMLElement>('[data-path]') ?? []);
+        const target = currentRows.find(row => row.getAttribute('data-path') === path);
+        target?.scrollIntoView?.({ block: 'nearest' });
       }
     });
 
     container.appendChild(listElement);
-    if (hadFocus) listElement.focus({ preventScroll: true });
+    listElement.scrollTop = previousScrollTop;
+    listElement.scrollLeft = previousScrollLeft;
+    if (hadFocus) {
+      const restoredDir = focusedDirPath
+        ? Array.from(listElement.querySelectorAll<HTMLElement>('[data-dir-path]'))
+          .find(el => el.getAttribute('data-dir-path') === focusedDirPath)
+        : null;
+      (restoredDir ?? listElement).focus({ preventScroll: true });
+    }
   };
 
   render();

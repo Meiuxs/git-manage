@@ -8,6 +8,10 @@
 import { html } from '../html';
 import { t } from '../i18n';
 import type { WorkspaceSection } from '../state';
+import { bindMenuKeyboard } from './menu-keyboard';
+
+/** 菜单与视口边缘的最小间距 */
+const VIEWPORT_MARGIN = 8;
 
 /** 菜单动作 */
 export interface WorkspaceMenuActions {
@@ -91,19 +95,38 @@ export function showWorkspaceContextMenu(
     menu.appendChild(button);
   }
 
+  const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   document.body.appendChild(menu);
   menuElement = menu;
+
+  // 菜单靠近视口右/下边缘时向内收，避免被裁掉
+  const rect = menu.getBoundingClientRect();
+  const width = rect.width || menu.offsetWidth;
+  const height = rect.height || menu.offsetHeight;
+  const left = Math.max(VIEWPORT_MARGIN, Math.min(event.clientX, window.innerWidth - width - VIEWPORT_MARGIN));
+  const top = Math.max(VIEWPORT_MARGIN, Math.min(event.clientY, window.innerHeight - height - VIEWPORT_MARGIN));
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+
+  const firstEnabled = menu.querySelector<HTMLElement>('.gm-ctx-item:not(:disabled)');
+  firstEnabled?.focus({ preventScroll: true });
 
   const onPointerDown = (pointerEvent: MouseEvent): void => {
     if (!menu.contains(pointerEvent.target as Node)) hideWorkspaceContextMenu();
   };
-  const onKeyDown = (keyEvent: KeyboardEvent): void => {
-    if (keyEvent.key === 'Escape') hideWorkspaceContextMenu();
-  };
+  const disposeKeyboard = bindMenuKeyboard({
+    container: menu,
+    itemSelector: '.gm-ctx-item',
+    isDisabled: item => (item as HTMLButtonElement).disabled,
+    onClose: () => hideWorkspaceContextMenu(),
+    onEscape: () => {
+      hideWorkspaceContextMenu();
+      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+    },
+  });
   document.addEventListener('mousedown', onPointerDown, true);
-  document.addEventListener('keydown', onKeyDown, true);
   detachGlobal = () => {
     document.removeEventListener('mousedown', onPointerDown, true);
-    document.removeEventListener('keydown', onKeyDown, true);
+    disposeKeyboard();
   };
 }

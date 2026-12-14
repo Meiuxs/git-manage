@@ -122,6 +122,8 @@ export interface WorkspaceState {
   selected: WorkspaceEntryRef | null;
   diff: FileDiff | null;
   diffLoading: boolean;
+  /** 选中文件差异加载失败（与「无差异」区分开） */
+  diffError: boolean;
   form: { subject: string; body: string; amend: boolean };
   /** 暂存/丢弃/提交/推送进行中 */
   busy: boolean;
@@ -200,6 +202,7 @@ export function createInitialState(): PanelState {
       selected: null,
       diff: null,
       diffLoading: false,
+      diffError: false,
       form: { subject: "", body: "", amend: false },
       busy: false,
     },

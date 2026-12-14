@@ -381,6 +381,10 @@ const en: Record<string, string> = {
   'workspace.refreshFailed': 'Failed to refresh status',
   'workspace.retry': 'Retry',
   'workspace.binary': 'Binary file',
+
+  'workspace.diffLoadFailed': 'Failed to load diff',
+
+  'workspace.copyFailed': 'Failed to copy path',
   'workspace.truncated': 'File too large to preview',
   'workspace.hookFailed': 'Commit failed',
   'workspace.detachedHead': 'Detached HEAD: create or switch to a branch before pushing',
@@ -764,6 +768,10 @@ const zhCN: Record<string, string> = {
   'workspace.refreshFailed': '状态刷新失败',
   'workspace.retry': '重试',
   'workspace.binary': '二进制文件',
+
+  'workspace.diffLoadFailed': '加载差异失败',
+
+  'workspace.copyFailed': '复制路径失败',
   'workspace.truncated': '文件过大，无法预览',
   'workspace.hookFailed': '提交失败',
   'workspace.detachedHead': '当前处于分离 HEAD：推送前请先切换到分支或新建分支',
@@ -1147,6 +1155,10 @@ const zhTW: Record<string, string> = {
   'workspace.refreshFailed': '狀態重新整理失敗',
   'workspace.retry': '重試',
   'workspace.binary': '二進位檔案',
+
+  'workspace.diffLoadFailed': '載入差異失敗',
+
+  'workspace.copyFailed': '複製路徑失敗',
   'workspace.truncated': '檔案過大，無法預覽',
   'workspace.hookFailed': '提交失敗',
   'workspace.detachedHead': '目前處於分離 HEAD：推送前請先切換到分支或建立分支',
@@ -1530,6 +1542,10 @@ const de: Record<string, string> = {
   'workspace.refreshFailed': 'Status konnte nicht aktualisiert werden',
   'workspace.retry': 'Erneut versuchen',
   'workspace.binary': 'Binärdatei',
+
+  'workspace.diffLoadFailed': 'Diff konnte nicht geladen werden',
+
+  'workspace.copyFailed': 'Pfad konnte nicht kopiert werden',
   'workspace.truncated': 'Datei zu groß für die Vorschau',
   'workspace.hookFailed': 'Commit fehlgeschlagen',
   'workspace.detachedHead': 'Losgelöster HEAD: Vor dem Push einen Branch auswählen oder erstellen',
@@ -1913,6 +1929,10 @@ const fr: Record<string, string> = {
   'workspace.refreshFailed': "Échec de l'actualisation du statut",
   'workspace.retry': 'Réessayer',
   'workspace.binary': 'Fichier binaire',
+
+  'workspace.diffLoadFailed': 'Échec du chargement du diff',
+
+  'workspace.copyFailed': 'Échec de la copie du chemin',
   'workspace.truncated': "Fichier trop volumineux pour l'aperçu",
   'workspace.hookFailed': 'Échec du commit',
   'workspace.detachedHead': 'HEAD détachée : créez ou sélectionnez une branche avant de pousser',
@@ -2296,6 +2316,10 @@ const uk: Record<string, string> = {
   'workspace.refreshFailed': 'Не вдалося оновити статус',
   'workspace.retry': 'Повторити',
   'workspace.binary': 'Двійковий файл',
+
+  'workspace.diffLoadFailed': 'Не вдалося завантажити diff',
+
+  'workspace.copyFailed': 'Не вдалося скопіювати шлях',
   'workspace.truncated': 'Файл завеликий для перегляду',
   'workspace.hookFailed': 'Не вдалося закомітити',
   'workspace.detachedHead': 'Відокремлений HEAD: перед відправленням перейдіть на гілку або створіть її',
@@ -2679,6 +2703,10 @@ const es: Record<string, string> = {
   'workspace.refreshFailed': 'Error al actualizar el estado',
   'workspace.retry': 'Reintentar',
   'workspace.binary': 'Archivo binario',
+
+  'workspace.diffLoadFailed': 'No se pudo cargar el diff',
+
+  'workspace.copyFailed': 'No se pudo copiar la ruta',
   'workspace.truncated': 'Archivo demasiado grande para la vista previa',
   'workspace.hookFailed': 'Error al confirmar el commit',
   'workspace.detachedHead': 'HEAD desacoplado: cambia a una rama o crea una antes de enviar',
@@ -3062,6 +3090,10 @@ const ptBR: Record<string, string> = {
   'workspace.refreshFailed': 'Falha ao atualizar o status',
   'workspace.retry': 'Tentar novamente',
   'workspace.binary': 'Arquivo binário',
+
+  'workspace.diffLoadFailed': 'Falha ao carregar o diff',
+
+  'workspace.copyFailed': 'Falha ao copiar o caminho',
   'workspace.truncated': 'Arquivo grande demais para visualizar',
   'workspace.hookFailed': 'Falha ao fazer commit',
   'workspace.detachedHead': 'HEAD destacado: mude para um branch ou crie um antes de enviar',
@@ -3445,6 +3477,10 @@ const ko: Record<string, string> = {
   'workspace.refreshFailed': '상태를 새로 고치지 못했습니다',
   'workspace.retry': '다시 시도',
   'workspace.binary': '바이너리 파일',
+
+  'workspace.diffLoadFailed': 'diff를 불러오지 못했습니다',
+
+  'workspace.copyFailed': '경로를 복사하지 못했습니다',
   'workspace.truncated': '파일이 너무 커서 미리 볼 수 없습니다',
   'workspace.hookFailed': '커밋 실패',
   'workspace.detachedHead': '분리된 HEAD: 푸시하기 전에 브랜치로 전환하거나 새 브랜치를 만드세요',
@@ -3828,6 +3864,10 @@ const pl: Record<string, string> = {
   'workspace.refreshFailed': 'Nie udało się odświeżyć statusu',
   'workspace.retry': 'Ponów',
   'workspace.binary': 'Plik binarny',
+
+  'workspace.diffLoadFailed': 'Nie udało się wczytać diff',
+
+  'workspace.copyFailed': 'Nie udało się skopiować ścieżki',
   'workspace.truncated': 'Plik jest zbyt duży do podglądu',
   'workspace.hookFailed': 'Nie udało się zatwierdzić',
   'workspace.detachedHead': 'Odłączony HEAD: przed wypchnięciem przełącz się na gałąź lub utwórz nową',
@@ -4211,6 +4251,10 @@ const ja: Record<string, string> = {
   'workspace.refreshFailed': 'ステータスの更新に失敗しました',
   'workspace.retry': '再試行',
   'workspace.binary': 'バイナリファイル',
+
+  'workspace.diffLoadFailed': 'diff の読み込みに失敗しました',
+
+  'workspace.copyFailed': 'パスをコピーできませんでした',
   'workspace.truncated': 'ファイルが大きすぎるためプレビューできません',
   'workspace.hookFailed': 'コミットに失敗しました',
   'workspace.detachedHead': '切り離された HEAD: プッシュする前にブランチを作成または切り替えてください',
@@ -4594,6 +4638,10 @@ const tr: Record<string, string> = {
   'workspace.refreshFailed': 'Durum yenilenemedi',
   'workspace.retry': 'Yeniden dene',
   'workspace.binary': 'İkili dosya',
+
+  'workspace.diffLoadFailed': 'Diff yüklenemedi',
+
+  'workspace.copyFailed': 'Yol kopyalanamadı',
   'workspace.truncated': 'Dosya önizleme için çok büyük',
   'workspace.hookFailed': 'Commit başarısız',
   'workspace.detachedHead': 'Ayrılmış HEAD: itmeden önce bir dala geçin veya yeni dal oluşturun',
