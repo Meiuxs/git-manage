@@ -754,7 +754,7 @@ describe('file-diff', () => {
       const list = getListContainer(container);
       const dir = list.querySelector('.gm-file-tree-dir') as HTMLElement;
       expect(dir).toBeTruthy();
-      expect(dir.textContent).toContain('src/');
+      expect(dir.textContent).toContain('src');
       expect(list.querySelectorAll('[data-path]').length).toBe(2);
 
       dir.click();

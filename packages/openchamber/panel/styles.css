@@ -1249,8 +1249,11 @@ body.gm-resizing-v {
   display: grid;
   /* 不折行时列宽按内容取 max-content，轨道溢出容器形成横向滚动；
      容器自身必须保持 100% 宽（不能 max-content），否则元素与内容等宽，
-     scrollWidth == clientWidth，overflow:auto 没有可滚动区间，长行会被父级裁掉 */
-  grid-template-columns: 44px minmax(max-content, 1fr) 44px minmax(max-content, 1fr);
+     scrollWidth == clientWidth，overflow:auto 没有可滚动区间，长行会被父级裁掉。
+     --gm-split-col 由脚本按两侧较长内容写入，让左右两列等宽，避免一边窄一边宽 */
+  grid-template-columns:
+    44px var(--gm-split-col, minmax(max-content, 1fr))
+    44px var(--gm-split-col, minmax(max-content, 1fr));
   width: 100%;
   align-content: start;
   align-items: stretch;
@@ -3229,7 +3232,7 @@ body.gm-resizing-v {
 
 .gm-file-tree-dir {
   cursor: pointer;
-  color: var(--gm-muted);
+  color: var(--gm-fg);
   user-select: none;
 }
 
@@ -3237,13 +3240,23 @@ body.gm-resizing-v {
   background: var(--gm-hover);
 }
 
+/* 折叠箭头：与文件行的状态字母同宽（20px），保证目录名与文件名对齐 */
 .gm-file-tree-caret {
-  flex: 0 0 12px;
-  width: 12px;
-  margin-right: 2px;
-  text-align: center;
-  font-size: 0.75rem;
+  flex: 0 0 20px;
+  width: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: var(--gm-subtle);
+}
+
+.gm-file-tree-caret svg {
+  transition: transform 120ms ease-out;
+}
+
+/* 展开时箭头从向右旋转为向下 */
+.gm-file-tree-caret-open svg {
+  transform: rotate(90deg);
 }
 
 .gm-file-tree-name {
