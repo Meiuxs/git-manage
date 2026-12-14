@@ -184,7 +184,7 @@ function renderNode(
         title="${node.diff.oldPath ? `${node.diff.oldPath} → ${node.path}` : node.path}"
         role="treeitem"
         aria-selected="${selected ? 'true' : 'false'}"
-        style="padding-left: ${8 + depth * 16}px"
+        style="padding-left: ${6 + depth * 16}px"
       >
         <span class="gm-file-diff-status ${statusClass}">${statusLabel}</span>
         <span class="gm-file-diff-path">${node.name}</span>
@@ -215,13 +215,16 @@ function renderNode(
       title="${node.path}"
       role="treeitem"
       aria-expanded="${collapsed ? 'false' : 'true'}"
-      style="padding-left: ${8 + depth * 16}px"
+      style="padding-left: ${6 + depth * 16}px"
     >
       <span class="gm-file-tree-caret${collapsed ? '' : ' gm-file-tree-caret-open'}" aria-hidden="true">
         <svg viewBox="0 0 16 16" width="12" height="12" focusable="false">
           <path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path>
         </svg>
       </span>
+      <svg class="gm-file-tree-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+        <path d="M1.5 4.5a1 1 0 0 1 1-1h3l1.5 2h6.5a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"></path>
+      </svg>
       <span class="gm-file-tree-name">${node.name}</span>
       <span class="gm-file-tree-stats" aria-hidden="true">
         <span class="gm-file-diff-additions">+${node.additions}</span>

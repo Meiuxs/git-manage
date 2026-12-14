@@ -11,6 +11,7 @@ import { showContextMenu } from '../components/context-menu';
 import { createInitialState, getState, setState, stateManager, Branch } from '../state';
 import { ServiceClient } from '../service';
 import { setLocale, t } from '../i18n';
+import type { HostClient } from '@openchamber/sdk';
 import {
   expectThemedClass,
   expectSemanticClass,
@@ -41,6 +42,7 @@ function parsePayloads(calls: unknown[][]): Array<Record<string, unknown>> {
 function createServiceMock(): ServiceClient {
   return {
     getBranches: vi.fn().mockResolvedValue([]),
+    listWorktrees: vi.fn().mockResolvedValue([]),
     checkoutBranch: vi.fn().mockResolvedValue(undefined),
     mergeBranch: vi.fn().mockResolvedValue(undefined),
     rebaseBranch: vi.fn().mockResolvedValue(undefined),
@@ -92,12 +94,15 @@ describe('branch-panel', () => {
    */
   function createPanel(
     onBranchSelect: ReturnType<typeof vi.fn> = vi.fn(),
-    onSelectionCleared: ReturnType<typeof vi.fn> = vi.fn()
+    onSelectionCleared: ReturnType<typeof vi.fn> = vi.fn(),
+    service: ServiceClient = createServiceMock()
   ) {
+    const host = { toast: vi.fn().mockResolvedValue(undefined) } as unknown as HostClient;
     const panel = createBranchPanel(
       container,
-      createServiceMock(),
+      service,
       '/repo',
+      host,
       onBranchSelect,
       onSelectionCleared
     );
@@ -149,6 +154,90 @@ describe('branch-panel', () => {
     expect(branchItem('origin/main')).toBeFalsy();
   });
 
+  it('左栏顶部应渲染 Worktrees 分组且位于分支分组之上', async () => {
+    setState(s => { s.branches = makeBranches(); });
+    const service = {
+      ...createServiceMock(),
+      listWorktrees: vi.fn().mockResolvedValue([
+        { path: '/repo', head: 'aaaaaaa1111', branch: 'refs/heads/main', bare: false, detached: false, locked: null, isMain: true },
+        { path: '/repo-feat', head: 'bbbbbbb2222', branch: 'refs/heads/feat', bare: false, detached: false, locked: null, isMain: false },
+      ]),
+    } as unknown as ServiceClient;
+    createPanel(vi.fn(), vi.fn(), service);
+    await new Promise(r => setTimeout(r, 0));
+
+    const group = container.querySelector('[data-worktrees]') as HTMLElement;
+    const branchGroups = container.querySelector('[data-branch-groups]') as HTMLElement;
+    expect(group).toBeTruthy();
+    expect(branchGroups).toBeTruthy();
+    // 工作树分组必须排在分支分组之前（FOLLOWING 表示 branchGroups 位于其后）
+    expect(group.compareDocumentPosition(branchGroups) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(group.textContent).toContain(t('worktree.title'));
+    expect(group.querySelectorAll('[data-path]').length).toBe(2);
+    expect(group.textContent).toContain(t('worktree.main'));
+  });
+
+  it('点击 Worktrees 分组头只折叠分组，不触发空白清除', async () => {
+    setState(s => {
+      s.branches = makeBranches();
+      s.selectedBranch = s.branches[1]!;
+    });
+    const onSelectionCleared = vi.fn();
+    createPanel(vi.fn(), onSelectionCleared);
+    await new Promise(r => setTimeout(r, 0));
+
+    const header = container.querySelector('[data-worktree-header]') as HTMLElement;
+    const worktreeList = container.querySelector('[data-worktree-list]') as HTMLElement;
+
+    header.click();
+    expect(header.getAttribute('aria-expanded')).toBe('false');
+    expect(worktreeList.hidden).toBe(true);
+    expect(onSelectionCleared).not.toHaveBeenCalled();
+
+    header.click();
+    expect(header.getAttribute('aria-expanded')).toBe('true');
+    expect(worktreeList.hidden).toBe(false);
+  });
+
+  it('点击工作树行不应触发空白清除', async () => {
+    setState(s => {
+      s.branches = makeBranches();
+      s.selectedBranch = s.branches[1]!;
+    });
+    const service = {
+      ...createServiceMock(),
+      listWorktrees: vi.fn().mockResolvedValue([
+        { path: '/repo', head: 'aaaaaaa1111', branch: 'refs/heads/main', bare: false, detached: false, locked: null, isMain: true },
+      ]),
+    } as unknown as ServiceClient;
+    const onSelectionCleared = vi.fn();
+    createPanel(vi.fn(), onSelectionCleared, service);
+    await new Promise(r => setTimeout(r, 0));
+
+    (container.querySelector('[data-worktrees] [data-path]') as HTMLElement).click();
+    expect(onSelectionCleared).not.toHaveBeenCalled();
+  });
+
+  it('分支搜索词应同时过滤工作树行', async () => {
+    setState(s => { s.branches = makeBranches(); });
+    const service = {
+      ...createServiceMock(),
+      listWorktrees: vi.fn().mockResolvedValue([
+        { path: '/repo', head: 'aaaaaaa1111', branch: 'refs/heads/main', bare: false, detached: false, locked: null, isMain: true },
+        { path: '/repo-feat', head: 'bbbbbbb2222', branch: 'refs/heads/feat', bare: false, detached: false, locked: null, isMain: false },
+      ]),
+    } as unknown as ServiceClient;
+    createPanel(vi.fn(), vi.fn(), service);
+    await new Promise(r => setTimeout(r, 0));
+
+    const rows = () => container.querySelectorAll('[data-worktrees] [data-path]');
+    expect(rows().length).toBe(2);
+
+    setState(s => { s.branchFilter = 'feat'; });
+    expect(rows().length).toBe(1);
+    expect((rows()[0] as HTMLElement).textContent).toContain('feat');
+  });
+
   it('应该为收藏分支显示星标图标', () => {
     setState(s => {
       s.branches = makeBranches();
@@ -167,18 +256,18 @@ describe('branch-panel', () => {
     createPanel();
 
     // 本地分组默认展开：箭头朝下，根分支可见
-    expect(groupHeader('本地').querySelector('span')?.textContent).toBe('▼');
+    expect(groupHeader('本地').getAttribute('aria-expanded')).toBe('true');
     expect(branchItem('develop')).toBeTruthy();
 
     // 折叠
     groupHeader('本地').click();
     expect(branchItem('develop')).toBeFalsy();
-    expect(groupHeader('本地').querySelector('span')?.textContent).toBe('▶');
+    expect(groupHeader('本地').getAttribute('aria-expanded')).toBe('false');
 
     // 再次展开
     groupHeader('本地').click();
     expect(branchItem('develop')).toBeTruthy();
-    expect(groupHeader('本地').querySelector('span')?.textContent).toBe('▼');
+    expect(groupHeader('本地').getAttribute('aria-expanded')).toBe('true');
   });
 
   it('点击远程分组标题应该展开/折叠分组（子项出现消失、箭头切换）', () => {
@@ -187,17 +276,17 @@ describe('branch-panel', () => {
 
     // 远程分组默认折叠：箭头朝右，远程分支不可见
     expect(branchItem('origin/main')).toBeFalsy();
-    expect(groupHeader('远程').querySelector('span')?.textContent).toBe('▶');
+    expect(groupHeader('远程').getAttribute('aria-expanded')).toBe('false');
 
     // 点击展开：箭头朝下，远程分支出现
     groupHeader('远程').click();
     expect(branchItem('origin/main')).toBeTruthy();
-    expect(groupHeader('远程').querySelector('span')?.textContent).toBe('▼');
+    expect(groupHeader('远程').getAttribute('aria-expanded')).toBe('true');
 
     // 再次点击折叠：远程分支消失，箭头回到朝右
     groupHeader('远程').click();
     expect(branchItem('origin/main')).toBeFalsy();
-    expect(groupHeader('远程').querySelector('span')?.textContent).toBe('▶');
+    expect(groupHeader('远程').getAttribute('aria-expanded')).toBe('false');
   });
 
   it('点击本地分组标题应该折叠再恢复展开（当前分支随本地分组显隐）', () => {
@@ -205,19 +294,19 @@ describe('branch-panel', () => {
     createPanel();
 
     // 本地分组默认展开：箭头朝下，当前分支与本地分支可见
-    expect(groupHeader('本地').querySelector('span')?.textContent).toBe('▼');
+    expect(groupHeader('本地').getAttribute('aria-expanded')).toBe('true');
     expect(branchItem('main')).toBeTruthy();
 
     // 点击折叠：本地组内子项消失，箭头朝右
     // 当前分支 main 在 HEAD 组仍有一份，故用仅存在于本地组的 develop 断言
     groupHeader('本地').click();
     expect(branchItem('develop')).toBeFalsy();
-    expect(groupHeader('本地').querySelector('span')?.textContent).toBe('▶');
+    expect(groupHeader('本地').getAttribute('aria-expanded')).toBe('false');
 
     // 再次点击恢复展开
     groupHeader('本地').click();
     expect(branchItem('develop')).toBeTruthy();
-    expect(groupHeader('本地').querySelector('span')?.textContent).toBe('▼');
+    expect(groupHeader('本地').getAttribute('aria-expanded')).toBe('true');
   });
 
   it('点击文件夹分组标题应该展开其中的分支', () => {
@@ -687,18 +776,18 @@ describe('branch-panel', () => {
     createPanel();
 
     // 折叠：箭头朝右，文件夹内分支不可见
-    expect(groupHeader('feature').querySelector('span')?.textContent).toBe('▶');
+    expect(groupHeader('feature').getAttribute('aria-expanded')).toBe('false');
     expect(branchItem('feature/login')).toBeFalsy();
 
     // 展开：箭头朝下，分支项带 32px 缩进
     groupHeader('feature').click();
-    expect(groupHeader('feature').querySelector('span')?.textContent).toBe('▼');
+    expect(groupHeader('feature').getAttribute('aria-expanded')).toBe('true');
     expect(branchItem('feature/login')).toBeTruthy();
     expect(branchItem('feature/login').style.paddingLeft).toBe('32px');
 
     // 再次折叠：箭头回到朝右
     groupHeader('feature').click();
-    expect(groupHeader('feature').querySelector('span')?.textContent).toBe('▶');
+    expect(groupHeader('feature').getAttribute('aria-expanded')).toBe('false');
   });
 
   it('本地与远程分组的箭头应该按各自展开状态显示', () => {
@@ -706,20 +795,20 @@ describe('branch-panel', () => {
     createPanel();
 
     // 初始集合 ['本地']：本地展开 → ▼；远程未入集合 → ▶
-    expect(groupHeader('本地').querySelector('span')?.textContent).toBe('▼');
-    expect(groupHeader('远程').querySelector('span')?.textContent).toBe('▶');
+    expect(groupHeader('本地').getAttribute('aria-expanded')).toBe('true');
+    expect(groupHeader('远程').getAttribute('aria-expanded')).toBe('false');
 
     // 点击切换后箭头跟随 expandedGroups 集合变化
     groupHeader('本地').click();
     groupHeader('远程').click();
-    expect(groupHeader('本地').querySelector('span')?.textContent).toBe('▶');
-    expect(groupHeader('远程').querySelector('span')?.textContent).toBe('▼');
+    expect(groupHeader('本地').getAttribute('aria-expanded')).toBe('false');
+    expect(groupHeader('远程').getAttribute('aria-expanded')).toBe('true');
 
     // 再次点击恢复初始箭头方向
     groupHeader('本地').click();
     groupHeader('远程').click();
-    expect(groupHeader('本地').querySelector('span')?.textContent).toBe('▼');
-    expect(groupHeader('远程').querySelector('span')?.textContent).toBe('▶');
+    expect(groupHeader('本地').getAttribute('aria-expanded')).toBe('true');
+    expect(groupHeader('远程').getAttribute('aria-expanded')).toBe('false');
   });
 
   it('分支项应该渲染分支图标、规范文本与当前分支加粗样式', () => {
@@ -809,7 +898,7 @@ describe('branch-panel', () => {
 
     // 四个分组箭头全部朝下（含 createCollapsibleGroup 生成的 feature 文件夹分组）
     for (const group of ['HEAD(当前分支)', '本地', '远程', 'feature']) {
-      expect(groupHeader(group).querySelector('span')?.textContent).toBe('▼');
+      expect(groupHeader(group).getAttribute('aria-expanded')).toBe('true');
     }
     // 所有子项可见
     expect(branchItem('main')).toBeTruthy();
@@ -833,7 +922,7 @@ describe('branch-panel', () => {
 
     expect(() => panel.expandAll()).not.toThrow();
     // 远程分组保持折叠，列表未被重渲染
-    expect(groupHeader('远程').querySelector('span')?.textContent).toBe('▶');
+    expect(groupHeader('远程').getAttribute('aria-expanded')).toBe('false');
     expect(branchItem('origin/main')).toBeFalsy();
   });
 
@@ -847,18 +936,18 @@ describe('branch-panel', () => {
     expect(searchRoot.querySelector('svg')).toBeTruthy();
   });
 
-  it('搜索框 placeholder 应随 locale 切换（zh-CN 分支或标签 / en Branch or tag）', () => {
+  it('搜索框 placeholder 应随 locale 切换（zh-CN 分支 / 工作树 / en Branch / worktree）', () => {
     setState(s => { s.branches = makeBranches(); });
 
     // 默认 zh-CN
     createPanel();
-    expect(container.querySelector('input[placeholder="分支或标签"]')).toBeTruthy();
+    expect(container.querySelector('input[placeholder="分支 / 工作树"]')).toBeTruthy();
 
     // 切 en 后重建面板：placeholder 应为英文文案
     dispose?.();
     setLocale('en');
     createPanel();
-    expect(container.querySelector('input[placeholder="Branch or tag"]')).toBeTruthy();
+    expect(container.querySelector('input[placeholder="Branch / worktree"]')).toBeTruthy();
 
     // 还原 locale，避免影响后续用例
     setLocale('zh-CN');
@@ -965,18 +1054,18 @@ describe('branch-panel', () => {
     // 折叠 feature 文件夹：仅该文件夹子项消失
     groupHeader('feature').click();
     expect(branchItem('feature/login')).toBeFalsy();
-    expect(groupHeader('feature').querySelector('span')?.textContent).toBe('▶');
+    expect(groupHeader('feature').getAttribute('aria-expanded')).toBe('false');
     // 其他分组不受影响
     expect(branchItem('develop')).toBeTruthy();
     expect(branchItem('main')).toBeTruthy();
     expect(branchItem('origin/main')).toBeTruthy();
-    expect(groupHeader('本地').querySelector('span')?.textContent).toBe('▼');
-    expect(groupHeader('远程').querySelector('span')?.textContent).toBe('▼');
+    expect(groupHeader('本地').getAttribute('aria-expanded')).toBe('true');
+    expect(groupHeader('远程').getAttribute('aria-expanded')).toBe('true');
 
     // 再点恢复展开
     groupHeader('feature').click();
     expect(branchItem('feature/login')).toBeTruthy();
-    expect(groupHeader('feature').querySelector('span')?.textContent).toBe('▼');
+    expect(groupHeader('feature').getAttribute('aria-expanded')).toBe('true');
   });
 
   it('dispose 后调用 expandAll 应为空操作（不输出 expand_all 日志、不改展开集合）', () => {
@@ -990,7 +1079,7 @@ describe('branch-panel', () => {
     // disposed 守卫生效时 expandAll 不应执行到日志输出
     expect(parsePayloads(debugSpy.mock.calls)).toEqual([]);
     // 列表也未被重渲染：远程保持折叠
-    expect(groupHeader('远程').querySelector('span')?.textContent).toBe('▶');
+    expect(groupHeader('远程').getAttribute('aria-expanded')).toBe('false');
     expect(branchItem('origin/main')).toBeFalsy();
   });
 
@@ -1005,7 +1094,7 @@ describe('branch-panel', () => {
 
     expect(branchItem('develop')).toBe(developBefore);
     expect(branchItem('develop')).toBeTruthy();
-    expect(groupHeader('本地').querySelector('span')?.textContent).toBe('▼');
+    expect(groupHeader('本地').getAttribute('aria-expanded')).toBe('true');
   });
 
   it('dispose 应真正取消状态订阅（状态管理器不再持有该面板的监听器）', () => {
@@ -1013,7 +1102,8 @@ describe('branch-panel', () => {
     setState(s => { s.branches = makeBranches(); });
 
     const panel = createPanel();
-    expect(listenerCount()).toBe(before + 1);
+    // 分支列表 + Worktrees 分组各订阅一次状态
+    expect(listenerCount()).toBe(before + 2);
 
     panel.dispose();
     expect(listenerCount()).toBe(before);
