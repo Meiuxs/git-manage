@@ -106,8 +106,7 @@ export function createWorktreesGroup(
         aria-controls="${listId}"
         title="${t('worktree.hint')}"
       >
-        ${treeCaret(true)}
-        <span class="gm-worktree-title">${t('worktree.title')}</span>
+        ${treeCaret(true)}<span class="gm-group-icon">${getIcon('folder')}</span><span class="gm-worktree-title">${t('worktree.title')}</span>
         <span data-worktree-count class="gm-worktree-count"></span>
       </div>
       <div data-worktree-list id="${listId}" class="gm-worktree-list"></div>

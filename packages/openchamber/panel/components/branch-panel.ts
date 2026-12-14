@@ -234,7 +234,7 @@ export function createBranchPanel(
     // HEAD(当前分支)：独立分组，点击即把提交列表过滤到当前分支提交
     if (current.length > 0) {
       groupsHost.appendChild(
-        createGroup(t('branch.groupHead'), current, expandedGroups.has(t('branch.groupHead')))
+        createGroup(t('branch.groupHead'), current, expandedGroups.has(t('branch.groupHead')), 'currentBranch')
       );
     }
 
@@ -248,7 +248,7 @@ export function createBranchPanel(
     // 远程分支
     if (remote.length > 0) {
       groupsHost.appendChild(
-        createGroup(t('branch.groupRemote'), remote, expandedGroups.has(t('branch.groupRemote')))
+        createGroup(t('branch.groupRemote'), remote, expandedGroups.has(t('branch.groupRemote')), 'remote')
       );
     }
   };
@@ -349,7 +349,7 @@ export function createBranchPanel(
     const groupEl = html`
       <div class="gm-branch-group">
         <div data-group="${title}" class="gm-branch-group-header" aria-expanded="${isExpanded ? 'true' : 'false'}">
-          ${treeCaret(isExpanded)} ${title}
+          ${treeCaret(isExpanded)}<span class="gm-group-icon">${getIcon('localBranch')}</span>${title}
         </div>
       </div>
     `;
@@ -365,7 +365,7 @@ export function createBranchPanel(
           const folderEl = html`
             <div class="gm-branch-folder">
               <div data-group="${key}" class="gm-branch-folder-header" aria-expanded="${folderExpanded ? 'true' : 'false'}">
-                ${treeCaret(folderExpanded)} ${key}
+                ${treeCaret(folderExpanded)}<span class="gm-group-icon">${getIcon('folder')}</span>${key}
               </div>
             </div>
           `;
@@ -373,7 +373,7 @@ export function createBranchPanel(
           if (folderExpanded) {
             for (const branch of branches) {
               const branchItem = createBranchItem(branch);
-              branchItem.style.paddingLeft = '32px';
+              branchItem.style.paddingLeft = '44px';
               folderEl.appendChild(branchItem);
             }
           }
@@ -386,12 +386,19 @@ export function createBranchPanel(
     return groupEl;
   }
 
-  /** 创建简单分组 (HEAD, 远程) */
-  function createGroup(title: string, branches: Branch[], expanded: boolean): HTMLElement {
+  /**
+   * 创建简单分组 (HEAD, 远程)
+   * @param title 分组标题
+   * @param branches 分支列表
+   * @param expanded 是否展开
+   * @param icon 分组图标名
+   * @returns 分组元素
+   */
+  function createGroup(title: string, branches: Branch[], expanded: boolean, icon = 'branchIcon'): HTMLElement {
     const group = html`
       <div class="gm-branch-group">
         <div data-group="${title}" class="gm-branch-group-header" aria-expanded="${expanded ? 'true' : 'false'}">
-          ${treeCaret(expanded)} ${title}
+          ${treeCaret(expanded)}<span class="gm-group-icon">${getIcon(icon)}</span>${title}
         </div>
       </div>
     `;
@@ -420,17 +427,26 @@ export function createBranchPanel(
     const nameClass = branch.isCurrent
       ? 'gm-branch-item-name gm-branch-item-name-current'
       : 'gm-branch-item-name';
+    // 当前分支的图标位显示对勾（参考资源管理器/VS Code：当前项用 ✓ 代替分支图标）
+    const itemIcon = branch.isCurrent ? 'currentBranch' : 'branchIcon';
+    const iconClass = branch.isCurrent
+      ? 'gm-branch-item-icon gm-branch-item-icon-current'
+      : 'gm-branch-item-icon';
 
     return html`
       <div 
         class="${itemClass}"
         data-branch="${branch.name}"
       >
-        <span class="gm-branch-item-icon">${getIcon('branchIcon')}</span>
+        <span class="${iconClass}">${getIcon(itemIcon)}</span>
         ${isFavorite ? raw(`<span class="gm-branch-item-star" title="${t('branch.unfavorite')}">${getIcon('favorite').value}</span>`) : ''}
         <span class="${nameClass}">${branch.name}</span>
-        ${branch.hasUnpushed && branch.unpushedCount ? raw(`<span class="gm-branch-badge-unpushed">↑${branch.unpushedCount}</span>`) : ''}
-        ${branch.hasUnpulled && branch.unpulledCount ? raw(`<span class="gm-branch-badge-unpulled">↓${branch.unpulledCount}</span>`) : ''}
+        ${branch.hasUnpushed && branch.unpushedCount
+          ? html`<span class="gm-branch-badge gm-branch-badge-ahead"><span class="gm-branch-badge-count">${branch.unpushedCount}</span><span class="gm-branch-badge-arrow" aria-hidden="true">↑</span></span>`
+          : ''}
+        ${branch.hasUnpulled && branch.unpulledCount
+          ? html`<span class="gm-branch-badge gm-branch-badge-behind"><span class="gm-branch-badge-count">${branch.unpulledCount}</span><span class="gm-branch-badge-arrow" aria-hidden="true">↓</span></span>`
+          : ''}
       </div>
     `;
   }
