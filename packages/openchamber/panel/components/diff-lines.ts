@@ -15,6 +15,13 @@ import { t } from '../i18n';
 /** 折叠未变更区块时，变更点前后保留的上下文行数 */
 const CONTEXT_LINES = 3;
 
+/** 并排列中行号列的宽度（与 styles.css 的 .gm-split-diff 保持一致） */
+const SPLIT_NUM_WIDTH = 44;
+
+/** 等待测量列宽的并排容器（合并同一轮内的多次请求） */
+const pendingSplitMeasure = new Set<HTMLElement>();
+let splitMeasureScheduled = false;
+
 /** 差异布局 */
 export type DiffLayout = 'unified' | 'split';
 
@@ -329,6 +336,8 @@ function renderCollapsed<T>(
         const fragment = document.createDocumentFragment();
         for (const hidden of hiddenItems) fragment.appendChild(renderItem(hidden));
         gap.element.replaceWith(fragment);
+        // 展开后可能出现更长的行，重新计算并排两列的等宽宽度
+        refreshSplitColumnWidth(target);
       });
       target.appendChild(gap.element);
       for (let k = end - CONTEXT_LINES; k < end; k += 1) {
@@ -337,6 +346,54 @@ function renderCollapsed<T>(
     }
     index = end;
   }
+}
+
+/**
+ * 让并排视图左右两列等宽
+ *
+ * 不折行时两列按各自 max-content 撑开，长短差异大时会出现一边很窄、
+ * 一边很宽。这里读取表头两半的实际宽度，取较大值（且不少于容器的一半）
+ * 写入 CSS 变量，两列共享同一宽度，长内容由整个内容区横向滚动。
+ *
+ * @param target 并排容器
+ */
+function syncSplitColumnWidth(target: HTMLElement): void {
+  // 每次都从自然列宽重新测量，避免沿用旧变量导致测到已固定的宽度
+  target.style.removeProperty('--gm-split-col');
+  if (!target.isConnected || target.clientWidth <= 0) return;
+
+  const headLeft = target.querySelector<HTMLElement>('.gm-split-head-left');
+  const headRight = target.querySelector<HTMLElement>('.gm-split-head-right');
+  if (!headLeft || !headRight) return;
+
+  const left = headLeft.getBoundingClientRect().width - SPLIT_NUM_WIDTH;
+  const right = headRight.getBoundingClientRect().width - SPLIT_NUM_WIDTH;
+  if (left <= 0 || right <= 0) return;
+
+  const half = Math.floor((target.clientWidth - SPLIT_NUM_WIDTH * 2) / 2);
+  const width = Math.ceil(Math.max(left, right, half));
+  target.style.setProperty('--gm-split-col', `${width}px`);
+}
+
+/**
+ * 按当前容器宽度重新计算并排两列的等宽
+ *
+ * 渲染时容器可能还没插入文档（宽度为 0），用微任务等 DOM 挂载后再测；
+ * 同一轮内的多次请求合并成一次。容器宽度变化（窗口/分栏拖动）时
+ * 也由各视图调用，避免沿用旧宽度导致列宽不再随容器伸缩。
+ *
+ * @param target 目标容器
+ */
+export function refreshSplitColumnWidth(target: HTMLElement): void {
+  if (!target.classList.contains('gm-split-diff')) return;
+  pendingSplitMeasure.add(target);
+  if (splitMeasureScheduled) return;
+  splitMeasureScheduled = true;
+  queueMicrotask(() => {
+    splitMeasureScheduled = false;
+    for (const element of pendingSplitMeasure) syncSplitColumnWidth(element);
+    pendingSplitMeasure.clear();
+  });
 }
 
 /**
@@ -381,6 +438,7 @@ function renderSplitLines(target: HTMLElement, lines: DiffLine[]): void {
       return { element, button: element.querySelector('button')! };
     },
   );
+  refreshSplitColumnWidth(target);
 }
 
 /**
@@ -400,6 +458,7 @@ export function renderDiffLines(
 ): void {
   target.innerHTML = '';
   target.classList.remove('gm-split-diff');
+  target.style.removeProperty('--gm-split-col');
   if (lines.length === 0) return;
 
   if (options.layout === 'split') {

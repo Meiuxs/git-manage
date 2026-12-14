@@ -71,6 +71,10 @@ describe('renderFileTree', () => {
     const dir = container.querySelector('[data-dir-path="src"]') as HTMLElement;
     expect(dir).toBeTruthy();
     expect(dir.getAttribute('aria-expanded')).toBe('true');
+    // 资源管理器风格：折叠箭头 + 不带斜杠的目录名
+    expect(dir.querySelector('.gm-file-tree-caret svg')).toBeTruthy();
+    expect(dir.textContent).toContain('src');
+    expect(dir.textContent).not.toContain('src/');
 
     const selected = container.querySelector('[data-path="src/app.ts"]') as HTMLElement;
     expect(selected.classList.contains('gm-file-diff-item-selected')).toBe(true);
