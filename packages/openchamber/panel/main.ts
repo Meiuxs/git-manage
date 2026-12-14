@@ -35,8 +35,10 @@ import {
   createSidebar,
   hideContextMenu,
   showCompareBranchesView,
+  createViewNav,
+  createWorkspaceView,
 } from './components';
-import { showCreateBranchDialog } from './components/dialogs';
+import { showAlertDialog, showConfirmDialog, showCreateBranchDialog } from './components/dialogs';
 import { showSettingsMenu } from './components/settings-menu';
 import { bindResizer } from './components/resizer';
 import { filterCommits } from './components/commit-list';
@@ -58,6 +60,8 @@ let activeBottomTab: 'git' | 'console' | 'worktrees' = 'git';
 let activeDetailTab: 'changes' | 'details' = 'changes';
 /** 右侧详情栏宽度（拖动后本次会话内保持；null 表示使用 CSS 自适应宽度） */
 let detailWidth: number | null = null;
+/** 首次加载是否已决定默认视图（有改动 → 本地更改；干净 → 所有提交） */
+let viewInitialized = false;
 let directory: string | null = null;
 let rendering = false;
 /** loadData 进行中标志：防止连点刷新等并发触发重复加载 */
@@ -205,7 +209,7 @@ async function render(): Promise<void> {
     `;
     contentArea.appendChild(sidebarHost);
 
-    // A 区域: 分支面板 (左侧 220px)
+    // A 区域: 左栏 = 视图导航 + 分支面板
     const branchPanel = html`
       <div class="gm-pane-branch"></div>
     `;
@@ -213,12 +217,22 @@ async function render(): Promise<void> {
     branchPanel.style.display = getState().branchPanelHidden ? 'none' : '';
     contentArea.appendChild(branchPanel);
 
+    const viewNavHost = html`<div class="gm-view-nav-host"></div>`;
+    const branchHost = html`<div class="gm-branch-panel-host"></div>`;
+    branchPanel.append(viewNavHost, branchHost);
+
+    // 「本地更改 / 所有提交」两个目的地；setView 在下方定义，点击时才会执行
+    const viewNavComp = createViewNav(viewNavHost, (view) => { setView(view); });
+    disposables.push(viewNavComp);
+
     const branchPanelComp = createBranchPanel(
-      branchPanel,
+      branchHost,
       service,
       getDir(),
       (branch) => {
         console.debug(JSON.stringify({ prefix: '[main]', event: 'on_branch_select_cb', branchName: branch.name }));
+        // 点分支即回到历史视图，再由 loadCommitsForBranch 应用分支过滤
+        setView('history');
         loadCommitsForBranch(branch.name);
       },
       // 点击分支面板空白区域：取消选中并清除分支过滤，恢复全部提交
@@ -236,6 +250,12 @@ async function render(): Promise<void> {
       loadCommitDetail(commit.hash);
     });
     disposables.push(commitListComp);
+
+    // B2 区域: 工作区（本地更改）——与提交列表互斥显示，不来回销毁
+    const workspacePanel = html`
+      <div class="gm-workspace-pane" hidden></div>
+    `;
+    contentArea.appendChild(workspacePanel);
 
     // 左侧图标工具栏：12 个图标全部接线（依赖分支面板、提交列表、分支面板组件）
     const sidebarComp = createSidebar(sidebarHost, {
@@ -463,6 +483,43 @@ async function render(): Promise<void> {
     const commitDetailComp = createCommitDetailPanel(commitDetailPanel, service, getDir());
     disposables.push(commitDetailComp);
 
+    // C3: 工作区差异预览（与历史视图的检查器互斥显示）
+    const workspacePreview = html`
+      <div class="gm-workspace-preview" hidden></div>
+    `;
+    detailPanel.appendChild(workspacePreview);
+
+    const workspaceComp = createWorkspaceView(workspacePanel, workspacePreview, {
+      service,
+      directory: getDir(),
+      progress: {
+        start: () => progress.start(),
+        done: () => progress.done(),
+      },
+      // 现有确认框只有确认回调，包一层 Promise 以便工作区逻辑按分支处理
+      confirm: (message, danger) => new Promise<boolean>((resolve) => {
+        showConfirmDialog(message, () => resolve(true), danger ?? false, () => resolve(false));
+      }),
+      alert: (message) => { showAlertDialog(message); },
+      toast: (kind, message) => {
+        void host.toast({ kind, message }).catch(() => {});
+      },
+      onCommitted: async () => { await loadData(); },
+    });
+    disposables.push(workspaceComp);
+
+    /** 在历史视图与工作区之间切换（互斥显示，组件常驻避免丢失滚动与选中） */
+    const setView = (view: 'history' | 'workspace'): void => {
+      setState(s => { s.view = view; });
+      commitListPanel.hidden = view !== 'history';
+      workspacePanel.hidden = view !== 'workspace';
+      detailTabs.hidden = view !== 'history';
+      fileDiffPanel.hidden = view !== 'history' || activeDetailTab !== 'changes';
+      commitDetailPanel.hidden = view !== 'history' || activeDetailTab !== 'details';
+      workspacePreview.hidden = view !== 'workspace';
+      workspaceComp.setActive(view === 'workspace');
+    };
+
     /** 切换右侧页签（本次会话内记忆） */
     const setDetailTab = (tab: 'changes' | 'details'): void => {
       activeDetailTab = tab;
@@ -480,6 +537,18 @@ async function render(): Promise<void> {
       if (tab === 'changes' || tab === 'details') setDetailTab(tab);
     });
     setDetailTab(activeDetailTab);
+
+    // 首次加载决定落地视图；之后重建（目录切换等）沿用会话内选择
+    if (!viewInitialized) {
+      viewInitialized = true;
+      const initialStatus = await workspaceComp.refreshNow();
+      const dirty = initialStatus
+        ? initialStatus.staged.length + initialStatus.unstaged.length > 0
+        : false;
+      setView(dirty ? 'workspace' : 'history');
+    } else {
+      setView(getState().view);
+    }
 
     root.appendChild(mainLayout);
 

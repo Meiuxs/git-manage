@@ -1,0 +1,267 @@
+/**
+ * 工作区差异预览（右栏）
+ *
+ * 与历史视图的 `file-diff.ts` 分开：数据来自 `state.workspace`，
+ * 复用 `diff-lines` 的行渲染、`diff-layout-toggle` 的并排/统一切换与 `file-status` 的状态样式。
+ * 不提供放大按钮；未选中、加载中、二进制、截断与无差异分别给出提示态。
+ */
+
+import { html } from '../html';
+import { t } from '../i18n';
+import type { FileDiff, WorkspaceEntryRef } from '../state';
+import { renderDiffLines, type DiffLayout } from './diff-lines';
+import {
+  createDiffLayoutToggle,
+  defaultDiffLayout,
+} from './diff-layout-toggle';
+import { getStatusClass, type FileStatusLabel } from './file-status';
+
+/** 未选中时的统计合计（可选）：已知增删行数合计；存在未知统计的未跟踪文件时 unknown=true */
+export interface WorkspaceDiffEmptyStats {
+  additions: number;
+  deletions: number;
+  unknown?: boolean;
+}
+
+/** 预览更新入参 */
+export interface WorkspaceDiffPreviewUpdate {
+  /** 当前选中的工作区条目；null 表示未选中 */
+  selection: WorkspaceEntryRef | null;
+  /** 已拼好的路径标签（重命名时形如 `old → new`） */
+  pathLabel: string | null;
+  /** 状态标记字符（A/D/M/R/C），由调用方通过 getStatusLabel 计算 */
+  statusLabel: string | null;
+  /** 所在侧标签（已暂存/未暂存/未跟踪），由调用方翻译好传入 */
+  sectionLabel: string | null;
+  diff: FileDiff | null;
+  loading: boolean;
+  /** 可选：未选中时展示的统计合计；不传则不显示 */
+  emptyStats?: WorkspaceDiffEmptyStats | null;
+}
+
+/** 预览句柄 */
+export interface WorkspaceDiffPreviewHandle {
+  update: (next: WorkspaceDiffPreviewUpdate) => void;
+  dispose: () => void;
+}
+
+/** 已知状态字符到主题类的映射（未知字符按修改处理） */
+function statusClassOf(label: string): string {
+  if (label === 'A' || label === 'D' || label === 'M' || label === 'R' || label === 'C') {
+    return getStatusClass(label as FileStatusLabel);
+  }
+  return getStatusClass('M');
+}
+
+/** 未选中/提示态的消息元素 */
+function messageElement(text: string): HTMLElement {
+  const el = document.createElement('div');
+  el.className = 'gm-workspace-diff-message gm-file-diff-empty';
+  el.textContent = text;
+  return el;
+}
+
+/** 两次更新的选中项是否相同 */
+function sameSelection(a: WorkspaceEntryRef | null, b: WorkspaceEntryRef | null): boolean {
+  if (!a || !b) return a === b;
+  return a.path === b.path && a.section === b.section;
+}
+
+/** 两次更新的统计合计是否相同 */
+function sameStats(a: WorkspaceDiffEmptyStats | null | undefined, b: WorkspaceDiffEmptyStats | null | undefined): boolean {
+  if (!a || !b) return !a && !b;
+  return a.additions === b.additions
+    && a.deletions === b.deletions
+    && Boolean(a.unknown) === Boolean(b.unknown);
+}
+
+/** 入参是否与当前状态等价（用于跳过轮询导致的重复重绘，保留滚动位置与展开状态） */
+function samePreviewState(a: WorkspaceDiffPreviewUpdate, b: WorkspaceDiffPreviewUpdate): boolean {
+  return sameSelection(a.selection, b.selection)
+    && a.pathLabel === b.pathLabel
+    && a.statusLabel === b.statusLabel
+    && a.sectionLabel === b.sectionLabel
+    && a.diff === b.diff
+    && a.loading === b.loading
+    && sameStats(a.emptyStats, b.emptyStats);
+}
+
+/**
+ * 创建工作区差异预览
+ * @param container 挂载容器
+ * @returns 句柄（update / dispose）
+ */
+export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDiffPreviewHandle {
+  let disposed = false;
+  let state: WorkspaceDiffPreviewUpdate = {
+    selection: null,
+    pathLabel: null,
+    statusLabel: null,
+    sectionLabel: null,
+    diff: null,
+    loading: false,
+    emptyStats: null,
+  };
+  /** 用户选择的布局在本实例内保持（切换文件不重置） */
+  let layout: DiffLayout = (() => {
+    const width = container.clientWidth > 0 ? container.clientWidth : window.innerWidth;
+    return defaultDiffLayout(width);
+  })();
+  /** 是否自动换行长行 */
+  let wrapLines = false;
+  /** 当前差异内容容器（布局切换时只重绘它，保留标题栏与按钮焦点） */
+  let contentEl: HTMLElement | null = null;
+  /** 当前换行按钮 */
+  let wrapButton: HTMLButtonElement | null = null;
+  /** 是否已经渲染过（首次 update 必须渲染，即使入参与默认空态相同） */
+  let hasRendered = false;
+
+  /** 渲染差异内容区（标题栏之下的部分） */
+  const renderDiffBody = (): void => {
+    if (disposed || !contentEl) return;
+    const { diff, loading } = state;
+    contentEl.classList.remove('gm-split-diff');
+    contentEl.style.removeProperty('--gm-split-col');
+    contentEl.innerHTML = '';
+
+    if (loading) {
+      const loadingEl = document.createElement('div');
+      loadingEl.className = 'gm-workspace-diff-loading';
+      loadingEl.textContent = t('compare.loading');
+      contentEl.appendChild(loadingEl);
+      return;
+    }
+    if (diff?.binary) {
+      contentEl.appendChild(messageElement(t('workspace.binary')));
+      return;
+    }
+    if (diff?.truncated) {
+      contentEl.appendChild(messageElement(t('workspace.truncated')));
+      return;
+    }
+    if (!diff || diff.lines.length === 0) {
+      contentEl.appendChild(messageElement(t('file.noDiff')));
+      return;
+    }
+    renderDiffLines(contentEl, diff.lines, { layout });
+  };
+
+  /** 未选中时的提示态（含可选的已知统计合计） */
+  const renderEmptyState = (): HTMLElement => {
+    const stats = state.emptyStats;
+    const empty = html`
+      <div class="gm-file-diff-empty gm-workspace-diff-empty">
+        <span class="gm-file-diff-empty-mark" aria-hidden="true">±</span>
+        <span>${t('workspace.selectFile')}</span>
+        ${stats
+          ? html`
+            <span class="gm-file-diff-empty-hint gm-workspace-diff-total">
+              <span class="gm-file-diff-additions">+${stats.additions}</span>
+              <span class="gm-file-diff-deletions">-${stats.deletions}</span>
+              ${stats.unknown ? html`<span class="gm-workspace-diff-unknown">+?</span>` : ''}
+            </span>
+          `
+          : ''}
+      </div>
+    `;
+    return empty;
+  };
+
+  /** 整块重绘：标题 + 工具条 + 内容 */
+  const render = (): void => {
+    if (disposed) return;
+    container.innerHTML = '';
+    contentEl = null;
+    wrapButton = null;
+
+    const root = html`<div class="gm-workspace-diff-preview gm-file-diff-preview"></div>`;
+    container.appendChild(root);
+
+    const { selection, pathLabel, statusLabel, sectionLabel, diff, loading } = state;
+    if (!selection) {
+      root.appendChild(renderEmptyState());
+      return;
+    }
+
+    // 只有真正渲染逐行差异时才显示布局/换行工具，避免在提示态上出现无效控件
+    const hasLineContent = !loading
+      && diff !== null
+      && !diff.binary
+      && !diff.truncated
+      && diff.lines.length > 0;
+
+    const label = pathLabel ?? selection.path;
+
+    const title = html`<div class="gm-file-diff-preview-title"></div>`;
+    if (statusLabel) {
+      title.appendChild(html`
+        <span class="gm-file-diff-status ${statusClassOf(statusLabel)}" title="${statusLabel}">${statusLabel}</span>
+      `);
+    }
+    title.appendChild(html`
+      <span class="gm-file-diff-preview-path" title="${label}">${label}</span>
+    `);
+    if (sectionLabel) {
+      title.appendChild(html`<span class="gm-workspace-diff-section">${sectionLabel}</span>`);
+    }
+    if (diff) {
+      title.appendChild(html`
+        <span class="gm-file-diff-preview-stats" aria-hidden="true">
+          <span class="gm-file-diff-additions">+${diff.additions}</span>
+          <span class="gm-file-diff-deletions">-${diff.deletions}</span>
+        </span>
+      `);
+    }
+
+    if (hasLineContent) {
+      const actions = html`<span class="gm-file-diff-preview-actions"></span>`;
+      const layoutToggle = createDiffLayoutToggle(layout, (next) => {
+        layout = next;
+        renderDiffBody();
+      });
+      actions.appendChild(layoutToggle.element);
+
+      const wrap = html`
+        <button type="button" class="gm-file-diff-wrap" data-action="wrap"
+          aria-pressed="${wrapLines ? 'true' : 'false'}" title="${t('file.wrapLines')}">
+          ${t('file.wrapLines')}
+        </button>
+      `;
+      wrap.addEventListener('click', () => {
+        wrapLines = !wrapLines;
+        contentEl?.classList.toggle('gm-wrap-lines', wrapLines);
+        wrapButton?.setAttribute('aria-pressed', wrapLines ? 'true' : 'false');
+      });
+      wrapButton = wrap instanceof HTMLButtonElement ? wrap : null;
+      actions.appendChild(wrap);
+      title.appendChild(actions);
+    }
+
+    root.appendChild(title);
+
+    contentEl = html`
+      <div class="gm-file-diff-content gm-workspace-diff-content${wrapLines ? ' gm-wrap-lines' : ''}"
+        data-role="diff-content"></div>
+    `;
+    root.appendChild(contentEl);
+    renderDiffBody();
+  };
+
+  return {
+    update: (next: WorkspaceDiffPreviewUpdate): void => {
+      if (disposed) return;
+      // 轮询会周期性地用相同入参调用 update；等价时跳过重绘，避免滚动条/展开的折叠区/焦点被重置
+      if (hasRendered && samePreviewState(state, next)) return;
+      state = { ...next };
+      hasRendered = true;
+      render();
+    },
+    dispose: (): void => {
+      if (disposed) return;
+      disposed = true;
+      contentEl = null;
+      wrapButton = null;
+      container.innerHTML = '';
+    },
+  };
+}

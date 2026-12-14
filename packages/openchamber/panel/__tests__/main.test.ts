@@ -57,12 +57,22 @@ vi.mock('../components', () => ({
   createConsolePanel: () => ({ dispose: vi.fn() }),
   createWorktreesPanel: () => ({ dispose: vi.fn() }),
   createSidebar: () => ({ dispose: vi.fn() }),
+  createViewNav: () => ({ dispose: vi.fn() }),
+  createWorkspaceView: () => ({
+    dispose: vi.fn(),
+    setActive: vi.fn(),
+    refreshNow: vi.fn().mockResolvedValue(null),
+  }),
   hideContextMenu: vi.fn(),
   showCompareBranchesView: vi.fn(),
 }));
 
 // 对话框/菜单等直接打桩，避免真实 DOM 与服务调用
-vi.mock('../components/dialogs', () => ({ showCreateBranchDialog: vi.fn() }));
+vi.mock('../components/dialogs', () => ({
+  showCreateBranchDialog: vi.fn(),
+  showConfirmDialog: vi.fn(),
+  showAlertDialog: vi.fn(),
+}));
 vi.mock('../components/settings-menu', () => ({ showSettingsMenu: vi.fn() }));
 vi.mock('../components/errors', () => ({ showOperationError: vi.fn() }));
 vi.mock('../components/batch-delete', () => ({ deleteBranches: vi.fn(), resolveDeleteTargets: vi.fn() }));

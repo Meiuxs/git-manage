@@ -1547,6 +1547,7 @@ export function showConfirmDialog(
   message: string,
   onConfirm: () => void | Promise<void>,
   danger = false,
+  onCancel?: () => void,
 ): void {
   const kit = new KitHandles();
   const overlay = html`
@@ -1565,26 +1566,64 @@ export function showConfirmDialog(
   (overlay.querySelector('#confirm-message') as HTMLElement).textContent = message;
   document.body.appendChild(overlay);
 
-  const close = (): void => {
+  const close = (reason: 'confirm' | 'cancel'): void => {
     kit.disposeAll();
     overlay.remove();
+    if (reason === 'cancel') onCancel?.();
   };
 
   mountBtn(kit, overlay.querySelector('[data-confirm-cancel]') as HTMLElement, {
     label: t('dialog.cancel'),
     variant: 'secondary',
-    onClick: close,
+    onClick: () => close('cancel'),
   });
   mountBtn(kit, overlay.querySelector('[data-confirm-ok]') as HTMLElement, {
     label: t('dialog.ok'),
     variant: danger ? 'destructive' : 'default',
     onClick: () => {
-      close();
+      close('confirm');
       void onConfirm();
     },
   });
 
-  overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) close('cancel'); });
+}
+
+/**
+ * 单按钮提示框
+ * 用于需要完整展示多行文本（如提交钩子 stderr）的场景，toast 空间不够
+ * @param message 正文（按纯文本渲染，保留换行）
+ * @param titleKey 标题文案键
+ */
+export function showAlertDialog(message: string, titleKey = 'dialog.error'): void {
+  const kit = new KitHandles();
+  const overlay = html`
+    <div class="gm-dialog-overlay gm-dialog-overlay--top">
+      <div class="gm-dialog-panel gm-dialog-panel--w480">
+        <div class="gm-dialog-title">${t(titleKey)}</div>
+        <pre class="gm-dialog-pre"></pre>
+        <div class="gm-dialog-actions">
+          <div data-alert-ok class="gm-dialog-slot"></div>
+        </div>
+      </div>
+    </div>
+  `;
+  // 内容可能含 git 输出（不可信），用 textContent 保留原文而不解析 HTML
+  (overlay.querySelector('.gm-dialog-pre') as HTMLElement).textContent = message;
+  document.body.appendChild(overlay);
+
+  const close = (): void => {
+    kit.disposeAll();
+    overlay.remove();
+  };
+  mountBtn(kit, overlay.querySelector('[data-alert-ok]') as HTMLElement, {
+    label: t('dialog.ok'),
+    variant: 'default',
+    onClick: close,
+  });
+  overlay.addEventListener('click', (event) => {
+    if (event.target === overlay) close();
+  });
 }
 
 /** 输入对话框的字段定义 */

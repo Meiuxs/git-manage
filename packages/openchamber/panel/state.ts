@@ -50,6 +50,10 @@ export interface FileDiff {
   additions: number;
   deletions: number;
   lines: DiffLine[];
+  /** 二进制文件（无法逐行预览） */
+  binary?: boolean;
+  /** 内容过大，未返回逐行差异 */
+  truncated?: boolean;
 }
 
 /** Git 状态文件 */
@@ -68,8 +72,67 @@ export interface GitStatusResult {
   hasUntrackedFiles: boolean;
 }
 
+/** 工作区一侧：已暂存 / 未暂存 */
+export type WorkspaceSection = 'staged' | 'unstaged';
+
+/** 差异请求的 section：未跟踪文件单独取值 */
+export type WorkspaceDiffSection = WorkspaceSection | 'untracked';
+
+/** 工作区文件条目（某侧） */
+export interface WorkspaceFileEntry {
+  path: string;
+  /** 重命名/复制前的路径 */
+  oldPath?: string;
+  status: string;
+  /** 已知时为该侧增删行数；未跟踪文件在首次加载差异前为空 */
+  additions?: number;
+  deletions?: number;
+  binary?: boolean;
+}
+
+/** 工作区状态快照 */
+export interface WorkspaceStatus {
+  currentBranch: string;
+  /** 是否已有 HEAD（空仓库为 false，Amend 需禁用） */
+  hasCommits: boolean;
+  /** 当前分支的 upstream，如 origin/main；没有则为 null */
+  upstream: string | null;
+  /** 已配置的远程名，用于无 upstream 时选择推送目标 */
+  remotes: string[];
+  ahead: number;
+  behind: number;
+  staged: WorkspaceFileEntry[];
+  unstaged: WorkspaceFileEntry[];
+  /** 冲突文件路径 */
+  conflicted: string[];
+}
+
+/** 当前选中的工作区条目（路径 + 所在侧） */
+export interface WorkspaceEntryRef {
+  path: string;
+  section: WorkspaceSection;
+}
+
+/** 工作区（本地更改）状态切片 */
+export interface WorkspaceState {
+  status: WorkspaceStatus | null;
+  loading: boolean;
+  /** 最近一次状态刷新是否失败（连续失败后由视图展示重试条） */
+  refreshFailed: boolean;
+  selected: WorkspaceEntryRef | null;
+  diff: FileDiff | null;
+  diffLoading: boolean;
+  form: { subject: string; body: string; amend: boolean };
+  /** 暂存/丢弃/提交/推送进行中 */
+  busy: boolean;
+}
+
 /** 面板状态 */
 export interface PanelState {
+  /** 当前主导航视图：本地更改 / 所有提交（历史） */
+  view: 'history' | 'workspace';
+  /** 工作区（本地更改）切片；与历史视图字段互不影响 */
+  workspace: WorkspaceState;
   branches: Branch[];
   allCommits: CommitInfo[];
   filteredCommits: CommitInfo[];
@@ -129,6 +192,17 @@ export interface PanelState {
 /** 创建初始状态 */
 export function createInitialState(): PanelState {
   return {
+    view: "history",
+    workspace: {
+      status: null,
+      loading: false,
+      refreshFailed: false,
+      selected: null,
+      diff: null,
+      diffLoading: false,
+      form: { subject: "", body: "", amend: false },
+      busy: false,
+    },
     branches: [],
     allCommits: [],
     filteredCommits: [],

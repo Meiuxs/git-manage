@@ -2241,6 +2241,7 @@ body.gm-resizing-v {
 .gm-dialog-panel--w360 { width: 360px; }
 .gm-dialog-panel--w380 { width: 380px; }
 .gm-dialog-panel--w420 { width: 420px; }
+.gm-dialog-panel--w480 { width: 480px; }
 
 /* 标题 */
 .gm-dialog-title {
@@ -3597,4 +3598,383 @@ body.gm-resizing-h {
   .gm-filediff-side {
     width: 240px !important;
   }
+}
+
+/* ============ 工作区（本地更改） ============ */
+
+/* 左栏：视图导航 + 分支面板（.gm-pane-branch 是纵向 flex，宿主负责撑满剩余高度） */
+.gm-view-nav-host {
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.gm-branch-panel-host {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* 中栏：工作区视图（与 .gm-pane-commits 同列，占满剩余宽度与高度） */
+.gm-workspace-pane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: inset -0.5px 0 0 var(--gm-hairline);
+}
+
+/* 右侧详情栏：工作区差异预览（与提交详情/文件差异平级，撑满高度） */
+.gm-workspace-preview {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* 视图切换时隐藏不再显示的栏/页签：.gm-* 的 display:flex 会覆盖 UA 的 [hidden] */
+.gm-pane-commits[hidden],
+.gm-detail-tabs[hidden],
+.gm-workspace-pane[hidden],
+.gm-workspace-preview[hidden] {
+  display: none;
+}
+
+/* 左侧视图导航 */
+.gm-view-nav {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--gm-hairline);
+}
+
+.gm-view-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  background: none;
+  border: 0;
+  color: var(--gm-fg);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-sm);
+  cursor: pointer;
+  text-align: left;
+}
+
+.gm-view-nav-item:hover {
+  background: var(--gm-hover);
+}
+
+.gm-view-nav-active {
+  background: var(--gm-selection);
+  color: var(--gm-selection-fg);
+}
+
+.gm-view-nav-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gm-view-nav-badge {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--gm-primary);
+  color: var(--gm-primary-fg);
+  font-size: 0.857rem;
+  line-height: 1;
+  text-align: center;
+}
+
+.gm-view-nav-badge[hidden] {
+  display: none;
+}
+
+/* 工作区中栏 */
+.gm-workspace {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+}
+
+.gm-workspace-lists {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+
+.gm-workspace-section {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.gm-workspace-section + .gm-workspace-section {
+  border-top: 1px solid var(--gm-hairline);
+}
+
+.gm-workspace-section-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 6px 10px;
+  font-size: var(--gm-text-xs);
+  color: var(--gm-muted);
+  position: sticky;
+  top: 0;
+  background: var(--gm-bg);
+  z-index: 1;
+}
+
+.gm-workspace-section-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.gm-workspace-section-count {
+  color: var(--gm-muted);
+  font-weight: normal;
+}
+
+.gm-workspace-section-list {
+  min-height: 0;
+}
+
+.gm-workspace-section-list:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--gm-focus);
+}
+
+.gm-workspace-all {
+  margin-left: auto;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--gm-primary-text);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-xs);
+  cursor: pointer;
+}
+
+.gm-workspace-all:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.gm-workspace-all:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* 工作区目录行（与文件行同样的密度，行内 padding-left 由组件按层级设置） */
+.gm-workspace-dir {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  font-size: var(--gm-text-sm);
+  color: var(--gm-fg);
+  cursor: pointer;
+  user-select: none;
+}
+
+.gm-workspace-dir:hover {
+  background: var(--gm-hover);
+}
+
+.gm-workspace-dir-caret {
+  flex: 0 0 14px;
+  width: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--gm-subtle);
+  font-size: 0.857rem;
+}
+
+.gm-workspace-dir-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gm-workspace-file {
+  position: relative;
+}
+
+.gm-workspace-file:hover {
+  background: var(--gm-hover);
+}
+
+.gm-workspace-file[aria-selected="true"] {
+  background: var(--gm-selection);
+}
+
+.gm-workspace-file-action {
+  margin-left: 6px;
+  padding: 0 4px;
+  background: none;
+  border: 0;
+  border-radius: var(--gm-control-radius);
+  color: var(--gm-muted);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-xs);
+  line-height: 1.4;
+  cursor: pointer;
+  visibility: hidden;
+}
+
+.gm-workspace-file-action:hover:not(:disabled) {
+  background: var(--gm-hover);
+  color: var(--gm-fg);
+}
+
+.gm-workspace-file-action:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.gm-workspace-file:hover .gm-workspace-file-action,
+.gm-workspace-file:focus-within .gm-workspace-file-action {
+  visibility: visible;
+}
+
+.gm-workspace-both {
+  color: var(--gm-primary-text);
+  font-size: var(--gm-text-sm);
+  line-height: 1;
+}
+
+.gm-workspace-empty {
+  padding: 16px;
+  color: var(--gm-muted);
+  text-align: center;
+}
+
+.gm-workspace-refresh-error {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 6px 10px;
+  color: var(--gm-warning-text);
+}
+
+.gm-workspace-diff-loading {
+  padding: 16px;
+  color: var(--gm-muted);
+  text-align: center;
+}
+
+/* 工作区右键菜单：复用 .gm-ctx-* 外观，按钮元素补上无边框与整行点击 */
+.gm-workspace-menu .gm-ctx-item {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  font-family: var(--gm-font);
+  text-align: left;
+}
+
+.gm-workspace-menu .gm-ctx-item:hover:not(:disabled) {
+  background: var(--gm-hover);
+}
+
+.gm-workspace-menu .gm-ctx-item:disabled {
+  color: var(--gm-muted);
+  cursor: default;
+}
+
+/* 提交表单 */
+.gm-workspace-form-host {
+  flex-shrink: 0;
+  border-top: 1px solid var(--gm-hairline);
+  padding: 8px 10px;
+}
+
+.gm-commit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gm-commit-form input[type="text"],
+.gm-commit-form textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--gm-control-radius);
+  background: var(--gm-field-bg);
+  box-shadow: var(--gm-field-shadow);
+  color: var(--gm-fg);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-sm);
+}
+
+.gm-commit-form input[type="text"] {
+  height: 32px;
+}
+
+.gm-commit-form textarea {
+  min-height: 64px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.gm-commit-form input[type="text"]:focus,
+.gm-commit-form textarea:focus {
+  box-shadow: var(--gm-field-shadow), inset 0 0 0 0.5px var(--gm-focus);
+}
+
+.gm-commit-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.gm-commit-amend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--gm-text-xs);
+  color: var(--gm-muted);
+}
+
+.gm-commit-amend-warning {
+  color: var(--gm-warning-text);
+}
+
+/* 单按钮提示框正文（提交失败等完整 stderr） */
+.gm-dialog-pre {
+  max-height: 40vh;
+  margin: 0 0 12px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--gm-elevated-fg);
+  font-family: var(--gm-mono);
+  font-size: var(--gm-text-xs);
+  line-height: 1.55;
 }

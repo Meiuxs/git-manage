@@ -900,4 +900,199 @@ describe('service', () => {
       }
     });
   });
+
+  // ── 工作区（本地更改）API 与 runJob<T> result 透传 ──
+
+  const workspaceStatus = {
+    currentBranch: 'main',
+    hasCommits: true,
+    upstream: null,
+    remotes: ['origin'],
+    ahead: 0,
+    behind: 0,
+    staged: [{ path: 'a.ts', status: 'modified', additions: 1, deletions: 0 }],
+    unstaged: [{ path: 'b.ts', status: 'untracked' }],
+    conflicted: [],
+  };
+
+  describe('getWorkspaceStatus', () => {
+    it('应请求 /git-workspace-status 并返回工作区状态', async () => {
+      mockHost.serviceRequest.mockResolvedValue({
+        status: 200,
+        body: JSON.stringify(workspaceStatus),
+      });
+
+      const status = await service.getWorkspaceStatus('/path/to/repo');
+
+      expect(status).toEqual(workspaceStatus);
+      expect(mockHost.serviceRequest).toHaveBeenCalledWith({
+        method: 'POST',
+        path: '/git-workspace-status',
+        body: JSON.stringify({ directory: '/path/to/repo' }),
+      });
+    });
+  });
+
+  describe('getWorkspaceDiff', () => {
+    it.each(['staged', 'unstaged', 'untracked'] as const)(
+      '应按 section=%s 请求单文件差异并透传 binary/truncated',
+      async (section) => {
+        const mockDiff = {
+          path: 'src/a.ts',
+          status: 'untracked',
+          additions: 2,
+          deletions: 0,
+          lines: [],
+          binary: true,
+          truncated: true,
+        };
+        mockHost.serviceRequest.mockResolvedValue({
+          status: 200,
+          body: JSON.stringify(mockDiff),
+        });
+
+        const diff = await service.getWorkspaceDiff('/path/to/repo', 'src/a.ts', section);
+
+        expect(diff).toEqual(mockDiff);
+        expect(diff.binary).toBe(true);
+        expect(diff.truncated).toBe(true);
+        expect(mockHost.serviceRequest).toHaveBeenCalledWith({
+          method: 'POST',
+          path: '/git-workspace-diff',
+          body: JSON.stringify({ directory: '/path/to/repo', path: 'src/a.ts', section }),
+        });
+      },
+    );
+  });
+
+  describe('stageFiles / unstageFiles / discardFiles', () => {
+    it.each([
+      ['stageFiles', 'git-stage'],
+      ['unstageFiles', 'git-unstage'],
+      ['discardFiles', 'git-discard'],
+    ] as const)(
+      '%s 应请求 /%s 并返回 { success, status }',
+      async (method, route) => {
+        const response = { success: true as const, status: workspaceStatus };
+        mockHost.serviceRequest.mockResolvedValue({
+          status: 200,
+          body: JSON.stringify(response),
+        });
+
+        const result = await service[method]('/path/to/repo', ['a.ts', 'dir/b.ts']);
+
+        expect(result).toEqual(response);
+        expect(mockHost.serviceRequest).toHaveBeenCalledWith({
+          method: 'POST',
+          path: `/${route}`,
+          body: JSON.stringify({ directory: '/path/to/repo', paths: ['a.ts', 'dir/b.ts'] }),
+        });
+      },
+    );
+  });
+
+  describe('createCommit', () => {
+    it('应启动 /git-commit 任务并通过 runJob 拿到 result.hash', async () => {
+      mockHost.serviceRequest
+        .mockResolvedValueOnce({ status: 202, body: JSON.stringify({ jobId: 'j1' }) })
+        .mockResolvedValueOnce({
+          status: 200,
+          body: JSON.stringify({ state: 'done', result: { hash: 'abc123' } }),
+        });
+
+      await expect(service.createCommit('/repo', { subject: 's' })).resolves.toEqual({ hash: 'abc123' });
+      expect(mockHost.serviceRequest).toHaveBeenCalledTimes(2);
+      expect(mockHost.serviceRequest).toHaveBeenNthCalledWith(1, {
+        method: 'POST',
+        path: '/git-commit',
+        body: JSON.stringify({ directory: '/repo', subject: 's' }),
+      });
+      expect(mockHost.serviceRequest).toHaveBeenNthCalledWith(2, {
+        method: 'POST',
+        path: '/git-job-status',
+        body: JSON.stringify({ jobId: 'j1' }),
+      });
+    });
+
+    it('提交 body 与 amend 应原样进入请求体', async () => {
+      mockHost.serviceRequest
+        .mockResolvedValueOnce({ status: 202, body: JSON.stringify({ jobId: 'j2' }) })
+        .mockResolvedValueOnce({
+          status: 200,
+          body: JSON.stringify({ state: 'done', result: { hash: 'def456' } }),
+        });
+
+      await expect(
+        service.createCommit('/repo', { subject: '标题', body: '正文', amend: true }),
+      ).resolves.toEqual({ hash: 'def456' });
+      expect(mockHost.serviceRequest).toHaveBeenNthCalledWith(1, {
+        method: 'POST',
+        path: '/git-commit',
+        body: JSON.stringify({ directory: '/repo', subject: '标题', body: '正文', amend: true }),
+      });
+    });
+
+    it('任务失败时应抛出 service 返回的错误（含钩子 stderr）', async () => {
+      mockHost.serviceRequest
+        .mockResolvedValueOnce({ status: 202, body: JSON.stringify({ jobId: 'j3' }) })
+        .mockResolvedValueOnce({
+          status: 200,
+          body: JSON.stringify({ state: 'failed', error: 'pre-commit: boom' }),
+        });
+
+      await expect(service.createCommit('/repo', { subject: 's' })).rejects.toThrow('pre-commit: boom');
+    });
+
+    it('任务完成但无 result 时应返回 undefined', async () => {
+      mockHost.serviceRequest
+        .mockResolvedValueOnce({ status: 202, body: JSON.stringify({ jobId: 'j4' }) })
+        .mockResolvedValueOnce({
+          status: 200,
+          body: JSON.stringify({ state: 'done' }),
+        });
+
+      await expect(service.createCommit('/repo', { subject: 's' })).resolves.toBeUndefined();
+    });
+  });
+
+  describe('push 可选参数与原有调用点兼容', () => {
+    it('push 透传 remote/branch/setUpstream 参数到 /git-push', async () => {
+      mockHost.serviceRequest
+        .mockResolvedValueOnce({ status: 202, body: JSON.stringify({ jobId: 'j2' }) })
+        .mockResolvedValueOnce({ status: 200, body: JSON.stringify({ state: 'done' }) });
+
+      await service.push('/repo', { remote: 'origin', branch: 'main', setUpstream: true });
+
+      expect(mockHost.serviceRequest).toHaveBeenNthCalledWith(1, {
+        method: 'POST',
+        path: '/git-push',
+        body: JSON.stringify({ directory: '/repo', remote: 'origin', branch: 'main', setUpstream: true }),
+      });
+      expect(mockHost.serviceRequest).toHaveBeenNthCalledWith(2, {
+        method: 'POST',
+        path: '/git-job-status',
+        body: JSON.stringify({ jobId: 'j2' }),
+      });
+    });
+
+    it('push/fetch/pull/forcePush 仍按 void 解析，忽略 job result', async () => {
+      const mockDoneWithResult = (): void => {
+        mockHost.serviceRequest
+          .mockResolvedValueOnce({ status: 202, body: JSON.stringify({ jobId: 'job-void' }) })
+          .mockResolvedValueOnce({
+            status: 200,
+            body: JSON.stringify({ state: 'done', result: { hash: 'ignored' } }),
+          });
+      };
+
+      mockDoneWithResult();
+      await expect(service.push('/repo')).resolves.toBeUndefined();
+      mockDoneWithResult();
+      await expect(service.fetch('/repo')).resolves.toBeUndefined();
+      mockDoneWithResult();
+      await expect(service.pull('/repo')).resolves.toBeUndefined();
+      mockDoneWithResult();
+      await expect(service.forcePush('/repo')).resolves.toBeUndefined();
+    });
+  });
 });

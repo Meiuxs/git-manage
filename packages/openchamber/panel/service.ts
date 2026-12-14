@@ -5,7 +5,13 @@
 
 // SDK 实际导出的宿主类型是 HostClient（含 serviceRequest 方法），不存在 Host 导出
 import type { HostClient } from "@openchamber/sdk";
-import type { CommitInfo, FileDiff, GitStatusResult } from "./state";
+import type {
+  CommitInfo,
+  FileDiff,
+  GitStatusResult,
+  WorkspaceDiffSection,
+  WorkspaceStatus,
+} from "./state";
 
 /** service 调用结果 */
 export interface ServiceResult<T> {
@@ -110,8 +116,9 @@ export function createServiceClient(host: HostClient) {
    * 会超过该限制；这些操作改为立即返回任务 id，再轮询状态
    * @param path - 任务路由（不含前导斜杠）
    * @param body - 任务参数
+   * @returns 任务完成时的 result（service 未返回 result 时为 undefined）
    */
-  async function runJob(path: string, body: Record<string, unknown>): Promise<void> {
+  async function runJob<T = void>(path: string, body: Record<string, unknown>): Promise<T | undefined> {
     const started = await host.serviceRequest({
       method: 'POST',
       path: `/${path}`,
@@ -138,13 +145,13 @@ export function createServiceClient(host: HostClient) {
       if (poll.status !== 200) {
         throw new Error(poll.body);
       }
-      let status: { state: 'running' | 'done' | 'failed'; error?: string };
+      let status: { state: 'running' | 'done' | 'failed'; error?: string; result?: T };
       try {
         status = JSON.parse(poll.body) as typeof status;
       } catch {
         throw new Error(`解析任务状态失败: ${poll.body}`);
       }
-      if (status.state === 'done') return;
+      if (status.state === 'done') return status.result;
       if (status.state === 'failed') {
         throw new Error(status.error || `git ${path} 执行失败`);
       }
@@ -301,8 +308,11 @@ export function createServiceClient(host: HostClient) {
   }
 
   /** 推送到远程 */
-  async function push(directory: string) {
-    await runJob('git-push', { directory });
+  async function push(
+    directory: string,
+    options: { remote?: string; branch?: string; setUpstream?: boolean } = {},
+  ): Promise<void> {
+    await runJob('git-push', { directory, ...options });
   }
 
   /** 强制推送到远程 */
@@ -620,6 +630,59 @@ export function createServiceClient(host: HostClient) {
     return serviceCall<GitStatusResult>('git-status', { directory });
   }
 
+  // ── 工作区（本地更改）相关 API ──
+
+  /** 获取工作区状态快照（已暂存/未暂存列表、分支与 upstream 信息） */
+  async function getWorkspaceStatus(directory: string): Promise<WorkspaceStatus> {
+    return serviceCall<WorkspaceStatus>('git-workspace-status', { directory });
+  }
+
+  /**
+   * 获取工作区单文件差异
+   * @param directory - 仓库目录
+   * @param path - 文件路径（仓库内相对路径）
+   * @param section - 差异所在侧：staged / unstaged / untracked
+   */
+  async function getWorkspaceDiff(
+    directory: string,
+    path: string,
+    section: WorkspaceDiffSection,
+  ): Promise<FileDiff> {
+    return serviceCall<FileDiff>('git-workspace-diff', { directory, path, section });
+  }
+
+  /** 暂存文件，返回操作后的最新工作区状态 */
+  async function stageFiles(
+    directory: string,
+    paths: string[],
+  ): Promise<{ success: true; status: WorkspaceStatus }> {
+    return serviceCall<{ success: true; status: WorkspaceStatus }>('git-stage', { directory, paths });
+  }
+
+  /** 取消暂存文件，返回操作后的最新工作区状态 */
+  async function unstageFiles(
+    directory: string,
+    paths: string[],
+  ): Promise<{ success: true; status: WorkspaceStatus }> {
+    return serviceCall<{ success: true; status: WorkspaceStatus }>('git-unstage', { directory, paths });
+  }
+
+  /** 丢弃文件改动（未跟踪文件为删除），返回操作后的最新工作区状态 */
+  async function discardFiles(
+    directory: string,
+    paths: string[],
+  ): Promise<{ success: true; status: WorkspaceStatus }> {
+    return serviceCall<{ success: true; status: WorkspaceStatus }>('git-discard', { directory, paths });
+  }
+
+  /** 创建提交（后台任务），成功时返回新提交哈希 */
+  async function createCommit(
+    directory: string,
+    input: { subject: string; body?: string; amend?: boolean },
+  ): Promise<{ hash: string } | undefined> {
+    return runJob<{ hash: string }>('git-commit', { directory, ...input });
+  }
+
   // ── 收藏相关 API ──
 
   /**
@@ -688,6 +751,12 @@ export function createServiceClient(host: HostClient) {
     pushUpTo,
     getStatus,
     isWorkingTreeClean,
+    getWorkspaceStatus,
+    getWorkspaceDiff,
+    stageFiles,
+    unstageFiles,
+    discardFiles,
+    createCommit,
     getLegacyFavorites,
     isGitRepository,
   };

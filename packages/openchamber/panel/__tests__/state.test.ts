@@ -1,5 +1,15 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { createInitialState, stateManager, getState, setState, subscribeState, subscribeFields } from '../state';
+import {
+  createInitialState,
+  stateManager,
+  getState,
+  setState,
+  subscribeState,
+  subscribeFields,
+  type CommitInfo,
+  type FileDiff,
+  type WorkspaceStatus,
+} from '../state';
 
 describe('state', () => {
   beforeEach(() => {
@@ -28,6 +38,8 @@ describe('state', () => {
       s.branchPanelHidden = false;
       s.sortMode = 'default';
       s.displaySettings = { showAuthor: true, showDate: true, showHash: true, showLongEdges: true, showTagNames: true, compactReferences: false, preferCommitDate: false, referencesOnLeft: false };
+      s.view = 'history';
+      s.workspace = createInitialState().workspace;
     });
   });
 
@@ -328,6 +340,107 @@ describe('state', () => {
       unsubscribe();
       setState(s => { s.branchFilter = 'two'; });
       expect(count).toBe(1); // 已取消订阅
+    });
+  });
+
+  describe('工作区状态切片', () => {
+    const status: WorkspaceStatus = {
+      currentBranch: 'main',
+      hasCommits: true,
+      upstream: null,
+      remotes: [],
+      ahead: 0,
+      behind: 0,
+      staged: [{ path: 'a.ts', status: 'modified', additions: 1, deletions: 0 }],
+      unstaged: [{ path: 'b.ts', status: 'untracked' }],
+      conflicted: [],
+    };
+
+    it('默认 view 为 history，workspace 切片为空', () => {
+      const state = createInitialState();
+      expect(state.view).toBe('history');
+      expect(state.workspace.status).toBeNull();
+      expect(state.workspace.loading).toBe(false);
+      expect(state.workspace.refreshFailed).toBe(false);
+      expect(state.workspace.selected).toBeNull();
+      expect(state.workspace.diff).toBeNull();
+      expect(state.workspace.diffLoading).toBe(false);
+      expect(state.workspace.form).toEqual({ subject: '', body: '', amend: false });
+      expect(state.workspace.busy).toBe(false);
+    });
+
+    it('setState 应能切换 view 并更新 workspace 切片', () => {
+      setState(s => {
+        s.view = 'workspace';
+        s.workspace.status = status;
+        s.workspace.selected = { path: 'b.ts', section: 'unstaged' };
+        s.workspace.diff = {
+          path: 'b.ts',
+          additions: 2,
+          deletions: 0,
+          lines: [],
+          binary: false,
+          truncated: false,
+        };
+        s.workspace.form = { subject: '标题', body: '正文', amend: true };
+        s.workspace.busy = true;
+      });
+
+      const state = getState();
+      expect(state.view).toBe('workspace');
+      expect(state.workspace.status).toBe(status);
+      expect(state.workspace.selected).toEqual({ path: 'b.ts', section: 'unstaged' });
+      expect(state.workspace.diff?.binary).toBe(false);
+      expect(state.workspace.diff?.truncated).toBe(false);
+      expect(state.workspace.form).toEqual({ subject: '标题', body: '正文', amend: true });
+      expect(state.workspace.busy).toBe(true);
+    });
+
+    it('重建初始状态时 view 与 workspace 切片回到默认值（目录切换重置）', () => {
+      setState(s => {
+        s.view = 'workspace';
+        s.workspace.status = status;
+        s.workspace.selected = { path: 'a.ts', section: 'staged' };
+        s.workspace.form = { subject: '标题', body: '正文', amend: true };
+        s.workspace.busy = true;
+      });
+
+      setState(s => {
+        Object.assign(s, createInitialState());
+      });
+
+      const state = getState();
+      expect(state.view).toBe('history');
+      expect(state.workspace.status).toBeNull();
+      expect(state.workspace.selected).toBeNull();
+      expect(state.workspace.form).toEqual({ subject: '', body: '', amend: false });
+      expect(state.workspace.busy).toBe(false);
+    });
+
+    it('更新工作区切片不应触碰历史视图字段', () => {
+      const commit: CommitInfo = {
+        hash: 'abc123',
+        shortHash: 'abc123',
+        message: 'history commit',
+        authorName: 'Test',
+        authorEmail: 'test@example.com',
+        date: '2024-01-01',
+        parents: [],
+      };
+      const diff: FileDiff = { path: 'history.ts', additions: 1, deletions: 2, lines: [] };
+
+      setState(s => {
+        s.selectedCommit = commit;
+        s.diffs = [diff];
+      });
+      setState(s => {
+        s.workspace.status = status;
+        s.workspace.selected = { path: 'a.ts', section: 'staged' };
+      });
+
+      const state = getState();
+      expect(state.selectedCommit).toBe(commit);
+      expect(state.diffs).toEqual([diff]);
     });
   });
 });
