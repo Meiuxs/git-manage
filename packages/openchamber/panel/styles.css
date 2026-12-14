@@ -3968,11 +3968,10 @@ body.gm-resizing-h {
   cursor: default;
 }
 
-/* 工作区目录行（与文件行同样的密度，行内 padding-left 由组件按层级设置） */
+/* 工作区目录行：与分支面板一致的 chevron + 文件夹图标，行内 padding-left 由组件按层级设置 */
 .gm-workspace-dir {
   display: flex;
   align-items: center;
-  gap: 4px;
   padding: 5px 10px;
   font-size: var(--gm-text-sm);
   color: var(--gm-fg);
@@ -3982,16 +3981,6 @@ body.gm-resizing-h {
 
 .gm-workspace-dir:hover {
   background: var(--gm-hover);
-}
-
-.gm-workspace-dir-caret {
-  flex: 0 0 14px;
-  width: 14px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--gm-subtle);
-  font-size: 0.857rem;
 }
 
 .gm-workspace-dir-name {

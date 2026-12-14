@@ -7,10 +7,16 @@
  */
 
 import { html } from '../html';
+import { getIcon } from '../icons';
 import { t } from '../i18n';
 import type { FileDiff, WorkspaceFileEntry, WorkspaceSection } from '../state';
 import { buildFileTree, type FileTreeNode } from './file-tree';
 import { getStatusClass, getStatusLabel } from './file-status';
+import { treeCaret } from './tree-caret';
+
+/** 工作区树行距列表边缘的起始缩进与每层增量（与分支面板 16px/层一致） */
+const TREE_BASE_INDENT = 10;
+const TREE_INDENT_STEP = 16;
 
 /** 列表选项 */
 export interface WorkspaceFileListOptions {
@@ -112,7 +118,7 @@ export function createWorkspaceFileList(
     const row = html`
       <div class="gm-workspace-file gm-file-diff-item${selected ? ' gm-file-diff-item-selected' : ''}"
         data-path="${diff.path}" role="option" aria-selected="${selected ? 'true' : 'false'}"
-        style="padding-left: ${depth * 14}px" title="${title}">
+        style="padding-left: ${TREE_BASE_INDENT + depth * TREE_INDENT_STEP}px" title="${title}">
         <span class="gm-file-diff-status ${statusClass}">${statusText}</span>
         <span class="gm-file-diff-path">${name}</span>
         ${hasStats
@@ -151,8 +157,10 @@ export function createWorkspaceFileList(
         };
         const dirRow = html`
           <div class="gm-workspace-dir" data-dir-path="${node.path}" role="button" tabindex="0"
-            aria-expanded="${isCollapsed ? 'false' : 'true'}" style="padding-left: ${depth * 14}px">
-            <span class="gm-workspace-dir-caret" aria-hidden="true">${isCollapsed ? '▸' : '▾'}</span>
+            aria-expanded="${isCollapsed ? 'false' : 'true'}"
+            style="padding-left: ${TREE_BASE_INDENT + depth * TREE_INDENT_STEP}px">
+            ${treeCaret(!isCollapsed)}
+            <span class="gm-group-icon" aria-hidden="true">${getIcon('folder')}</span>
             <span class="gm-workspace-dir-name">${node.name}</span>
           </div>
         `;

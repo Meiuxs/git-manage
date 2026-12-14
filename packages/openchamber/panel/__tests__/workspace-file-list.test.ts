@@ -128,6 +128,17 @@ describe('createWorkspaceFileList', () => {
     expect(next.scrollLeft).toBe(6);
   });
 
+  it('目录行使用与分支面板一致的 chevron 与文件夹图标', () => {
+    const { container } = setup();
+    const dir = container.querySelector('[data-dir-path="dir"]') as HTMLElement;
+    expect(dir.querySelector('.gm-tree-caret svg')).not.toBeNull();
+    expect(dir.querySelector('.gm-group-icon svg')).not.toBeNull();
+    expect(dir.textContent).not.toContain('▾');
+    expect(dir.style.paddingLeft).toBe('10px');
+    // 文件夹内的文件再缩进一层（16px/层）
+    expect((container.querySelector('[data-path="dir/b.ts"]') as HTMLElement).style.paddingLeft).toBe('26px');
+  });
+
   it('目录行可用键盘展开/折叠并同步 aria-expanded', () => {
     const { container } = setup();
     const dir = container.querySelector('[data-dir-path="dir"]') as HTMLElement;
