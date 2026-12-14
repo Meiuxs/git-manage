@@ -1,6 +1,6 @@
 {
   "name": "@git-manage/core",
-  "version": "0.0.5",
+  "version": "0.0.6",
   "description": "Core Git management logic",
   "license": "Apache-2.0",
   "type": "module",
