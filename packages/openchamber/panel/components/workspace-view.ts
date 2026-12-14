@@ -16,6 +16,7 @@ import type {
   WorkspaceFileEntry,
   WorkspaceSection,
   WorkspaceStatus,
+  WorkspaceState,
 } from '../state';
 import type { ServiceClient } from '../service';
 import { t } from '../i18n';
@@ -134,7 +135,16 @@ export function createWorkspaceView(
 
   const setBusy = (value: boolean): void => {
     busy = value;
-    setState(state => { state.workspace.busy = value; });
+    patchWorkspace({ busy: value });
+  };
+
+  /**
+   * 更新工作区切片
+   * 每次整体替换 workspace 对象：state.subscribeFields 按引用比较，
+   * 原地改字段不会通知订阅者（左栏徽标依赖 workspace 变更）
+   */
+  const patchWorkspace = (patch: Partial<WorkspaceState>): void => {
+    setState(state => { state.workspace = { ...state.workspace, ...patch }; });
   };
 
   /** 渲染列表 / 表单 / 预览 */
@@ -195,27 +205,38 @@ export function createWorkspaceView(
   /** 载入选中文件差异（序号防串台） */
   const loadDiff = async (selection: Selection): Promise<void> => {
     const seq = ++diffSeq;
-    setState(state => { state.workspace.diffLoading = true; });
+    patchWorkspace({ diffLoading: true });
     sync();
     try {
       const status = currentStatus();
       const entry = status ? findEntry(status, selection) : null;
+      // 已跟踪的二进制文件 git diff 没有 hunk，直接给出二进制提示，避免落到「无差异」
+      if (entry?.binary) {
+        patchWorkspace({
+          diff: {
+            path: entry.path,
+            oldPath: entry.oldPath,
+            status: entry.status as FileDiff['status'],
+            additions: 0,
+            deletions: 0,
+            lines: [],
+            binary: true,
+          },
+          diffLoading: false,
+        });
+        sync();
+        return;
+      }
       const section: WorkspaceDiffSection = selection.section === 'staged'
         ? 'staged'
         : entry?.status === 'untracked' ? 'untracked' : 'unstaged';
       const diff = await options.service.getWorkspaceDiff(options.directory, selection.path, section);
       if (disposed || seq !== diffSeq) return;
-      setState(state => {
-        state.workspace.diff = diff;
-        state.workspace.diffLoading = false;
-      });
+      patchWorkspace({ diff, diffLoading: false });
       sync();
     } catch (error) {
       if (seq !== diffSeq) return;
-      setState(state => {
-        state.workspace.diff = null;
-        state.workspace.diffLoading = false;
-      });
+      patchWorkspace({ diff: null, diffLoading: false });
       sync();
       console.error(JSON.stringify({ prefix: '[workspace]', event: 'diff_error', error: errorText(error) }));
     }
@@ -225,10 +246,7 @@ export function createWorkspaceView(
   const select = (path: string, section: WorkspaceSection): void => {
     const current = getState().workspace.selected;
     if (current?.path === path && current.section === section) return;
-    setState(state => {
-      state.workspace.selected = { path, section };
-      state.workspace.diff = null;
-    });
+    patchWorkspace({ selected: { path, section }, diff: null });
     sync();
     void loadDiff({ path, section });
   };
@@ -240,14 +258,11 @@ export function createWorkspaceView(
     const next = stillThere ? current : defaultSelection(status);
     const selectionChanged = !stillThere;
 
-    setState(state => {
-      state.workspace.status = status;
-      state.workspace.loading = false;
-      state.workspace.refreshFailed = false;
-      if (selectionChanged) {
-        state.workspace.selected = next;
-        state.workspace.diff = null;
-      }
+    patchWorkspace({
+      status,
+      loading: false,
+      refreshFailed: false,
+      ...(selectionChanged ? { selected: next, diff: null } : {}),
     });
     sync();
     if (selectionChanged && next) void loadDiff(next);
@@ -266,10 +281,7 @@ export function createWorkspaceView(
       if (seq !== statusSeq) return null;
       failureCount += 1;
       console.error(JSON.stringify({ prefix: '[workspace]', event: 'status_error', error: errorText(error) }));
-      setState(state => {
-        state.workspace.loading = false;
-        state.workspace.refreshFailed = failureCount >= REFRESH_FAILURE_THRESHOLD;
-      });
+      patchWorkspace({ loading: false, refreshFailed: failureCount >= REFRESH_FAILURE_THRESHOLD });
       sync();
       return null;
     }
@@ -326,11 +338,7 @@ export function createWorkspaceView(
           ? await options.service.unstageFiles(options.directory, [path])
           : await options.service.discardFiles(options.directory, [path]);
       const next = nextSelectionAfter(result.status, section, path);
-      setState(state => {
-        state.workspace.status = result.status;
-        state.workspace.selected = next;
-        state.workspace.diff = null;
-      });
+      patchWorkspace({ status: result.status, selected: next, diff: null });
       sync();
       if (next) void loadDiff(next);
     } catch (error) {
@@ -357,11 +365,7 @@ export function createWorkspaceView(
         : await options.service.stageFiles(options.directory, paths);
       const target = section === 'staged' ? result.status.staged : result.status.unstaged;
       const next = target[0] ? { path: target[0].path, section } : null;
-      setState(state => {
-        state.workspace.status = result.status;
-        state.workspace.selected = next;
-        state.workspace.diff = null;
-      });
+      patchWorkspace({ status: result.status, selected: next, diff: null });
       sync();
       if (next) void loadDiff(next);
     } catch (error) {
@@ -446,7 +450,7 @@ export function createWorkspaceView(
     canAmend: false,
     busy: false,
     onChange: (values) => {
-      setState(state => { state.workspace.form = values; });
+      patchWorkspace({ form: values });
     },
     onSubmit: (push) => { void submit(push); },
   });
@@ -467,9 +471,7 @@ export function createWorkspaceView(
         amend: values.amend,
       });
       if (!result?.hash) throw new Error(t('workspace.commitEmpty'));
-      setState(state => {
-        state.workspace.form = { subject: '', body: '', amend: false };
-      });
+      patchWorkspace({ form: { subject: '', body: '', amend: false } });
       sync();
       options.toast('info', t('workspace.commitSuccess', { hash: result.hash.slice(0, 7) }));
       await options.onCommitted();

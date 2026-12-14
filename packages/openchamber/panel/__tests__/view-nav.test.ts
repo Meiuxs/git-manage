@@ -40,6 +40,17 @@ describe('createViewNav', () => {
     expect(container.querySelector('[data-badge]')?.textContent).toBe('2');
   });
 
+  it('workspace 对象被整体替换后徽标随之更新', () => {
+    const container = document.createElement('div');
+    createViewNav(container, () => {});
+    // 真实更新路径（workspace-view）用整体替换触发 subscribeFields
+    stateManager.setState((state) => {
+      state.workspace = { ...state.workspace, status };
+    });
+    expect(container.querySelector('[data-badge]')?.textContent).toBe('2');
+    expect((container.querySelector('[data-badge]') as HTMLElement).hidden).toBe(false);
+  });
+
   it('没有改动时隐藏徽标', () => {
     const container = document.createElement('div');
     createViewNav(container, () => {});

@@ -10,7 +10,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 /** 捕获的宿主回调句柄（vi.mock 工厂在提升阶段执行，用 vi.hoisted 保存） */
-const { hostHooks, toastMock, serviceMock } = vi.hoisted(() => {
+const { hostHooks, toastMock, serviceMock, workspaceRefreshMock } = vi.hoisted(() => {
   const hostHooks: {
     onReady: ((ctx: unknown) => void) | null;
     onDirectory: ((dir: string) => void) | null;
@@ -25,7 +25,8 @@ const { hostHooks, toastMock, serviceMock } = vi.hoisted(() => {
     getMyBranches: vi.fn().mockResolvedValue([]),
     debugLog: vi.fn().mockResolvedValue(undefined),
   };
-  return { hostHooks, toastMock, serviceMock };
+  const workspaceRefreshMock = vi.fn().mockResolvedValue(null);
+  return { hostHooks, toastMock, serviceMock, workspaceRefreshMock };
 });
 
 // 宿主模块打桩：捕获 onReady/onDirectory 注册，供测试驱动
@@ -61,7 +62,7 @@ vi.mock('../components', () => ({
   createWorkspaceView: () => ({
     dispose: vi.fn(),
     setActive: vi.fn(),
-    refreshNow: vi.fn().mockResolvedValue(null),
+    refreshNow: workspaceRefreshMock,
   }),
   hideContextMenu: vi.fn(),
   showCompareBranchesView: vi.fn(),
@@ -122,6 +123,44 @@ describe('main 底部页签（Kit mountTabs）', () => {
     // 初始 Git 激活
     expect(tabById('git').getAttribute('aria-selected')).toBe('true');
     expect(tabById('console').getAttribute('aria-selected')).toBe('false');
+  });
+
+  it('首次加载检测到改动时落地本地更改视图', async () => {
+    workspaceRefreshMock.mockResolvedValueOnce({
+      currentBranch: 'main',
+      hasCommits: true,
+      upstream: null,
+      remotes: [],
+      ahead: 0,
+      behind: 0,
+      staged: [],
+      unstaged: [{ path: 'a.ts', status: 'modified' }],
+      conflicted: [],
+    });
+    hostHooks.onDirectory?.('/repo');
+    await flush();
+
+    expect(root.querySelector('.gm-workspace-pane')?.hasAttribute('hidden')).toBe(false);
+    expect(root.querySelector('.gm-pane-commits')?.hasAttribute('hidden')).toBe(true);
+  });
+
+  it('首次加载干净工作区时落地所有提交视图', async () => {
+    workspaceRefreshMock.mockResolvedValueOnce({
+      currentBranch: 'main',
+      hasCommits: true,
+      upstream: null,
+      remotes: [],
+      ahead: 0,
+      behind: 0,
+      staged: [],
+      unstaged: [],
+      conflicted: [],
+    });
+    hostHooks.onDirectory?.('/repo');
+    await flush();
+
+    expect(root.querySelector('.gm-workspace-pane')?.hasAttribute('hidden')).toBe(true);
+    expect(root.querySelector('.gm-pane-commits')?.hasAttribute('hidden')).toBe(false);
   });
 
   it('右侧检查器应渲染变更文件/提交详情页签并可切换', async () => {
