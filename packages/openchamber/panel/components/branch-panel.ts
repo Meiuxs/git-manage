@@ -9,7 +9,10 @@ import { getState, setState, subscribeFields, Branch } from '../state';
 import { ServiceClient } from '../service';
 import { getIcon } from '../icons';
 import { t } from '../i18n';
+import type { HostClient } from '@openchamber/sdk';
 import { showContextMenu } from './context-menu';
+import { createWorktreesGroup, type WorktreesGroupHandle } from './worktrees-group';
+import { treeCaret } from './tree-caret';
 import { mountSearchField } from '@openchamber/sdk/ui';
 import type { SearchFieldHandle } from '@openchamber/sdk/ui';
 
@@ -18,6 +21,7 @@ import type { SearchFieldHandle } from '@openchamber/sdk/ui';
  * @param container 挂载容器
  * @param service 服务客户端（右键菜单操作使用）
  * @param directory 当前仓库目录
+ * @param host 宿主客户端（Worktrees 分组的提示使用）
  * @param onBranchSelect 点击分支项回调：由 main 负责拉取该分支提交并设置分支过滤
  * @param onSelectionCleared 点击列表空白区域的取消选中回调（对齐 IntelliJ IDEA：
  *   分支面板存在选中分支 selectedBranch 或分支过滤 logBranch 时点击空白触发，
@@ -28,11 +32,16 @@ export function createBranchPanel(
   container: HTMLElement,
   service: ServiceClient,
   directory: string,
+  host: HostClient,
   onBranchSelect: (branch: Branch) => void,
   onSelectionCleared: () => void
 ): { dispose: () => void; expandAll: () => void; collapseAll: () => void } {
   let disposed = false;
   let listContainer: HTMLElement | null = null;
+  /** 分支分组容器（Worktrees 分组是它的兄弟节点，分支刷新不会清掉工作树） */
+  let groupsHost: HTMLElement | null = null;
+  /** Worktrees 分组句柄 */
+  let worktreesGroup: WorktreesGroupHandle | null = null;
   const expandedGroups = new Set<string>([t('branch.groupHead'), t('branch.groupLocal')]);
   let unsubscribe: (() => void) | null = null;
   /** SDK UI Kit 搜索框 handle（分支搜索）：render 重建前与组件 dispose 时统一释放 */
@@ -87,12 +96,22 @@ export function createBranchPanel(
     });
     container.appendChild(searchContainer);
 
-    // 分支列表
+    // 分支列表：Worktrees 分组固定在顶部，分支分组在其下方独立重绘
     listContainer = html`
       <div class="gm-branch-list"></div>
     `;
+    const worktreesHost = html`
+      <div data-worktrees-host></div>
+    `;
+    groupsHost = html`
+      <div data-branch-groups></div>
+    `;
+    listContainer.append(worktreesHost, groupsHost);
+    worktreesGroup = createWorktreesGroup(worktreesHost, service, directory, host);
 
     listContainer.addEventListener('click', (e) => {
+      // Worktrees 分组自己处理点击（折叠/右键），不能落入下方的空白清除逻辑
+      if ((e.target as HTMLElement).closest('[data-worktrees]')) return;
       // 先处理分支选择（分支项可能嵌套在分组结构内，需优先匹配）
       const branch = findBranchFromEvent(e);
       if (branch) {
@@ -170,6 +189,8 @@ export function createBranchPanel(
     });
 
     listContainer.addEventListener('contextmenu', (e) => {
+      // Worktrees 分组自己处理右键菜单
+      if ((e.target as HTMLElement).closest('[data-worktrees]')) return;
       const branch = findBranchFromEvent(e);
       if (branch) {
         e.preventDefault();
@@ -191,9 +212,9 @@ export function createBranchPanel(
   };
 
   const renderList = () => {
-    if (disposed || !listContainer) return;
+    if (disposed || !groupsHost) return;
     const state = getState();
-    listContainer.innerHTML = '';
+    groupsHost.innerHTML = '';
 
     const filteredBranches = state.branches.filter(branch => {
       // 只显示我的分支：本地与远程分支都按判定结果过滤（远程分支名形如 origin/xxx）
@@ -212,7 +233,7 @@ export function createBranchPanel(
 
     // HEAD(当前分支)：独立分组，点击即把提交列表过滤到当前分支提交
     if (current.length > 0) {
-      listContainer.appendChild(
+      groupsHost.appendChild(
         createGroup(t('branch.groupHead'), current, expandedGroups.has(t('branch.groupHead')))
       );
     }
@@ -221,12 +242,12 @@ export function createBranchPanel(
     if (local.length > 0) {
       const groups = groupBranches(local);
       const localGroup = createCollapsibleGroup(t('branch.groupLocal'), groups);
-      listContainer.appendChild(localGroup);
+      groupsHost.appendChild(localGroup);
     }
 
     // 远程分支
     if (remote.length > 0) {
-      listContainer.appendChild(
+      groupsHost.appendChild(
         createGroup(t('branch.groupRemote'), remote, expandedGroups.has(t('branch.groupRemote')))
       );
     }
@@ -249,6 +270,7 @@ export function createBranchPanel(
         expandedGroups.add(parts[0]);
       }
     }
+    worktreesGroup?.expand();
     console.debug(JSON.stringify({
       prefix: '[branch-panel]',
       event: 'expand_all',
@@ -259,6 +281,9 @@ export function createBranchPanel(
 
   const dispose = () => {
     disposed = true;
+    // 释放 Worktrees 分组的状态订阅与 DOM
+    worktreesGroup?.dispose();
+    worktreesGroup = null;
     // 释放 SDK UI Kit 搜索框 handle，避免节点/监听泄漏
     searchHandle?.dispose();
     searchHandle = null;
@@ -274,6 +299,7 @@ export function createBranchPanel(
   const collapseAll = () => {
     if (disposed) return;
     expandedGroups.clear();
+    worktreesGroup?.collapse();
     console.debug(JSON.stringify({
       prefix: '[branch-panel]',
       event: 'collapse_all',
@@ -322,9 +348,8 @@ export function createBranchPanel(
 
     const groupEl = html`
       <div class="gm-branch-group">
-        <div data-group="${title}" class="gm-branch-group-header">
-          <span class="gm-branch-group-arrow">${isExpanded ? '▼' : '▶'}</span>
-          ${title}
+        <div data-group="${title}" class="gm-branch-group-header" aria-expanded="${isExpanded ? 'true' : 'false'}">
+          ${treeCaret(isExpanded)} ${title}
         </div>
       </div>
     `;
@@ -339,9 +364,8 @@ export function createBranchPanel(
           const folderExpanded = expandedGroups.has(key);
           const folderEl = html`
             <div class="gm-branch-folder">
-              <div data-group="${key}" class="gm-branch-folder-header">
-                <span class="gm-branch-group-arrow">${folderExpanded ? '▼' : '▶'}</span>
-                ${key}
+              <div data-group="${key}" class="gm-branch-folder-header" aria-expanded="${folderExpanded ? 'true' : 'false'}">
+                ${treeCaret(folderExpanded)} ${key}
               </div>
             </div>
           `;
@@ -366,9 +390,8 @@ export function createBranchPanel(
   function createGroup(title: string, branches: Branch[], expanded: boolean): HTMLElement {
     const group = html`
       <div class="gm-branch-group">
-        <div data-group="${title}" class="gm-branch-group-header">
-          <span class="gm-branch-group-arrow">${expanded ? '▼' : '▶'}</span>
-          ${title}
+        <div data-group="${title}" class="gm-branch-group-header" aria-expanded="${expanded ? 'true' : 'false'}">
+          ${treeCaret(expanded)} ${title}
         </div>
       </div>
     `;

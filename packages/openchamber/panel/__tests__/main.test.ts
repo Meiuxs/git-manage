@@ -1,7 +1,7 @@
 /**
  * 主入口底部页签单元测试（SDK UI Kit mountTabs 接线）
- * 覆盖：底部页签渲染 Git/控制台/Worktrees 三项、点击切换 activeId、
- * 点击激活的可折叠页签收起回 Git、底部面板随页签显隐、dispose 释放 handle。
+ * 覆盖：底部页签渲染 Git/控制台两项、点击切换 activeId、
+ * 点击 Git 收起底部面板、底部面板随页签显隐。
  *
  * 说明：main.ts 在模块加载即注册宿主回调并首次渲染，测试通过 mock 宿主/服务
  * 与重型子组件，仅验证底部页签（Kit mountTabs）这一条链路，不触碰业务数据。
@@ -55,7 +55,6 @@ vi.mock('../components', () => ({
   createFileDiffPanel: () => ({ dispose: vi.fn() }),
   createCommitDetailPanel: () => ({ dispose: vi.fn() }),
   createConsolePanel: () => ({ dispose: vi.fn() }),
-  createWorktreesPanel: () => ({ dispose: vi.fn() }),
   createSidebar: () => ({ dispose: vi.fn() }),
   hideContextMenu: vi.fn(),
   showCompareBranchesView: vi.fn(),
@@ -100,15 +99,15 @@ describe('main 底部页签（Kit mountTabs）', () => {
   /** 取底部面板容器 */
   const bottomPanel = () => root.querySelector('[data-bottom-panel]') as HTMLElement;
 
-  it('应渲染 Git/控制台/Worktrees 三个 Kit 页签，初始激活 Git', async () => {
+  it('应渲染 Git/控制台两个 Kit 页签，初始激活 Git', async () => {
     // 驱动目录事件进入 render（目录从 null → /repo）
     hostHooks.onDirectory?.('/repo');
     await flush();
 
     expect(tabsEl()).toBeTruthy();
     const tabs = tabButtons();
-    expect(tabs.map((b) => b.dataset.id)).toEqual(['git', 'console', 'worktrees']);
-    expect(tabs.map((b) => b.textContent)).toEqual(['Git', '控制台', 'Worktrees']);
+    expect(tabs.map((b) => b.dataset.id)).toEqual(['git', 'console']);
+    expect(tabs.map((b) => b.textContent)).toEqual(['Git', '控制台']);
     // 初始 Git 激活
     expect(tabById('git').getAttribute('aria-selected')).toBe('true');
     expect(tabById('console').getAttribute('aria-selected')).toBe('false');
@@ -194,14 +193,9 @@ describe('main 底部页签（Kit mountTabs）', () => {
     expect(tabById('git').getAttribute('aria-selected')).toBe('false');
     expect(bottomPanel().style.display).toBe('block');
 
-    // 切到 Worktrees
-    tabById('worktrees').click();
-    await flush();
-    expect(tabById('worktrees').getAttribute('aria-selected')).toBe('true');
-    expect(bottomPanel().style.display).toBe('block');
   });
 
-  it('点击 Git 页签应收起底部面板（收起入口），控制台/Worktrees 切换均显示', async () => {
+  it('点击 Git 页签应收起底部面板（收起入口）', async () => {
     hostHooks.onDirectory?.('/repo');
     await flush();
 
@@ -211,17 +205,12 @@ describe('main 底部页签（Kit mountTabs）', () => {
     expect(tabById('console').getAttribute('aria-selected')).toBe('true');
     expect(bottomPanel().style.display).toBe('block');
 
-    // 切到 Worktrees 仍显示
-    tabById('worktrees').click();
-    await flush();
-    expect(tabById('worktrees').getAttribute('aria-selected')).toBe('true');
-    expect(bottomPanel().style.display).toBe('block');
-
     // 点击 Git 页签 → 收起底部面板
     tabById('git').click();
     await flush();
     expect(tabById('git').getAttribute('aria-selected')).toBe('true');
-    expect(tabById('worktrees').getAttribute('aria-selected')).toBe('false');
+    expect(tabById('console').getAttribute('aria-selected')).toBe('false');
     expect(bottomPanel().style.display).toBe('none');
   });
+
 });

@@ -1,0 +1,332 @@
+/**
+ * Worktrees 分组单元测试
+ * 覆盖：分组渲染（主工作区/普通/detached/锁定）、空态、加载失败与重试、
+ * 右键菜单（新建/刷新/清理/移除）、移除确认与强制移除、搜索过滤、折叠。
+ */
+
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { createWorktreesGroup } from '../components/worktrees-group';
+import type { ServiceClient } from '../service';
+import { setLocale, t } from '../i18n';
+import { createInitialState, setState } from '../state';
+import type { HostClient } from '@openchamber/sdk';
+
+/** 构造 worktree 数据 */
+function wt(overrides: Partial<{
+  path: string; head: string; branch: string | null; bare: boolean;
+  detached: boolean; locked: string | null; isMain: boolean;
+}> = {}) {
+  return {
+    path: '/repo',
+    head: 'aaaaaaa1111111111111111111111111111111111',
+    branch: 'refs/heads/main',
+    bare: false,
+    detached: false,
+    locked: null,
+    isMain: true,
+    ...overrides,
+  };
+}
+
+/** 等待分组异步加载完成 */
+const flush = () => new Promise(r => setTimeout(r, 0));
+
+describe('worktrees-group', () => {
+  let container: HTMLElement;
+  let dispose: (() => void) | null = null;
+
+  beforeEach(() => {
+    setLocale('zh-CN');
+    setState(s => Object.assign(s, createInitialState()));
+    container = document.createElement('div');
+    document.body.appendChild(container);
+  });
+
+  afterEach(() => {
+    dispose?.();
+    dispose = null;
+    document.body.innerHTML = '';
+    vi.restoreAllMocks();
+  });
+
+  /** 创建分组并登记清理 */
+  function create(service: ServiceClient, host?: HostClient) {
+    const hostClient = host ?? ({ toast: vi.fn().mockResolvedValue(undefined) } as unknown as HostClient);
+    const handle = createWorktreesGroup(container, service, '/repo', hostClient);
+    dispose = handle.dispose;
+    return handle;
+  }
+
+  /** 点击扩展确认对话框的确定按钮（Kit 控件） */
+  function clickConfirmOk(): void {
+    const overlay = document.querySelector('.gm-dialog-overlay') as HTMLElement | null;
+    const ok = overlay?.querySelector('[data-confirm-ok] .oc-sdk-btn') as HTMLElement | null;
+    ok?.click();
+  }
+
+  /** 定位右键菜单条目 */
+  const menuItem = (label: string) => (
+    [...document.querySelectorAll('.gm-dropdown-item')]
+      .find(el => el.textContent === label) as HTMLElement | undefined
+  );
+
+  /** 在元素上触发右键菜单 */
+  const rightClick = (el: HTMLElement) => {
+    el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  };
+
+  /** 关闭当前右键菜单，避免跨用例残留 */
+  function closeMenu(): void {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  }
+
+  it('应该渲染 worktree 列表并标记主工作区', async () => {
+    const service = {
+      listWorktrees: vi.fn().mockResolvedValue([
+        wt(),
+        wt({ path: '/repo-feat', branch: 'refs/heads/feat', isMain: false }),
+      ]),
+    } as unknown as ServiceClient;
+
+    create(service);
+    await flush();
+
+    const rows = container.querySelectorAll('[data-path]');
+    expect(rows.length).toBe(2);
+    expect(rows[0]!.textContent).toContain('main');
+    expect(rows[0]!.textContent).toContain(t('worktree.main'));
+    expect(rows[1]!.textContent).toContain('feat');
+    // 操作入口改为右键菜单，行内不再有按钮
+    expect(container.querySelectorAll('button').length).toBe(0);
+    // 数量徽标
+    expect(container.querySelector('[data-worktree-count]')?.textContent).toBe('(2)');
+  });
+
+  it('detached HEAD 应显示短哈希', async () => {
+    const service = {
+      listWorktrees: vi.fn().mockResolvedValue([
+        wt(),
+        wt({ path: '/repo-d', branch: null, detached: true, isMain: false }),
+      ]),
+    } as unknown as ServiceClient;
+
+    create(service);
+    await flush();
+
+    const rows = container.querySelectorAll('[data-path]');
+    expect(rows[1]!.textContent).toContain('detached aaaaaaa');
+  });
+
+  it('锁定的 worktree 应显示锁标记', async () => {
+    const service = {
+      listWorktrees: vi.fn().mockResolvedValue([
+        wt({ path: '/repo-l', branch: 'refs/heads/l', isMain: false, locked: '正在使用' }),
+      ]),
+    } as unknown as ServiceClient;
+
+    create(service);
+    await flush();
+
+    expect(container.textContent).toContain('🔒 正在使用');
+  });
+
+  it('没有 worktree 时应显示空态与新建入口', async () => {
+    const service = { listWorktrees: vi.fn().mockResolvedValue([]) } as unknown as ServiceClient;
+
+    create(service);
+    await flush();
+
+    expect(container.textContent).toContain(t('worktree.empty'));
+    expect(container.querySelector('[data-worktree-add]')).toBeTruthy();
+  });
+
+  it('加载失败时应显示错误提示并可重试', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const listWorktrees = vi.fn()
+      .mockRejectedValueOnce(new Error('失败'))
+      .mockResolvedValueOnce([wt()]);
+    const service = { listWorktrees } as unknown as ServiceClient;
+
+    create(service);
+    await flush();
+    expect(container.textContent).toContain(t('worktree.loadFailed'));
+
+    // 右键图标被移除后，失败态必须保留一个可点的重试入口
+    (container.querySelector('[data-worktree-retry]') as HTMLElement).click();
+    await flush();
+    expect(listWorktrees).toHaveBeenCalledTimes(2);
+    expect(container.querySelectorAll('[data-path]').length).toBe(1);
+  });
+
+  it('分组头右键应打开操作菜单，移除项在主工作区上置灰', async () => {
+    const service = {
+      listWorktrees: vi.fn().mockResolvedValue([wt()]),
+    } as unknown as ServiceClient;
+
+    create(service);
+    await flush();
+
+    rightClick(container.querySelector('[data-worktree-header]') as HTMLElement);
+
+    expect(menuItem(t('worktree.add'))).toBeTruthy();
+    expect(menuItem(t('worktree.refresh'))).toBeTruthy();
+    expect(menuItem(t('worktree.prune'))).toBeTruthy();
+    const remove = menuItem(t('worktree.remove'))!;
+    expect(remove.dataset.disabled).toBe('true');
+    expect(remove.classList.contains('gm-dropdown-item-danger')).toBe(true);
+    closeMenu();
+  });
+
+  it('点击移除并确认后应调用 removeWorktree 并刷新', async () => {
+    const listWorktrees = vi.fn().mockResolvedValue([
+      wt(),
+      wt({ path: '/repo-x', branch: 'refs/heads/x', isMain: false }),
+    ]);
+    const removeWorktree = vi.fn().mockResolvedValue({ success: true });
+    const service = { listWorktrees, removeWorktree } as unknown as ServiceClient;
+
+    create(service);
+    await flush();
+
+    const rows = container.querySelectorAll('[data-path]');
+    rightClick(rows[1] as HTMLElement);
+    const remove = menuItem(t('worktree.remove'))!;
+    expect(remove.dataset.disabled).toBeUndefined();
+    remove.click();
+    await flush();
+
+    // 沙箱中不可用原生 confirm，改用扩展自身对话框（确定按钮为 Kit 控件）
+    expect(document.querySelector('[data-confirm-ok] .oc-sdk-btn')).toBeTruthy();
+    clickConfirmOk();
+    await flush();
+
+    expect(removeWorktree).toHaveBeenCalledWith('/repo', '/repo-x', false);
+    expect(listWorktrees.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  it('存在未提交改动时应询问是否强制移除', async () => {
+    const removeWorktree = vi.fn()
+      .mockRejectedValueOnce(new Error('contains modified or untracked files'))
+      .mockResolvedValueOnce({ success: true });
+    const service = {
+      listWorktrees: vi.fn().mockResolvedValue([
+        wt(),
+        wt({ path: '/repo-y', branch: 'refs/heads/y', isMain: false }),
+      ]),
+      removeWorktree,
+    } as unknown as ServiceClient;
+
+    create(service);
+    await flush();
+
+    rightClick(container.querySelectorAll('[data-path]')[1] as HTMLElement);
+    menuItem(t('worktree.remove'))!.click();
+    await flush();
+    // 首次确认
+    clickConfirmOk();
+    await flush();
+    // 第二次为强制移除确认
+    clickConfirmOk();
+    await flush();
+
+    expect(removeWorktree).toHaveBeenLastCalledWith('/repo', '/repo-y', true);
+  });
+
+  it('右键清理应调用 pruneWorktrees', async () => {
+    const pruneWorktrees = vi.fn().mockResolvedValue({ success: true });
+    const toast = vi.fn().mockResolvedValue(undefined);
+    const service = {
+      listWorktrees: vi.fn().mockResolvedValue([wt()]),
+      pruneWorktrees,
+    } as unknown as ServiceClient;
+
+    create(service, { toast } as unknown as HostClient);
+    await flush();
+
+    rightClick(container.querySelector('[data-worktree-header]') as HTMLElement);
+    menuItem(t('worktree.prune'))!.click();
+    await flush();
+
+    expect(pruneWorktrees).toHaveBeenCalledWith('/repo');
+    // 无失效项时也要给出明确反馈
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'success',
+      message: t('worktree.pruneNothing'),
+    }));
+  });
+
+  it('右键刷新应重新拉取并提示已刷新', async () => {
+    const listWorktrees = vi.fn().mockResolvedValue([wt()]);
+    const toast = vi.fn().mockResolvedValue(undefined);
+    const service = { listWorktrees } as unknown as ServiceClient;
+
+    create(service, { toast } as unknown as HostClient);
+    await flush();
+    const callsBefore = listWorktrees.mock.calls.length;
+
+    rightClick(container.querySelector('[data-worktree-header]') as HTMLElement);
+    menuItem(t('worktree.refresh'))!.click();
+    await flush();
+
+    expect(listWorktrees.mock.calls.length).toBeGreaterThan(callsBefore);
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'success',
+      message: t('worktree.refreshed'),
+    }));
+  });
+
+  it('分支搜索词应过滤工作树（分支名或路径）', async () => {
+    const service = {
+      listWorktrees: vi.fn().mockResolvedValue([
+        wt(),
+        wt({ path: '/repo-feat', branch: 'refs/heads/feat', isMain: false }),
+      ]),
+    } as unknown as ServiceClient;
+
+    create(service);
+    await flush();
+    const rows = () => container.querySelectorAll('[data-path]');
+    expect(rows().length).toBe(2);
+
+    setState(s => { s.branchFilter = 'feat'; });
+    expect(rows().length).toBe(1);
+    expect((rows()[0] as HTMLElement).textContent).toContain('feat');
+
+    // 路径也参与匹配
+    setState(s => { s.branchFilter = 'repo'; });
+    expect(rows().length).toBe(2);
+  });
+
+  it('点击分组头应折叠/展开并同步 aria-expanded', async () => {
+    const service = {
+      listWorktrees: vi.fn().mockResolvedValue([wt()]),
+    } as unknown as ServiceClient;
+
+    create(service);
+    await flush();
+
+    const header = container.querySelector('[data-worktree-header]') as HTMLElement;
+    const list = container.querySelector('[data-worktree-list]') as HTMLElement;
+    expect(header.getAttribute('aria-expanded')).toBe('true');
+
+    header.click();
+    expect(header.getAttribute('aria-expanded')).toBe('false');
+    expect(list.hidden).toBe(true);
+    expect(header.querySelector('.gm-tree-caret')?.classList.contains('gm-tree-caret-open')).toBe(false);
+
+    header.click();
+    expect(header.getAttribute('aria-expanded')).toBe('true');
+    expect(list.hidden).toBe(false);
+  });
+
+  it('dispose 应清空容器且后续加载不再渲染', async () => {
+    const service = { listWorktrees: vi.fn().mockResolvedValue([wt()]) } as unknown as ServiceClient;
+
+    create(service);
+    await flush();
+    dispose?.();
+    dispose = null;
+
+    expect(container.innerHTML).toBe('');
+  });
+});

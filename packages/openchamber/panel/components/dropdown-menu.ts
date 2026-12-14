@@ -24,6 +24,8 @@ export interface DropdownMenuItem {
   checked?: boolean;
   /** 置灰不可点 */
   disabled?: boolean;
+  /** 危险操作（删除/移除等），用错误色标记 */
+  danger?: boolean;
 }
 
 /** 已打开的下拉菜单实例（携带清理所需的全部引用） */
@@ -113,6 +115,7 @@ function createRow(item: DropdownMenuItem): HTMLElement {
   row.className = item.disabled
     ? 'gm-dropdown-row gm-dropdown-item gm-dropdown-item-disabled'
     : 'gm-dropdown-row gm-dropdown-item';
+  if (item.danger) row.classList.add('gm-dropdown-item-danger');
   if (item.disabled) row.dataset.disabled = 'true';
 
   const check = document.createElement('span');

@@ -5,13 +5,13 @@
  * 布局:
  * ┌──────────┬───────────────────────────┬──────────────────┐
  * │          │ [Toolbar: search + filters]│                  │
- * │ Branch   │ +-------------------------+│  Commit Detail   │
- * │ Panel    | |  Commit List            || (info + files)  │
- * │ (220px)  | |  (graph + msg + branch  ||                  │
- * │          | |   + time + author)      ||                  │
+ * │ Worktrees│ +-------------------------+│  Commit Detail   │
+ * │ +Branch  | |  Commit List            || (info + files)  │
+ * │ Panel    | |  (graph + msg + branch  ||                  │
+ * │ (220px)  | |   + time + author)      ||                  │
  * │          | +-------------------------+│                  │
  * └──────────┴───────────────────────────┴──────────────────┘
- * │ Git | 控制台 | Worktrees ×                               │
+ * │ Git | 控制台                                           │
  * └──────────────────────────────────────────────────────────┘
  */
 
@@ -31,7 +31,6 @@ import {
   createFileDiffPanel,
   createCommitDetailPanel,
   createConsolePanel,
-  createWorktreesPanel,
   createSidebar,
   hideContextMenu,
   showCompareBranchesView,
@@ -53,7 +52,7 @@ let disposables: Array<{ dispose: () => void }> = [];
  * 若存在 render 内的局部变量里，重建后会丢失、回退到 Git 页签，
  * 表现为「点了页签又跳回去、像没反应」。
  */
-let activeBottomTab: 'git' | 'console' | 'worktrees' = 'git';
+let activeBottomTab: 'git' | 'console' = 'git';
 /** 右侧检查器页签：变更文件 / 提交详情（本次会话内记忆） */
 let activeDetailTab: 'changes' | 'details' = 'changes';
 /** 右侧详情栏宽度（拖动后本次会话内保持；null 表示使用 CSS 自适应宽度） */
@@ -217,6 +216,7 @@ async function render(): Promise<void> {
       branchPanel,
       service,
       getDir(),
+      host,
       (branch) => {
         console.debug(JSON.stringify({ prefix: '[main]', event: 'on_branch_select_cb', branchName: branch.name }));
         loadCommitsForBranch(branch.name);
@@ -484,7 +484,7 @@ async function render(): Promise<void> {
     root.appendChild(mainLayout);
 
     // 底部区域：可折叠的面板容器 + Tab 栏
-    // 三个页签共用同一容器，切换时重建对应面板
+    // 两个页签共用同一容器，切换时重建对应面板
     const bottomPanel = html`
       <div data-bottom-panel class="gm-bottom-panel"></div>
     `;
@@ -497,12 +497,12 @@ async function render(): Promise<void> {
     /**
      * 切换到指定页签
      * 由 Kit mountTabs 的 onChange 驱动（activeId + onChange）。
-     * Git 页签为收起入口：切到 Git 即隐藏底部面板；控制台/Worktrees 显示对应面板。
+     * Git 页签为收起入口：切到 Git 即隐藏底部面板；控制台显示对应面板。
      * 注：旧自绘页签支持“再次点击已激活页签收起”，Kit mountTabs 对激活页签点击
      * 不触发 onChange，故该快捷收起不再保留，收起统一通过点击 Git 页签完成。
      * @param tab 页签名
      */
-    const switchTab = (tab: 'git' | 'console' | 'worktrees'): void => {
+    const switchTab = (tab: 'git' | 'console'): void => {
       activeTab = tab;
       // 写回模块级，重建后仍停留在同一页签
       activeBottomTab = activeTab;
@@ -512,26 +512,22 @@ async function render(): Promise<void> {
 
       if (activeTab === 'git') {
         bottomPanel.style.display = 'none';
-      } else if (activeTab === 'console') {
-        bottomPanel.style.display = 'block';
-        bottomHandle = createConsolePanel(bottomPanel, service, getDir());
       } else {
         bottomPanel.style.display = 'block';
-        bottomHandle = createWorktreesPanel(bottomPanel, service, getDir(), host);
+        bottomHandle = createConsolePanel(bottomPanel, service, getDir());
       }
       // 由 activeId 驱动 Kit 页签激活态（替代旧的 class 切换）
       tabsHandle?.update({ activeId: activeTab });
     };
 
-    // Tab 栏：底部三个页签改用 SDK UI Kit mountTabs（activeId + onChange 驱动）
+    // Tab 栏：底部两个页签改用 SDK UI Kit mountTabs（activeId + onChange 驱动）
     const tabsHandle: TabsHandle = mountTabs(root, {
       items: [
         { id: 'git', label: 'Git' },
         { id: 'console', label: t('main.tabConsole') },
-        { id: 'worktrees', label: 'Worktrees' },
       ],
       activeId: activeTab,
-      onChange: (id) => { switchTab(id as 'git' | 'console' | 'worktrees'); },
+      onChange: (id) => { switchTab(id as 'git' | 'console'); },
     });
     disposables.push(tabsHandle);
 
