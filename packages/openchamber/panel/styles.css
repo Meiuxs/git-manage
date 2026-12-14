@@ -1107,6 +1107,33 @@ body.gm-resizing-v {
   font-size: inherit;
 }
 
+/* 预览头部右侧操作组：布局 / 换行 / 放大 */
+.gm-file-diff-preview-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+/* 并排 / 统一布局切换 */
+.gm-diff-layout-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.gm-diff-layout-btn {
+  height: 24px;
+}
+
+/* 大窗口工具栏里的分隔线 */
+.gm-filediff-toolbar-divider {
+  flex-shrink: 0;
+  width: 1px;
+  height: 16px;
+  background: var(--gm-hairline);
+}
+
 .gm-file-diff-wrap {
   flex-shrink: 0;
   height: 24px;
@@ -1209,6 +1236,150 @@ body.gm-resizing-v {
   flex: 1 1 auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* ============ 并排差异（GitLab 风格） ============ */
+
+/**
+ * 四列网格：左行号 / 旧内容 / 右行号 / 新内容。
+ * 行使用 display: contents 参与网格，单元格天然按行对齐。
+ * 默认不折行（单元格内横向滚动），开启「自动换行」后折行。
+ */
+.gm-split-diff {
+  display: grid;
+  /* 不折行时列宽按内容取 max-content，轨道溢出容器形成横向滚动；
+     容器自身必须保持 100% 宽（不能 max-content），否则元素与内容等宽，
+     scrollWidth == clientWidth，overflow:auto 没有可滚动区间，长行会被父级裁掉 */
+  grid-template-columns: 44px minmax(max-content, 1fr) 44px minmax(max-content, 1fr);
+  width: 100%;
+  align-content: start;
+  align-items: stretch;
+  min-width: 100%;
+  font-family: var(--gm-mono);
+  font-size: var(--gm-text-sm);
+  line-height: 1.55;
+}
+
+/* 旧/新版本表头：左右标签直接占用两半网格并吸顶，分界与内容一致 */
+.gm-split-head {
+  display: contents;
+}
+
+.gm-split-head-side {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  min-width: 0;
+  padding: 3px 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: var(--gm-muted-surface);
+  box-shadow: inset 0 -0.5px 0 var(--gm-hairline);
+  color: var(--gm-muted);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-xs);
+}
+
+/* 左标签覆盖左行号+左内容，右标签覆盖右行号+右内容 */
+.gm-split-head-left {
+  grid-column: 1 / 3;
+}
+
+.gm-split-head-right {
+  grid-column: 3 / 5;
+  border-left: 1px solid var(--gm-hairline);
+}
+
+.gm-split-row {
+  display: contents;
+}
+
+.gm-split-num,
+.gm-split-content {
+  min-width: 0;
+}
+
+.gm-split-num {
+  padding: 0 6px;
+  text-align: right;
+  color: var(--gm-subtle);
+  user-select: none;
+  white-space: nowrap;
+}
+
+.gm-split-content {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 0 10px 0 2px;
+  white-space: pre;
+}
+
+/* 自动换行在并排视图同样生效；分支比较对话框没有换行开关，并排时固定折行 */
+.gm-file-diff-content.gm-wrap-lines.gm-split-diff,
+.gm-compare-file-content.gm-split-diff {
+  grid-template-columns: 44px minmax(0, 1fr) 44px minmax(0, 1fr);
+  width: auto;
+}
+
+.gm-file-diff-content.gm-wrap-lines .gm-split-content,
+.gm-compare-file-content .gm-split-content {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.gm-split-num-right,
+.gm-split-content-right {
+  border-left: 1px solid var(--gm-hairline);
+}
+
+.gm-split-prefix {
+  flex: 0 0 12px;
+  text-align: center;
+  color: var(--gm-subtle);
+  user-select: none;
+}
+
+.gm-split-code {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 单元格底色，与统一视图的增删行保持一致 */
+.gm-split-cell-context {
+  background: var(--gm-bg);
+}
+
+.gm-split-cell-add {
+  background: color-mix(in srgb, var(--gm-success) 12%, var(--gm-bg));
+}
+
+.gm-split-cell-delete {
+  background: color-mix(in srgb, var(--gm-error) 12%, var(--gm-bg));
+}
+
+/* 单侧缺失：用低对比底色表示该侧没有对应行 */
+.gm-split-cell-empty {
+  background: var(--gm-muted-surface);
+}
+
+/* 行内差异片段 */
+.gm-split-word {
+  border-radius: 2px;
+}
+
+.gm-split-word-add {
+  background: color-mix(in srgb, var(--gm-success) 30%, transparent);
+}
+
+.gm-split-word-delete {
+  background: color-mix(in srgb, var(--gm-error) 30%, transparent);
+}
+
+/* 折叠入口横跨两列 */
+.gm-split-gap-row {
+  grid-column: 1 / -1;
 }
 
 /* 空态文本 */
@@ -1426,10 +1597,54 @@ body.gm-resizing-v {
 /* 左右分栏 */
 .gm-compare-columns {
   width: 56%;
+  flex: 0 0 auto;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   border-right: 1px solid var(--gm-hairline);
+}
+
+/* 左右分栏拖动条 */
+.gm-compare-resizer {
+  position: relative;
+  flex: 0 0 7px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.gm-compare-resizer::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 1px;
+  background: var(--gm-hairline);
+  transition: background-color 120ms ease-out;
+}
+
+.gm-compare-resizer:hover::before,
+.gm-compare-resizer:focus-visible::before {
+  background: var(--gm-focus);
+}
+
+/* 右侧详情容器：占满剩余宽度，避免内容把右栏撑成不可控宽度 */
+.gm-compare-detail-container {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* 详情面板 */
+.gm-compare-detail {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px;
+  font-size: var(--gm-text-sm);
 }
 
 /* 区域标题栏 */
@@ -1550,6 +1765,11 @@ body.gm-resizing-v {
   border-radius: var(--gm-radius);
 }
 
+.gm-compare-file-row:focus-visible {
+  outline: 2px solid var(--gm-focus);
+  outline-offset: -2px;
+}
+
 /* 折叠箭头 */
 .gm-compare-caret {
   color: var(--gm-muted);
@@ -1588,12 +1808,23 @@ body.gm-resizing-v {
   box-shadow: var(--gm-edge);
   border-radius: var(--gm-radius);
   margin: 2px 0 6px 14px;
+  width: calc(100% - 14px);
+  box-sizing: border-box;
   overflow-x: auto;
 }
 
 /* 文件展开区选中 */
 .gm-compare-file-content-active {
   display: block;
+}
+
+/* 并排布局时展开区使用四列网格（覆盖上面的 block） */
+.gm-compare-file-content-active.gm-split-diff {
+  display: grid;
+  font-size: var(--gm-text-xs);
+  /* 覆盖 .gm-split-diff 的 min-width: 100%：展开区有 14px 左缩进，
+     否则会撑出父容器导致详情区出现水平滚动条 */
+  min-width: 0;
 }
 
 /* 无差异文本 */
@@ -2445,14 +2676,39 @@ body.gm-resizing-v {
   box-shadow: inset -0.5px 0 0 var(--gm-hairline);
 }
 
-/* C 区域：右侧详情面板（300px） */
+/* C 区域：右侧详情面板（自适应宽度，可拖动） */
 .gm-pane-detail {
+  flex: 0 0 auto;
   width: clamp(320px, 24vw, 480px);
   min-width: 280px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   background: var(--gm-muted-surface);
+}
+
+/* 详情栏与提交列表之间的拖动条 */
+.gm-detail-resizer {
+  position: relative;
+  flex: 0 0 7px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.gm-detail-resizer::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 1px;
+  background: var(--gm-hairline);
+  transition: background-color 120ms ease-out;
+}
+
+.gm-detail-resizer:hover::before,
+.gm-detail-resizer:focus-visible::before {
+  background: var(--gm-focus);
 }
 
 /* C1：变更文件 */

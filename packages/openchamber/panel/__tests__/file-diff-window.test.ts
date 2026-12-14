@@ -51,8 +51,28 @@ describe('file-diff-window', () => {
     expect(overlay.querySelector('[data-dir-path="src"]')).toBeTruthy();
     expect(overlay.querySelectorAll('[data-path]')).toHaveLength(3);
     expect(overlay.querySelector('[data-role="preview-path"]')?.textContent).toBe('src/app.ts');
-    expect(overlay.querySelectorAll('.gm-diff-line')).toHaveLength(2);
+    // 大窗口默认并排：上下文行 + 新增行各占一行，旧/新两列同时渲染
+    expect(overlay.querySelector('[data-role="content"]')?.classList.contains('gm-split-diff')).toBe(true);
+    expect(overlay.querySelectorAll('.gm-split-row')).toHaveLength(2);
+    expect(overlay.querySelector('.gm-split-head')?.textContent).toContain('原始');
     expect(handle).toBeTruthy();
+  });
+
+  it('布局切换在并排与统一视图之间切换', () => {
+    openWindow();
+    const overlay = document.getElementById('git-file-diff-window')!;
+    const content = overlay.querySelector('[data-role="content"]') as HTMLElement;
+
+    expect(content.classList.contains('gm-split-diff')).toBe(true);
+    expect(overlay.querySelectorAll('.gm-split-row')).toHaveLength(2);
+
+    (overlay.querySelector('[data-layout="unified"]') as HTMLElement).click();
+    expect(content.classList.contains('gm-split-diff')).toBe(false);
+    expect(overlay.querySelectorAll('.gm-diff-line')).toHaveLength(2);
+
+    (overlay.querySelector('[data-layout="split"]') as HTMLElement).click();
+    expect(content.classList.contains('gm-split-diff')).toBe(true);
+    expect(overlay.querySelectorAll('.gm-split-row')).toHaveLength(2);
   });
 
   it('点击文件更新预览；过滤框按路径筛选；可切换列表视图', () => {
@@ -82,10 +102,30 @@ describe('file-diff-window', () => {
 
     wrap.click();
     expect(content.classList.contains('gm-wrap-lines')).toBe(true);
+    expect(content.classList.contains('gm-split-diff')).toBe(true);
     expect(wrap.getAttribute('aria-pressed')).toBe('true');
 
     wrap.click();
     expect(content.classList.contains('gm-wrap-lines')).toBe(false);
+    expect(content.classList.contains('gm-split-diff')).toBe(true);
+  });
+
+  it('侧栏分隔条支持键盘调整并同步 aria-valuenow', () => {
+    openWindow();
+    const overlay = document.getElementById('git-file-diff-window')!;
+    const side = overlay.querySelector('.gm-filediff-side') as HTMLElement;
+    const resizer = overlay.querySelector('.gm-filediff-side-resizer') as HTMLElement;
+
+    expect(side.style.width).toBe('320px');
+    expect(resizer.getAttribute('aria-valuenow')).toBe('320');
+
+    resizer.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    expect(side.style.width).toBe('336px');
+    expect(resizer.getAttribute('aria-valuenow')).toBe('336');
+
+    resizer.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    expect(side.style.width).toBe('320px');
+    expect(resizer.getAttribute('aria-valuenow')).toBe('320');
   });
 
   it('右键文件回调携带选中函数，关闭按钮与 Escape 都能关闭', () => {

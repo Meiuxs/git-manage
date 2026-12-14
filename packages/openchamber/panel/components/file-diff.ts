@@ -2,7 +2,7 @@
  * 文件差异组件 - IntelliJ 风格
  *
  * 右侧检查器的「变更文件」页签：
- * - 文件列表支持树状/扁平两种视图（本次会话内记忆）
+ * - 文件列表支持树状/扁平两种视图（本面板实例内记忆）
  * - 点击文件在下方内联预览差异，可拖动分隔条调整高度
  * - 右键文件打开真实可用的 Git 操作菜单
  * - ⤢ 打开大窗口，在同一棵文件树上浏览全部差异（空间不足时的入口）
@@ -14,18 +14,21 @@ import { ServiceClient } from '../service';
 import { showFileContextMenu } from './file-context-menu';
 import { showFileDiffWindow } from './file-diff-window';
 import { t } from '../i18n';
-import { renderDiffLines } from './diff-lines';
+import { renderDiffLines, type DiffLayout } from './diff-lines';
+import {
+  createDiffLayoutToggle,
+  defaultDiffLayout,
+  type DiffLayoutToggleHandle,
+} from './diff-layout-toggle';
 import { createFileDiffRow } from './file-row';
 import { renderFileTree } from './file-tree';
+import { getStatusClass, getStatusLabel } from './file-status';
+import { bindResizer, type ResizerHandle } from './resizer';
 
-/** 变更文件列表默认占差异区的比例（拖动分隔条后保持本次会话内生效） */
+/** 变更文件列表默认占差异区的比例 */
 const DEFAULT_LIST_RATIO = 0.34;
-let listRatio = DEFAULT_LIST_RATIO;
-/** 差异行是否自动换行（长行不再被横向截断） */
-let wrapLines = false;
-/** 文件列表视图：树状（默认）/ 扁平，本次会话内记忆 */
+/** 文件列表视图：树状（默认）/ 扁平 */
 type FileListView = 'tree' | 'flat';
-let listView: FileListView = 'tree';
 
 export function createFileDiffPanel(
   container: HTMLElement,
@@ -33,6 +36,22 @@ export function createFileDiffPanel(
   directory: string
 ): { dispose: () => void } {
   let disposed = false;
+  /** 列表占差异区的比例（本面板实例内保持） */
+  let listRatio = DEFAULT_LIST_RATIO;
+  /** 差异行是否自动换行（长行不再被横向截断） */
+  let wrapLines = false;
+  /** 差异布局：并排（默认）/ 统一；侧栏过窄时默认统一（宽度未知时保持并排） */
+  let diffLayout: DiffLayout = container.clientWidth > 0
+    ? defaultDiffLayout(container.clientWidth)
+    : 'split';
+  /** 用户手动切换过布局后，不再随窗口宽度自动调整 */
+  let layoutPinned = false;
+  /** 文件列表视图：树状（默认）/ 扁平 */
+  let listView: FileListView = 'tree';
+  /** 分隔条句柄（dispose 时释放） */
+  let resizerHandle: ResizerHandle | null = null;
+  /** 当前预览的布局按钮句柄（自动切换时同步 aria-pressed） */
+  let layoutToggleHandle: DiffLayoutToggleHandle | null = null;
   let listContainer: HTMLElement | null = null;
   let previewContainer: HTMLElement | null = null;
   let selectedPath: string | null = null;
@@ -50,53 +69,6 @@ export function createFileDiffPanel(
   const setListRatio = (next: number): void => {
     listRatio = Math.min(0.7, Math.max(0.15, next));
     applyListRatio();
-  };
-
-  /**
-   * 列表/差异分隔条：拖动调整高度，双击复位；
-   * 键盘 ↑/↓ 每次 4%，Home 回到默认比例。
-   */
-  const bindResizer = (split: HTMLElement, handle: HTMLElement): void => {
-    let dragging = false;
-    let startRatio = listRatio;
-    let startY = 0;
-    let height = 1;
-
-    handle.addEventListener('pointerdown', (event) => {
-      if (event.button !== 0) return;
-      event.preventDefault();
-      dragging = true;
-      startRatio = listRatio;
-      startY = event.clientY;
-      height = split.getBoundingClientRect().height || 1;
-      handle.setPointerCapture?.(event.pointerId);
-      document.body.classList.add('gm-resizing-v');
-    });
-    handle.addEventListener('pointermove', (event) => {
-      if (!dragging) return;
-      setListRatio(startRatio + (event.clientY - startY) / height);
-    });
-    const stop = (event: PointerEvent): void => {
-      if (!dragging) return;
-      dragging = false;
-      handle.releasePointerCapture?.(event.pointerId);
-      document.body.classList.remove('gm-resizing-v');
-    };
-    handle.addEventListener('pointerup', stop);
-    handle.addEventListener('pointercancel', stop);
-    handle.addEventListener('dblclick', () => setListRatio(DEFAULT_LIST_RATIO));
-    handle.addEventListener('keydown', (event) => {
-      if (event.key === 'ArrowUp') {
-        event.preventDefault();
-        setListRatio(listRatio - 0.04);
-      } else if (event.key === 'ArrowDown') {
-        event.preventDefault();
-        setListRatio(listRatio + 0.04);
-      } else if (event.key === 'Home') {
-        event.preventDefault();
-        setListRatio(DEFAULT_LIST_RATIO);
-      }
-    });
   };
 
   const findPathFromEvent = (e: Event): string | null => {
@@ -171,19 +143,39 @@ export function createFileDiffPanel(
     `;
 
     const pathLabel = diff.oldPath ? `${diff.oldPath} → ${diff.path}` : diff.path;
+    const statusLabel = getStatusLabel(diff);
+    const statusClass = getStatusClass(statusLabel);
+    const layoutToggle = createDiffLayoutToggle(diffLayout, (next) => {
+      diffLayout = next;
+      layoutPinned = true;
+      console.debug(JSON.stringify({ prefix: '[file-diff]', event: 'layout_toggle', layout: diffLayout }));
+      // 只重绘差异内容，不重建标题栏：保留布局按钮焦点与滚动位置
+      if (diff.lines && diff.lines.length > 0) {
+        const scrollTop = diffContent.scrollTop;
+        const scrollLeft = diffContent.scrollLeft;
+        renderDiffLines(diffContent, diff.lines, { layout: diffLayout });
+        diffContent.scrollTop = scrollTop;
+        diffContent.scrollLeft = scrollLeft;
+      }
+    });
+    layoutToggleHandle = layoutToggle;
     const title = html`
       <div class="gm-file-diff-preview-title">
+        <span class="gm-file-diff-status ${statusClass}" title="${statusLabel}">${statusLabel}</span>
         <span class="gm-file-diff-preview-path" title="${pathLabel}">${pathLabel}</span>
         <span class="gm-file-diff-preview-stats" aria-hidden="true">
           <span class="gm-file-diff-additions">+${diff.additions}</span>
           <span class="gm-file-diff-deletions">-${diff.deletions}</span>
         </span>
-        <button type="button" class="gm-file-diff-expand" data-action="expand"
-          aria-label="${t('file.expand')}" title="${t('file.expand')}">⤢</button>
-        <button type="button" class="gm-file-diff-wrap" data-action="wrap"
-          aria-pressed="${wrapLines ? 'true' : 'false'}" title="${t('file.wrapLines')}">
-          ${t('file.wrapLines')}
-        </button>
+        <span class="gm-file-diff-preview-actions">
+          ${layoutToggle.element}
+          <button type="button" class="gm-file-diff-wrap" data-action="wrap"
+            aria-pressed="${wrapLines ? 'true' : 'false'}" title="${t('file.wrapLines')}">
+            ${t('file.wrapLines')}
+          </button>
+          <button type="button" class="gm-file-diff-expand" data-action="expand"
+            aria-label="${t('file.expand')}" title="${t('file.expand')}">⤢</button>
+        </span>
       </div>
     `;
     title.querySelector('[data-action="expand"]')?.addEventListener('click', (event) => {
@@ -200,12 +192,32 @@ export function createFileDiffPanel(
     previewContainer.appendChild(title);
 
     if (diff.lines && diff.lines.length > 0) {
-      renderDiffLines(diffContent, diff.lines);
+      renderDiffLines(diffContent, diff.lines, { layout: diffLayout });
     } else {
       diffContent.innerHTML = `<div class="gm-file-diff-empty-inline">${t('file.noDiff')}</div>`;
     }
 
     previewContainer.appendChild(diffContent);
+  };
+
+  /**
+   * 只重绘当前预览的差异内容，保留滚动位置
+   *
+   * 自动布局切换（窗口/侧栏宽度变化）走这里，避免重建标题栏导致焦点丢失。
+   */
+  const rerenderPreviewContent = (diff: FileDiff): void => {
+    const content = previewContainer?.querySelector<HTMLElement>('.gm-file-diff-content');
+    if (!content) {
+      renderPreview(diff);
+      return;
+    }
+    const scrollTop = content.scrollTop;
+    const scrollLeft = content.scrollLeft;
+    if (diff.lines && diff.lines.length > 0) {
+      renderDiffLines(content, diff.lines, { layout: diffLayout });
+    }
+    content.scrollTop = scrollTop;
+    content.scrollLeft = scrollLeft;
   };
 
   /** 打开文件右键菜单（传入当前提交上下文与内联选中回调） */
@@ -355,7 +367,24 @@ export function createFileDiffPanel(
       <div class="gm-file-diff-resizer" role="separator" aria-orientation="horizontal"
         tabindex="0" aria-label="${t('file.resizeList')}" title="${t('file.resizeList')}"></div>
     `;
-    bindResizer(splitArea, resizer);
+    let resizeStartRatio = listRatio;
+    resizerHandle?.dispose();
+    resizerHandle = bindResizer(resizer, {
+      axis: 'y',
+      activeClass: 'gm-resizing-v',
+      min: 15,
+      max: 70,
+      getValue: () => listRatio * 100,
+      keyStep: () => (splitArea.getBoundingClientRect().height || 1) * 0.04,
+      onStart: () => {
+        resizeStartRatio = listRatio;
+      },
+      onDrag: (delta) => {
+        const height = splitArea.getBoundingClientRect().height || 1;
+        setListRatio(resizeStartRatio + delta / height);
+      },
+      onReset: () => setListRatio(DEFAULT_LIST_RATIO),
+    });
     splitArea.appendChild(resizer);
 
     // 差异预览
@@ -445,8 +474,35 @@ export function createFileDiffPanel(
     }
   };
 
+  /**
+   * 窗口宽度变化时自动切换默认布局
+   * 用户手动选过布局（layoutPinned）后不再干预。
+   */
+  const onWindowResize = (): void => {
+    if (layoutPinned) return;
+    // 隐藏页签里 clientWidth 为 0，此时保持当前布局，等 ResizeObserver 在可见后纠正
+    if (container.clientWidth <= 0) return;
+    const next = defaultDiffLayout(container.clientWidth);
+    if (next === diffLayout) return;
+    diffLayout = next;
+    layoutToggleHandle?.update(next);
+    const diff = selectedPath ? getState().diffs.find(item => item.path === selectedPath) ?? null : null;
+    if (diff) rerenderPreviewContent(diff);
+  };
+  window.addEventListener('resize', onWindowResize);
+  // 侧栏宽度也可能因详情栏拖动而改变，能观测时一并响应
+  const resizeObserver = typeof ResizeObserver === 'function'
+    ? new ResizeObserver(() => onWindowResize())
+    : null;
+  resizeObserver?.observe(container);
+
   const dispose = () => {
     disposed = true;
+    window.removeEventListener('resize', onWindowResize);
+    resizeObserver?.disconnect();
+    resizerHandle?.dispose();
+    resizerHandle = null;
+    document.body.classList.remove('gm-resizing-v');
     if (unsubscribe) {
       unsubscribe();
       unsubscribe = null;

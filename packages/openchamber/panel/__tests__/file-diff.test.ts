@@ -217,8 +217,11 @@ describe('file-diff', () => {
       const preview = getPreviewContainer(container);
       expect(preview.textContent).toContain('src/app.ts');
 
+      // 统一视图的行结构与旧版一致；默认并排的断言见 diff-lines/file-diff-window 测试
+      (preview.querySelector('[data-layout="unified"]') as HTMLElement).click();
+
       // diffContent 是预览区第二个子元素，其子元素即差异行
-      const diffContent = preview.children[1] as HTMLElement;
+      const diffContent = getPreviewContainer(container).children[1] as HTMLElement;
       const lines = Array.from(diffContent.children) as HTMLElement[];
       expect(lines.length).toBe(3);
 
@@ -280,6 +283,102 @@ describe('file-diff', () => {
       wrapBtn.click();
       expect(content.classList.contains('gm-wrap-lines')).toBe(false);
       expect(wrapBtn.getAttribute('aria-pressed')).toBe('false');
+    });
+
+    it('布局切换在并排与统一视图之间切换，并渲染状态徽章', () => {
+      const { container } = createPanel();
+      setState(s => {
+        s.diffs = sampleDiffs;
+      });
+      (getListContainer(container).querySelector('[data-path="src/app.ts"]') as HTMLElement).click();
+
+      const preview = getPreviewContainer(container);
+      expect(preview.querySelector('.gm-file-diff-status')?.textContent).toBe('M');
+
+      (preview.querySelector('[data-layout="split"]') as HTMLElement).click();
+      const splitContent = getPreviewContainer(container).children[1] as HTMLElement;
+      expect(splitContent.classList.contains('gm-split-diff')).toBe(true);
+      // 上下文行 + 一对删除/新增行 = 2 行
+      expect(splitContent.querySelectorAll('.gm-split-row')).toHaveLength(2);
+      expect(splitContent.querySelector('.gm-split-head')).toBeTruthy();
+
+      (getPreviewContainer(container).querySelector('[data-layout="unified"]') as HTMLElement).click();
+      const unifiedContent = getPreviewContainer(container).children[1] as HTMLElement;
+      expect(unifiedContent.classList.contains('gm-split-diff')).toBe(false);
+      expect(unifiedContent.querySelectorAll('.gm-diff-line')).toHaveLength(3);
+    });
+
+    it('侧栏宽度不足时默认统一视图', () => {
+      const container = document.createElement('div');
+      // 侧栏容器比窗口窄，模拟右侧检查器
+      Object.defineProperty(container, 'clientWidth', { configurable: true, value: 400 });
+      document.body.appendChild(container);
+      const panel = createFileDiffPanel(container, createServiceMock(), '/repo');
+      disposers.push(panel.dispose);
+
+      setState(s => {
+        s.diffs = sampleDiffs;
+      });
+      (getListContainer(container).querySelector('[data-path="src/app.ts"]') as HTMLElement).click();
+
+      const preview = getPreviewContainer(container);
+      expect(preview.querySelector('[data-layout="unified"]')?.getAttribute('aria-pressed')).toBe('true');
+      const content = preview.children[1] as HTMLElement;
+      expect(content.classList.contains('gm-split-diff')).toBe(false);
+    });
+
+    it('窗口宽度变化时自动切换布局，只重绘内容并复用标题栏', () => {
+      const container = document.createElement('div');
+      let width = 900;
+      Object.defineProperty(container, 'clientWidth', { configurable: true, get: () => width });
+      document.body.appendChild(container);
+      const panel = createFileDiffPanel(container, createServiceMock(), '/repo');
+      disposers.push(panel.dispose);
+
+      setState(s => {
+        s.diffs = sampleDiffs;
+      });
+      (getListContainer(container).querySelector('[data-path="src/app.ts"]') as HTMLElement).click();
+
+      const preview = getPreviewContainer(container);
+      const title = preview.children[0] as HTMLElement;
+      const content = preview.children[1] as HTMLElement;
+      expect(content.classList.contains('gm-split-diff')).toBe(true);
+
+      width = 400;
+      window.dispatchEvent(new Event('resize'));
+
+      // 标题栏（含布局按钮）未被重建，焦点不会丢
+      expect(preview.children[0]).toBe(title);
+      const nextContent = preview.children[1] as HTMLElement;
+      expect(nextContent.classList.contains('gm-split-diff')).toBe(false);
+      expect(preview.querySelector('[data-layout="unified"]')?.getAttribute('aria-pressed')).toBe('true');
+    });
+
+    it('切换布局只重绘内容，保留按钮焦点；并排下换行开关仍作用于内容', () => {
+      const { container } = createPanel();
+      setState(s => {
+        s.diffs = sampleDiffs;
+      });
+      (getListContainer(container).querySelector('[data-path="src/app.ts"]') as HTMLElement).click();
+
+      const preview = getPreviewContainer(container);
+      const splitBtn = preview.querySelector('[data-layout="split"]') as HTMLElement;
+      splitBtn.focus();
+      splitBtn.click();
+
+      // 标题栏没有被重建，按钮仍是同一个节点且保持焦点
+      expect(preview.querySelector('[data-layout="split"]')).toBe(splitBtn);
+      expect(document.activeElement).toBe(splitBtn);
+
+      const content = getPreviewContainer(container).children[1] as HTMLElement;
+      expect(content.classList.contains('gm-split-diff')).toBe(true);
+      const wrap = preview.querySelector('[data-action="wrap"]') as HTMLElement;
+      wrap.click();
+      expect(content.classList.contains('gm-wrap-lines')).toBe(true);
+      // 换行开关不影响并排结构
+      expect(content.classList.contains('gm-split-diff')).toBe(true);
+      expect(content.querySelectorAll('.gm-split-row')).toHaveLength(2);
     });
 
     it('分隔条支持键盘调整列表高度，Home 复位', () => {
@@ -422,7 +521,7 @@ describe('file-diff', () => {
       setState(s => {
         s.diffs = sampleDiffs;
       });
-      // 视图模式是模块级会话记忆，显式切回树状，避免受前面用例影响
+      // 显式切到树状，覆盖默认视图无关的用例前提
       (getTitle(container).querySelector('[data-view="tree"]') as HTMLElement).click();
 
       const list = getListContainer(container);
@@ -462,6 +561,7 @@ describe('file-diff', () => {
       });
 
       (getListContainer(container).querySelector('[data-path="src/app.ts"]') as HTMLElement).click();
+      (getPreviewContainer(container).querySelector('[data-layout="unified"]') as HTMLElement).click();
 
       const diffContent = (getPreviewContainer(container).children[1] as HTMLElement);
       const [contextLine, addLine, deleteLine] = Array.from(diffContent.children) as HTMLElement[];
@@ -478,7 +578,7 @@ describe('file-diff', () => {
       setState(s => {
         s.diffs = sampleDiffs;
       });
-      // 视图模式是模块级会话记忆，显式切回树状，避免受前面用例影响
+      // 显式切到树状，覆盖默认视图无关的用例前提
       (getTitle(container).querySelector('[data-view="tree"]') as HTMLElement).click();
 
       const list = getListContainer(container);

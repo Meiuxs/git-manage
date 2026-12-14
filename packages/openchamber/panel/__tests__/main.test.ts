@@ -133,6 +133,39 @@ describe('main 底部页签（Kit mountTabs）', () => {
     expect(detailTabs[0].getAttribute('aria-selected')).toBe('false');
   });
 
+  it('详情栏拖动后的像素宽度会在窄窗口被夹取，双击恢复自适应', async () => {
+    hostHooks.onDirectory?.('/repo');
+    await flush();
+
+    const resizer = root.querySelector('.gm-detail-resizer') as HTMLElement;
+    const panel = root.querySelector('.gm-pane-detail') as HTMLElement;
+    const originalWidth = window.innerWidth;
+
+    try {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1400 });
+      resizer.dispatchEvent(new MouseEvent('pointerdown', { button: 0, clientX: 500, bubbles: true }));
+      resizer.dispatchEvent(new MouseEvent('pointermove', { clientX: 100, bubbles: true }));
+      expect(panel.style.width).toBe('400px');
+      resizer.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+
+      // 800px 窗口拖满时给左侧分支栏与提交列表留空间（800 - 220 - 266 = 314）
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 800 });
+      resizer.dispatchEvent(new MouseEvent('pointerdown', { button: 0, clientX: 500, bubbles: true }));
+      resizer.dispatchEvent(new MouseEvent('pointermove', { clientX: 0, bubbles: true }));
+      expect(panel.style.width).toBe('314px');
+
+      // 窄窗口下夹取到可用上限，避免详情栏挤占列表
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 500 });
+      window.dispatchEvent(new Event('resize'));
+      expect(panel.style.width).toBe('280px');
+
+      resizer.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      expect(panel.style.width).toBe('');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+    }
+  });
+
   it('未收到目录事件时应显示加载提示与当前步骤', async () => {
     // beforeEach 已 import main 并 flush；宿主未发送目录事件
     const boot = root.querySelector('.gm-boot') as HTMLElement | null;
