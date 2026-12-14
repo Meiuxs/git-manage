@@ -97,6 +97,20 @@ function detectOldPath(body: string): string | undefined {
 }
 
 /**
+ * 从 patch 文本判断是否为二进制文件差异
+ *
+ * 文本 diff 对二进制只输出一行 `Binary files a/x and b/x differ`（没有 hunk）；
+ * `--binary` 形式则包含 `GIT binary patch`。命中时逐行内容为空，需要 binary 标记
+ * 让前端显示「二进制文件，无法预览差异」而不是「无差异」。
+ *
+ * @param body - 单个文件的 patch 文本
+ * @returns 是否二进制
+ */
+function isBinaryPatch(body: string): boolean {
+  return /^Binary files .* differ\r?$/m.test(body) || /^GIT binary patch\r?$/m.test(body);
+}
+
+/**
  * 把单个文件的 patch 解析成 FileDiff
  * @param path - 文件路径（外层已由 numstat 或调用方确定）
  * @param patch - 该文件的 patch 文本
@@ -105,6 +119,7 @@ function detectOldPath(body: string): string | undefined {
 function parseFilePatch(path: string, patch: string): FileDiff {
   const lines = parseUnifiedDiff(patch);
   const status = detectFileStatus(patch);
+  const binary = isBinaryPatch(patch);
   return {
     path,
     status,
@@ -112,6 +127,7 @@ function parseFilePatch(path: string, patch: string): FileDiff {
     additions: lines.filter((line) => line.type === 'add').length,
     deletions: lines.filter((line) => line.type === 'delete').length,
     lines,
+    ...(binary ? { binary: true } : {}),
   };
 }
 
@@ -124,7 +140,7 @@ function parseFilePatch(path: string, patch: string): FileDiff {
  * @param output - `git diff` 输出
  * @returns 文件差异列表
  */
-function toFileDiffs(output: string, stats: DiffFileStat[]): FileDiff[] {
+function toFileDiffs(output: string, stats: NumstatEntry[]): FileDiff[] {
   return parsePatchSections(output).map((section, index) => {
     // 路径以 --numstat -z 的结果为准：`diff --git` 头部在路径含空格时
     // 是 `a/a b.txt b/a b.txt`，无法无歧义地切出两段
@@ -133,14 +149,16 @@ function toFileDiffs(output: string, stats: DiffFileStat[]): FileDiff[] {
   });
 }
 
-/** `--numstat -z` 解析结果：一个文件的路径与增删行数 */
-interface DiffFileStat {
+/** `--numstat -z` 解析结果：一个文件的路径、行数与二进制标记 */
+export interface NumstatEntry {
   /** 仓库内相对路径 */
   path: string;
   /** 新增行数（二进制文件为 0） */
   additions: number;
   /** 删除行数（二进制文件为 0） */
   deletions: number;
+  /** 是否为二进制文件（numstat 中增删均为 `-`） */
+  binary: boolean;
 }
 
 /**
@@ -152,9 +170,9 @@ interface DiffFileStat {
  * @param output - numstat -z 原始输出
  * @returns 按 diff 顺序排列的文件统计
  */
-function parseNumstat(output: string): DiffFileStat[] {
+export function parseNumstat(output: string): NumstatEntry[] {
   const tokens = output.split('\0');
-  const stats: DiffFileStat[] = [];
+  const stats: NumstatEntry[] = [];
 
   for (let i = 0; i < tokens.length; i += 1) {
     const token = tokens[i]!;
@@ -163,7 +181,8 @@ function parseNumstat(output: string): DiffFileStat[] {
     const matched = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(token);
     if (!matched) continue;
 
-    const additions = matched[1] === '-' ? 0 : Number(matched[1]);
+    const binary = matched[1] === '-';
+    const additions = binary ? 0 : Number(matched[1]);
     const deletions = matched[2] === '-' ? 0 : Number(matched[2]);
     let path = matched[3]!;
 
@@ -173,7 +192,7 @@ function parseNumstat(output: string): DiffFileStat[] {
       i += 2;
     }
 
-    if (path) stats.push({ path, additions, deletions });
+    if (path) stats.push({ path, additions, deletions, binary });
   }
 
   return stats;
@@ -189,7 +208,7 @@ function parseNumstat(output: string): DiffFileStat[] {
 async function getDiffFileStats(
   args: string[],
   options: GitCommandOptions
-): Promise<DiffFileStat[]> {
+): Promise<NumstatEntry[]> {
   const result = await gitExec([...args, '--numstat', '-z'], options);
   return result.stdout ? parseNumstat(result.stdout) : [];
 }
@@ -229,6 +248,61 @@ export async function getFileDiff(path: string, options: GitCommandOptions): Pro
   // 用数组传参：路径含空格时字符串形式会被 gitExec 按空白拆成多个 pathspec
   const result = await gitExec(['diff', '--', path], options);
   return parseFilePatch(path, result.stdout);
+}
+
+/**
+ * 从实时 status 中找出已暂存重命名/复制的旧路径
+ *
+ * `git diff --cached -- <新路径>` 带 pathspec 时不会做重命名检测，整文件会被当成新增；
+ * 需要从 `status --porcelain=v1 -z -uall` 的 `R/C 新路径\0旧路径\0` 条目取回旧路径，
+ * 再把旧路径一并交给 git diff，才能得到 rename 标记与真实统计。
+ *
+ * @param path - 重命名后的新路径
+ * @param options - Git 命令选项
+ * @returns 旧路径；不是已暂存的重命名/复制时返回 undefined
+ */
+async function findStagedRenameSource(
+  path: string,
+  options: GitCommandOptions
+): Promise<string | undefined> {
+  const result = await gitExec(['status', '--porcelain=v1', '-z', '-uall'], options);
+  if (result.exitCode !== 0) return undefined;
+  const tokens = result.stdout.split('\0');
+  for (let i = 0; i < tokens.length; i += 1) {
+    const entry = tokens[i]!;
+    if (!entry.trim()) continue;
+    const x = entry[0]!;
+    const y = entry[1]!;
+    const entryPath = entry.slice(3);
+    if (!entryPath) continue;
+    if (x !== 'R' && x !== 'C' && y !== 'R' && y !== 'C') continue;
+    const oldPath = tokens[i + 1] ?? undefined;
+    i += 1;
+    if (entryPath === path && oldPath) return oldPath;
+  }
+  return undefined;
+}
+
+/**
+ * 获取单个文件的已暂存差异（索引 vs HEAD）
+ *
+ * 重命名文件只给新路径时 git 无法关联旧路径（会当成新增），
+ * 因此命中「新增」时再从实时 status 找回旧路径重取一次。
+ *
+ * @param path - 文件路径
+ * @param options - Git 命令选项
+ * @returns 文件差异
+ */
+export async function getStagedFileDiff(path: string, options: GitCommandOptions): Promise<FileDiff> {
+  assertRepoRelativePath(path);
+  const result = await gitExec(['diff', '--cached', '--', path], options);
+  const diff = parseFilePatch(path, result.stdout);
+  if (diff.status !== 'added') return diff;
+  const oldPath = await findStagedRenameSource(path, options);
+  if (!oldPath) return diff;
+  // 旧路径来自 git status 输出（放在 `--` 之后），合法文件名可能以 `-` 开头，不再做相对路径校验
+  const renameResult = await gitExec(['diff', '--cached', '--', oldPath, path], options);
+  return parseFilePatch(path, renameResult.stdout);
 }
 
 /**

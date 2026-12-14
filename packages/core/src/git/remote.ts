@@ -163,15 +163,17 @@ export async function pull(
  * @param options - Git 命令选项
  * @param remote - 远程名称（默认 origin）
  * @param branch - 分支名称（默认当前分支）
+ * @param setUpstream - 是否用 `-u` 建立 upstream 跟踪关系（需同时指定 branch）
  */
 export async function push(
   options: GitCommandOptions,
   remote: string = 'origin',
-  branch?: string
+  branch?: string,
+  setUpstream: boolean = false
 ): Promise<void> {
-  const args = branch 
-    ? `push ${remote} ${branch}`
-    : `push ${remote}`;
+  // `-u` 只对显式分支有意义：`git push -u origin` 无法确定要跟踪哪个分支
+  if (setUpstream && !branch) throw new Error('设置 upstream 时必须指定分支');
+  const args = ['push', ...(setUpstream ? ['-u'] : []), remote, ...(branch ? [branch] : [])];
   await gitExecStrict(args, options);
 }
 

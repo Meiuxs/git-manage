@@ -122,21 +122,44 @@ export async function addAll(options: GitCommandOptions): Promise<void> {
 }
 
 /**
+ * 是否已有 HEAD（空仓库为 false）
+ * @param options - Git 命令选项
+ * @returns 已有 HEAD 返回 true
+ */
+async function hasHead(options: GitCommandOptions): Promise<boolean> {
+  const result = await gitExec(['rev-parse', '--verify', '--quiet', 'HEAD'], options);
+  return result.exitCode === 0;
+}
+
+/**
  * 取消暂存文件
+ *
+ * 最低兼容 git 2.20（没有 `git restore`）：有 HEAD 时 `reset HEAD --`，
+ * 空仓库没有 HEAD，回退为 `rm --cached -r --` 把路径从索引移除。
  * @param paths - 文件路径列表
  * @param options - Git 命令选项
  */
 export async function unstage(paths: string[], options: GitCommandOptions): Promise<void> {
   if (paths.length === 0) return;
-  await gitExecStrict(['reset', 'HEAD', '--', ...paths], options);
+  if (await hasHead(options)) {
+    await gitExecStrict(['reset', 'HEAD', '--', ...paths], options);
+  } else {
+    await gitExecStrict(['rm', '--cached', '-r', '--', ...paths], options);
+  }
 }
 
 /**
  * 取消暂存所有更改
+ *
+ * 空仓库没有 HEAD，回退为 `rm --cached -r -- .` 把索引清空。
  * @param options - Git 命令选项
  */
 export async function unstageAll(options: GitCommandOptions): Promise<void> {
-  await gitExecStrict('reset HEAD', options);
+  if (await hasHead(options)) {
+    await gitExecStrict(['reset', 'HEAD'], options);
+  } else {
+    await gitExecStrict(['rm', '--cached', '-r', '--', '.'], options);
+  }
 }
 
 /**
@@ -154,6 +177,68 @@ export async function discard(path: string, options: GitCommandOptions): Promise
  */
 export async function discardAll(options: GitCommandOptions): Promise<void> {
   await gitExecStrict('checkout -- .', options);
+}
+
+/**
+ * 丢弃工作区改动：已跟踪文件恢复到索引版本，未跟踪文件删除
+ *
+ * 路径分类以实时 `git status --porcelain=v1 -z -uall` 为准，避免客户端状态过期误删：
+ * 只对当前确实处于未跟踪状态的路径执行 `git clean -f`（不加 `-d`/`-x`），
+ * 只对工作区仍有改动的已跟踪路径执行 `git checkout --`；已不存在或无改动的路径视为成功。
+ *
+ * @param paths - 文件路径列表
+ * @param options - Git 命令选项
+ */
+export async function discardFiles(paths: string[], options: GitCommandOptions): Promise<void> {
+  if (paths.length === 0) return;
+  const status = await gitExec(['status', '--porcelain=v1', '-z', '-uall'], options);
+  const wanted = new Set(paths);
+  const tracked = new Set<string>();
+  const untracked = new Set<string>();
+  const tokens = status.stdout.split('\0');
+  for (let i = 0; i < tokens.length; i += 1) {
+    const entry = tokens[i]!;
+    if (!entry.trim()) continue;
+    const x = entry[0]!;
+    const y = entry[1]!;
+    const path = entry.slice(3);
+    if (!path) continue;
+    // 重命名/复制条目后面紧跟旧路径，跳过它避免被当成独立文件
+    if (x === 'R' || x === 'C' || y === 'R' || y === 'C') i += 1;
+    if (!wanted.has(path)) continue;
+    if (x === '?' && y === '?') untracked.add(path);
+    else if (y !== ' ') tracked.add(path);
+  }
+  if (tracked.size > 0) await gitExecStrict(['checkout', '--', ...tracked], options);
+  if (untracked.size > 0) await gitExecStrict(['clean', '-f', '--', ...untracked], options);
+}
+
+/** 创建提交的输入 */
+export interface CreateCommitInput {
+  /** 提交标题（必填，trim 后为空则拒绝） */
+  subject: string;
+  /** 提交正文（可选） */
+  body?: string;
+  /** 是否改写最近一次提交 */
+  amend?: boolean;
+}
+
+/**
+ * 创建提交并返回新提交哈希
+ * @param input - 提交信息与 amend 标志
+ * @param options - Git 命令选项
+ * @returns 新提交的完整哈希
+ */
+export async function createCommit(input: CreateCommitInput, options: GitCommandOptions): Promise<string> {
+  const subject = input.subject.trim();
+  if (!subject) throw new Error('提交信息不能为空');
+  const args = ['commit', '-m', subject];
+  const body = input.body?.trim();
+  if (body) args.push('-m', body);
+  if (input.amend) args.push('--amend');
+  await gitExecStrict(args, options);
+  const head = await gitExec(['rev-parse', 'HEAD'], options);
+  return head.stdout.trim();
 }
 
 /**

@@ -80,6 +80,8 @@ export {
   unstageAll,
   discard,
   discardAll,
+  discardFiles,
+  createCommit,
   stash,
   stashPop,
   stashList,
@@ -88,6 +90,10 @@ export {
   amendCommit,
   getFileContent,
 } from './git/staging.js';
+export type { CreateCommitInput } from './git/staging.js';
+
+// 工作区（本地更改）
+export { getWorkspaceStatus, getWorkspaceFileDiff } from './git/workspace.js';
 
 // 差异比较
 export {
@@ -99,7 +105,10 @@ export {
   getFileDiffBetween,
   getFilePatch,
   getBranchDiffFiles,
+  getStagedFileDiff,
+  parseNumstat,
 } from './git/diff.js';
+export type { NumstatEntry } from './git/diff.js';
 
 // 单文件操作（内容读取 / 按版本覆盖 / 按文件应用补丁）
 export {
@@ -176,6 +185,10 @@ export type {
   Remote,
   Conflict,
   LogOptions,
+  WorkspaceSection,
+  WorkspaceDiffSection,
+  WorkspaceFileEntry,
+  WorkspaceStatus,
 } from './git/types.js';
 
 export { GitError } from './git/types.js';

@@ -142,6 +142,10 @@ export interface FileDiff {
   deletions: number;
   /** 差异内容 */
   lines: DiffLine[];
+  /** 二进制文件（无法逐行预览） */
+  binary?: boolean;
+  /** 内容过大，未返回逐行差异 */
+  truncated?: boolean;
 }
 
 /**
@@ -236,4 +240,47 @@ export interface LogOptions {
   branch?: string;
   /** 是否显示图表 */
   graph?: boolean;
+}
+
+/** 工作区一侧：已暂存 / 未暂存 */
+export type WorkspaceSection = 'staged' | 'unstaged';
+/** 差异请求的 section：未跟踪文件单独取值 */
+export type WorkspaceDiffSection = WorkspaceSection | 'untracked';
+
+/** 工作区文件条目（某侧） */
+export interface WorkspaceFileEntry {
+  /** 文件路径（仓库内相对路径） */
+  path: string;
+  /** 重命名/复制前的路径 */
+  oldPath?: string;
+  /** 该侧的文件状态 */
+  status: FileStatus;
+  /** 已知时为该侧增删行数；未跟踪文件首次打开差异前为空 */
+  additions?: number;
+  /** 已知时为该侧删除行数；未跟踪文件首次打开差异前为空 */
+  deletions?: number;
+  /** 二进制文件不参与逐行统计 */
+  binary?: boolean;
+}
+
+/** 工作区状态快照 */
+export interface WorkspaceStatus {
+  /** 当前分支（分离 HEAD 时为 "HEAD"） */
+  currentBranch: string;
+  /** 是否已有 HEAD（空仓库为 false，Amend 需禁用） */
+  hasCommits: boolean;
+  /** 当前分支的 upstream，如 origin/main；没有则为 null */
+  upstream: string | null;
+  /** 已配置的远程名，用于无 upstream 时选择推送目标 */
+  remotes: string[];
+  /** 当前分支领先 upstream 的提交数 */
+  ahead: number;
+  /** 当前分支落后 upstream 的提交数 */
+  behind: number;
+  /** 已暂存文件 */
+  staged: WorkspaceFileEntry[];
+  /** 未暂存文件（含未跟踪与冲突） */
+  unstaged: WorkspaceFileEntry[];
+  /** 冲突文件路径（UU/AA/DD/AU/UA/DU/UD） */
+  conflicted: string[];
 }
