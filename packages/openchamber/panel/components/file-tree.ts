@@ -183,6 +183,7 @@ function renderNode(
         data-path="${node.path}"
         title="${node.diff.oldPath ? `${node.diff.oldPath} → ${node.path}` : node.path}"
         role="treeitem"
+        aria-selected="${selected ? 'true' : 'false'}"
         style="padding-left: ${10 + depth * 14}px"
       >
         <span class="gm-file-diff-status ${statusClass}">${statusLabel}</span>

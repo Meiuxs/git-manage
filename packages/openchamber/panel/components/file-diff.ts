@@ -14,7 +14,7 @@ import { ServiceClient } from '../service';
 import { showFileContextMenu } from './file-context-menu';
 import { showFileDiffWindow } from './file-diff-window';
 import { t } from '../i18n';
-import { createDiffLine } from './diff-lines';
+import { renderDiffLines } from './diff-lines';
 import { createFileDiffRow } from './file-row';
 import { renderFileTree } from './file-tree';
 
@@ -109,7 +109,10 @@ export function createFileDiffPanel(
   /** 同步列表中所有条目的选中色 */
   const updateSelectionClasses = (): void => {
     listContainer?.querySelectorAll('[data-path]').forEach(el => {
-      el.classList.toggle('gm-file-diff-item-selected', el.getAttribute('data-path') === selectedPath);
+      const item = el as HTMLElement;
+      const active = item.getAttribute('data-path') === selectedPath;
+      item.classList.toggle('gm-file-diff-item-selected', active);
+      item.setAttribute('aria-selected', active ? 'true' : 'false');
     });
   };
 
@@ -158,6 +161,7 @@ export function createFileDiffPanel(
         <div class="gm-file-diff-empty">
           <span class="gm-file-diff-empty-mark" aria-hidden="true">±</span>
           <span>${t('file.selectDiff')}</span>
+          <span class="gm-file-diff-empty-hint">${t('file.selectDiffHint')}</span>
         </div>`;
       return;
     }
@@ -196,9 +200,7 @@ export function createFileDiffPanel(
     previewContainer.appendChild(title);
 
     if (diff.lines && diff.lines.length > 0) {
-      for (const line of diff.lines) {
-        diffContent.appendChild(createDiffLine(line));
-      }
+      renderDiffLines(diffContent, diff.lines);
     } else {
       diffContent.innerHTML = `<div class="gm-file-diff-empty-inline">${t('file.noDiff')}</div>`;
     }
@@ -274,7 +276,8 @@ export function createFileDiffPanel(
 
     // 文件列表
     listContainer = html`
-      <div class="gm-file-diff-list"></div>
+      <div class="gm-file-diff-list" role="listbox" tabindex="0"
+        aria-label="${t('file.changedFiles')}"></div>
     `;
 
     listContainer.addEventListener('mouseenter', (e) => {
@@ -305,7 +308,35 @@ export function createFileDiffPanel(
       }
 
       const path = findPathFromEvent(e);
-      if (path) selectFile(path);
+      if (path) {
+        selectFile(path);
+        // 点击后把焦点留在列表上，方便继续用 ↑/↓ 浏览
+        listContainer?.focus();
+      }
+    });
+
+    // 键盘选择文件：↑/↓/Home/End 在可见行之间移动并即时预览
+    listContainer.addEventListener('keydown', (e) => {
+      if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return;
+      const rows = Array.from(listContainer?.querySelectorAll<HTMLElement>('[data-path]') ?? []);
+      if (rows.length === 0) return;
+      e.preventDefault();
+
+      const current = selectedPath
+        ? rows.findIndex(row => row.getAttribute('data-path') === selectedPath)
+        : -1;
+      let next: number;
+      if (e.key === 'Home') next = 0;
+      else if (e.key === 'End') next = rows.length - 1;
+      else if (e.key === 'ArrowUp') next = current <= 0 ? 0 : current - 1;
+      else next = current < 0 ? 0 : Math.min(rows.length - 1, current + 1);
+
+      const row = rows[next]!;
+      const path = row.getAttribute('data-path');
+      if (path) {
+        selectFile(path);
+        row.scrollIntoView?.({ block: 'nearest' });
+      }
     });
 
     listContainer.addEventListener('contextmenu', (e) => {

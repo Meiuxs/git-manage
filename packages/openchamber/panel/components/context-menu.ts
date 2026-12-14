@@ -14,9 +14,14 @@ import { classifyGitError, showOperationError } from './errors';
 import { deleteBranches, resolveDeleteTargets } from './batch-delete';
 import { fetchCommitPage } from '../commits';
 import { saveFavorites as saveFavoritesToStorage } from '../favorites';
+import { bindMenuKeyboard } from './menu-keyboard';
 
 /** 隐藏右键菜单 */
+let disposeKeyboard: (() => void) | null = null;
+
 export function hideContextMenu(): void {
+  disposeKeyboard?.();
+  disposeKeyboard = null;
   const existing = document.getElementById('git-context-menu');
   if (existing) existing.remove();
 }
@@ -388,6 +393,13 @@ export function showContextMenu(
 
   document.body.appendChild(menu);
 
+  disposeKeyboard = bindMenuKeyboard({
+    container: menu,
+    itemSelector: '.gm-ctx-item',
+    isDisabled: (item) => item.classList.contains('gm-ctx-item-disabled'),
+    onClose: hideContextMenu,
+  });
+
   // 点击其他地方关闭
   const closeHandler = (ev: MouseEvent) => {
     if (!menu.contains(ev.target as Node)) {
@@ -481,6 +493,13 @@ export function showCommitContextMenu(
   });
 
   document.body.appendChild(menu);
+
+  disposeKeyboard = bindMenuKeyboard({
+    container: menu,
+    itemSelector: '.gm-ctx-item',
+    isDisabled: (item) => item.classList.contains('gm-ctx-item-disabled'),
+    onClose: hideContextMenu,
+  });
 
   const closeHandler = (ev: MouseEvent) => {
     if (!menu.contains(ev.target as Node)) {
@@ -932,5 +951,3 @@ function showResetDialog(commit: CommitInfo, service: ServiceClient, directory: 
     close();
   });
 }
-
-

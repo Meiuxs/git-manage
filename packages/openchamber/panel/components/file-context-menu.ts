@@ -18,6 +18,7 @@ import { showConfirmDialog, showPromptDialog } from './dialogs';
 import { showOperationError } from './errors';
 import { showFileDiffWindow } from './file-diff-window';
 import { showFileHistoryDialog, showTextDialog } from './file-dialogs';
+import { bindMenuKeyboard } from './menu-keyboard';
 
 /** 菜单项类型 */
 interface MenuItem {
@@ -46,11 +47,13 @@ export interface FileContextMenuOptions {
 }
 
 /** 隐藏文件右键菜单 */
+let disposeKeyboard: (() => void) | null = null;
+
 export function hideFileContextMenu(): void {
+  disposeKeyboard?.();
+  disposeKeyboard = null;
   const existing = document.getElementById('git-file-context-menu');
   if (!existing) return;
-  const closeOnEscape = (existing as HTMLElement & { __closeOnEscape?: (event: KeyboardEvent) => void }).__closeOnEscape;
-  if (closeOnEscape) document.removeEventListener('keydown', closeOnEscape);
   existing.remove();
 }
 
@@ -384,17 +387,12 @@ export function showFileContextMenu(
     menu.style.top = `${Math.max(0, window.innerHeight - rect.height)}px`;
   }
 
-  // Escape 关闭；焦点交给菜单，便于键盘用户
-  const closeOnEscape = (event: KeyboardEvent): void => {
-    if (event.key === 'Escape') {
-      event.stopPropagation();
-      hideFileContextMenu();
-    }
-  };
-  (menu as HTMLElement & { __closeOnEscape?: (event: KeyboardEvent) => void }).__closeOnEscape = closeOnEscape;
-  document.addEventListener('keydown', closeOnEscape);
-  menu.setAttribute('tabindex', '-1');
-  menu.focus?.();
+  disposeKeyboard = bindMenuKeyboard({
+    container: menu,
+    itemSelector: '.gm-filectx-item',
+    isDisabled: (item) => item.classList.contains('gm-filectx-item-disabled'),
+    onClose: hideFileContextMenu,
+  });
 
   const closeHandler = (ev: MouseEvent) => {
     if (!menu.contains(ev.target as Node)) {

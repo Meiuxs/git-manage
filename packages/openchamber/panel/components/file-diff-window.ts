@@ -10,7 +10,7 @@ import { html } from '../html';
 import type { FileDiff } from '../state';
 import type { ServiceClient } from '../service';
 import { t } from '../i18n';
-import { createDiffLine } from './diff-lines';
+import { renderDiffLines } from './diff-lines';
 import { createFileDiffRow } from './file-row';
 import { renderFileTree } from './file-tree';
 import { isTopmostOverlay } from './overlay-stack';
@@ -198,9 +198,7 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
       contentEl.innerHTML = `<div class="gm-file-diff-empty-inline">${t('file.noDiff')}</div>`;
       return;
     }
-    for (const line of diff.lines) {
-      contentEl.appendChild(createDiffLine(line));
-    }
+    renderDiffLines(contentEl, diff.lines);
   };
 
   /** 选中文件并刷新预览 */

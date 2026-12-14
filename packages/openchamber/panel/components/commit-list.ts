@@ -24,6 +24,7 @@ import { t, getLang } from '../i18n';
 import { showCommitContextMenu } from './context-menu';
 import { showSettingsMenu } from './settings-menu';
 import { showGotoDialog, showDateRangeDialog, showPathFilterDialog, showPathTreeDialog } from './dialogs';
+import { bindMenuKeyboard } from './menu-keyboard';
 import { showDropdownMenu } from './dropdown-menu';
 import type { DropdownMenuItem } from './dropdown-menu';
 import { host } from '../host';
@@ -62,6 +63,7 @@ export function createCommitListPanel(
   let filterPopover: HTMLElement | null = null;
   let filterPopoverOutside: ((ev: MouseEvent) => void) | null = null;
   let filterPopoverKey: ((ev: KeyboardEvent) => void) | null = null;
+  let disposeFilterKeyboard: (() => void) | null = null;
   /** 工具栏过滤按钮引用缓存（toolbar 构建时写入，供激活态刷新复用，避免重复查询 DOM） */
   let filterBtnRefs: {
     filters: HTMLElement | null;
@@ -210,6 +212,8 @@ export function createCommitListPanel(
   const closeFilterPopover = (): void => {
     if (!filterPopover) return;
     filterPopover.hidden = true;
+    disposeFilterKeyboard?.();
+    disposeFilterKeyboard = null;
     filterMenuBtn?.setAttribute('aria-expanded', 'false');
     if (filterPopoverOutside) {
       document.removeEventListener('click', filterPopoverOutside, true);
@@ -236,6 +240,12 @@ export function createCommitListPanel(
     filterPopover.style.left = `${left}px`;
     filterPopover.style.top = `${top}px`;
     filterMenuBtn.setAttribute('aria-expanded', 'true');
+    disposeFilterKeyboard?.();
+    disposeFilterKeyboard = bindMenuKeyboard({
+      container: filterPopover,
+      itemSelector: '.gm-filter-popover-row',
+      onClose: closeFilterPopover,
+    });
 
     filterPopoverOutside = (ev: MouseEvent): void => {
       const target = ev.target as Node;

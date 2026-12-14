@@ -6,6 +6,25 @@ import { html } from '../html';
 import { t, getLang } from '../i18n';
 import { getState, subscribeFields, CommitInfo } from '../state';
 import { ServiceClient } from '../service';
+import { host } from '../host';
+
+/** 复制文本并给出 1.2s 的按钮反馈；宿主剪贴板不可用时退回浏览器剪贴板 */
+async function copyText(text: string, button: HTMLElement): Promise<void> {
+  try {
+    await host.writeClipboard(text);
+  } catch {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      return;
+    }
+  }
+  const original = button.textContent;
+  button.textContent = t('detail.copied');
+  setTimeout(() => {
+    button.textContent = original;
+  }, 1200);
+}
 
 export function createCommitDetailPanel(
   container: HTMLElement,
@@ -35,7 +54,11 @@ export function createCommitDetailPanel(
     `;
 
     if (!state.commitDetail) {
-      content.innerHTML = `<div class="gm-detail-empty">${t('commit.noSelection')}</div>`;
+      content.innerHTML = `
+        <div class="gm-detail-empty">
+          <span>${t('commit.noSelection')}</span>
+          <span class="gm-detail-empty-hint">${t('commit.noSelectionHint')}</span>
+        </div>`;
     } else {
       renderCommitDetail(content, state.commitDetail);
     }
@@ -59,7 +82,22 @@ export function createCommitDetailPanel(
       { label: t('detail.date'), value: new Date(commit.date).toLocaleString(getLang()) },
     ];
 
-    for (const field of fields) {
+    const hashField = html`
+      <div class="gm-detail-field">
+        <div class="gm-detail-label">${fields[0].label}</div>
+        <div class="gm-detail-value gm-detail-value-mono">
+          <span class="gm-detail-hash">${fields[0].value}</span>
+          <button type="button" class="gm-detail-copy" data-copy="hash"
+            title="${t('detail.copy')}">${t('detail.copy')}</button>
+        </div>
+      </div>
+    `;
+    hashField.querySelector('[data-copy="hash"]')?.addEventListener('click', (event) => {
+      void copyText(commit.hash, event.currentTarget as HTMLElement);
+    });
+    container.appendChild(hashField);
+
+    for (const field of fields.slice(1)) {
       container.appendChild(html`
         <div class="gm-detail-field">
           <div class="gm-detail-label">${field.label}</div>
@@ -69,11 +107,19 @@ export function createCommitDetailPanel(
     }
 
     // 提交消息
-    container.appendChild(html`
+    const messageBlock = html`
       <div class="gm-detail-message-block">
+        <div class="gm-detail-message-head">
+          <button type="button" class="gm-detail-copy" data-copy="message"
+            title="${t('detail.copy')}">${t('detail.copy')}</button>
+        </div>
         <div class="gm-detail-message">${commit.message}</div>
       </div>
-    `);
+    `;
+    messageBlock.querySelector('[data-copy="message"]')?.addEventListener('click', (event) => {
+      void copyText(commit.message, event.currentTarget as HTMLElement);
+    });
+    container.appendChild(messageBlock);
   };
 
   const dispose = () => {

@@ -110,7 +110,7 @@ describe('读取当前分支（兼容 git 2.20）', () => {
     expect(commands.some((cmd) => cmd.includes('symbolic-ref'))).toBe(true);
   });
 
-  it('未推送提交数用 rev-list --count，不再依赖 shell 管道', async () => {
+  it('未推送提交数用单次 for-each-ref 获取，不逐分支 spawn rev-list', async () => {
     git(['remote', 'add', 'origin', remote], repo);
     git(['push', '-q', '-u', 'origin', 'main'], repo);
 
@@ -125,6 +125,8 @@ describe('读取当前分支（兼容 git 2.20）', () => {
 
     const commands = getGitCommandLogs().map((entry) => entry.command);
     expect(commands.some((cmd) => cmd.includes('| wc -l'))).toBe(false);
-    expect(commands.some((cmd) => cmd.startsWith('git rev-list --count'))).toBe(true);
+    // 一次 for-each-ref 取全部本地分支的 ahead/behind，分支多时不再 N+1 次 spawn
+    expect(commands.some((cmd) => cmd.startsWith('git rev-list --count'))).toBe(false);
+    expect(commands.some((cmd) => cmd.includes('upstream:track'))).toBe(true);
   });
 });

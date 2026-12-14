@@ -2,8 +2,9 @@
  * commit-detail 组件单元测试
  * 覆盖：commitDetail 为空的空态、字段渲染（hash/作者/日期/信息）、状态更新与 dispose 行为
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createCommitDetailPanel } from '../components/commit-detail';
+import { host } from '../host';
 import { setState, createInitialState, stateManager } from '../state';
 import type { CommitInfo } from '../state';
 import type { ServiceClient } from '../service';
@@ -85,6 +86,7 @@ describe('commit-detail', () => {
 
       expect(text).toContain('提交详情');
       expect(text).toContain('选择要查看更改的提交');
+      expect(text).toContain('在左侧提交列表中选择一个提交');
       expect(text).not.toContain(sampleCommit.hash);
     });
   });
@@ -114,6 +116,29 @@ describe('commit-detail', () => {
       expect(text).toContain(sampleCommit.message);
       // 空态提示消失
       expect(text).not.toContain('选择要查看更改的提交');
+    });
+
+    it('复制按钮应把哈希与提交信息写入宿主剪贴板', async () => {
+      const writeClipboard = vi.spyOn(host, 'writeClipboard').mockResolvedValue();
+      const { container } = createPanel();
+      setState(s => {
+        s.commitDetail = sampleCommit;
+      });
+
+      const hashBtn = container.querySelector('[data-copy="hash"]') as HTMLElement;
+      expect(hashBtn).not.toBeNull();
+      hashBtn.click();
+      await Promise.resolve();
+      expect(writeClipboard).toHaveBeenCalledWith(sampleCommit.hash);
+      expect(hashBtn.textContent).toBe('已复制');
+
+      const messageBtn = container.querySelector('[data-copy="message"]') as HTMLElement;
+      expect(messageBtn).not.toBeNull();
+      messageBtn.click();
+      await Promise.resolve();
+      expect(writeClipboard).toHaveBeenCalledWith(sampleCommit.message);
+
+      writeClipboard.mockRestore();
     });
 
     it('commitDetail 更新后应该渲染新的提交内容', () => {

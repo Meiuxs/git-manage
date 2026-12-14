@@ -20,20 +20,26 @@ function isRemoteHeadAlias(name: string, headAliases: Set<string>): boolean {
  * @returns 分支列表
  */
 export async function listBranches(options: GitCommandOptions): Promise<Branch[]> {
-  const result = await gitExecStrict('branch -a --format=%(refname:short)|%(objectname:short)|%(subject)', options);
-  
-  // 获取当前分支名称
-  const currentBranch = await getCurrentBranch(options);
-  
+  // 四次查询互不依赖，并行执行：分支列表、当前分支、远程 HEAD 别名、ahead/behind。
+  // ahead/behind 用一次 for-each-ref 取全部本地分支的上游差距，
+  // 不再逐分支 spawn `git rev-list --count`（分支多时首屏会慢上几秒）。
+  const [result, currentBranch, remotesResult, tracks] = await Promise.all([
+    gitExecStrict('branch -a --format=%(refname:short)|%(objectname:short)|%(subject)', options),
+    getCurrentBranch(options),
+    gitExec(['for-each-ref', '--format=%(refname:short)', 'refs/remotes'], options).catch(() => null),
+    gitExec(
+      ['for-each-ref', '--format=%(refname:short)|%(upstream:track,nobracket)', 'refs/heads'],
+      options,
+    )
+      .then((trackResult) => parseBranchTracks(trackResult.stdout))
+      .catch(() => new Map<string, BranchTrack>()),
+  ]);
+
   const branches: Branch[] = [];
   const seen = new Set<string>();
 
   // 远程 HEAD 简称集合：refs/remotes/origin/HEAD → "origin"
   const headAliases = new Set<string>();
-  const remotesResult = await gitExec(
-    ['for-each-ref', '--format=%(refname:short)', 'refs/remotes'],
-    options
-  ).catch(() => null);
   for (const ref of (remotesResult?.stdout ?? '').split('\n')) {
     const trimmed = ref.trim();
     // 形如 "origin" 的裸远程名即 origin/HEAD 的简称
@@ -42,10 +48,6 @@ export async function listBranches(options: GitCommandOptions): Promise<Branch[]
 
   // 解析 git branch 输出
   if (result.stdout) {
-    // 获取未推送分支信息
-    const unpushedMap = await getUnpushedBranches(options);
-    const unpulledMap = await getUnpulledBranches(options);
-    
     for (const line of result.stdout.split('\n')) {
       if (!line.trim()) continue;
 
@@ -59,9 +61,8 @@ export async function listBranches(options: GitCommandOptions): Promise<Branch[]
       const isRemote = name.startsWith('origin/');
       const remote = isRemote ? name.split('/')[0] : undefined;
       
-      // 获取未推送信息
-      const unpushedInfo = unpushedMap.get(name);
-      const unpulledInfo = unpulledMap.get(name);
+      // 上游差距（单次 for-each-ref 的结果）
+      const track = tracks.get(name);
 
       branches.push({
         name,
@@ -70,10 +71,10 @@ export async function listBranches(options: GitCommandOptions): Promise<Branch[]
         remote,
         commit,
         message,
-        hasUnpushed: unpushedInfo?.hasUnpushed ?? false,
-        unpushedCount: unpushedInfo?.unpushedCount ?? 0,
-        hasUnpulled: unpulledInfo?.hasUnpulled ?? false,
-        unpulledCount: unpulledInfo?.unpulledCount ?? 0,
+        hasUnpushed: (track?.unpushedCount ?? 0) > 0,
+        unpushedCount: track?.unpushedCount ?? 0,
+        hasUnpulled: (track?.unpulledCount ?? 0) > 0,
+        unpulledCount: track?.unpulledCount ?? 0,
       });
       seen.add(name);
     }
@@ -100,82 +101,34 @@ export async function listBranches(options: GitCommandOptions): Promise<Branch[]
   return branches;
 }
 
-/**
- * 获取未推送分支信息
- * @param options - Git 命令选项
- * @returns 未推送分支映射
- */
-async function getUnpushedBranches(options: GitCommandOptions): Promise<Map<string, { hasUnpushed: boolean; unpushedCount: number }>> {
-  const map = new Map<string, { hasUnpushed: boolean; unpushedCount: number }>();
-  
-  try {
-    // 使用 git log 检查每个本地分支的未推送提交
-    const result = await gitExec('branch --format=%(refname:short)', options);
-    if (!result.stdout) return map;
-    
-    const localBranches = result.stdout.split('\n').filter(b => b && !b.startsWith('origin/'));
-    
-    for (const branch of localBranches) {
-      try {
-        // 检查本地分支相对于远程分支的提交数。
-        // 不能用 `log ... | wc -l`：gitExec 走 execFile，不经过 shell，
-        // 管道符会被 git 当成路径参数而报 "ambiguous argument"。
-        const unpushedResult = await gitExec(
-          ['rev-list', '--count', `origin/${branch}..${branch}`],
-          options
-        );
-
-        const count = parseInt(unpushedResult.stdout.trim() || '0', 10);
-        if (count > 0) {
-          map.set(branch, { hasUnpushed: true, unpushedCount: count });
-        }
-      } catch {
-        // 远程分支不存在，跳过
-      }
-    }
-  } catch {
-    // 忽略错误
-  }
-  
-  return map;
-}
+/** 单个分支的上游差距（ahead = 未推送，behind = 未拉取） */
+type BranchTrack = {
+  unpushedCount: number;
+  unpulledCount: number;
+};
 
 /**
- * 获取未拉取的远程提交数（Incoming）
- * @param options - Git 命令选项
- * @returns 未拉取分支数量
+ * 解析 `for-each-ref --format=%(upstream:track,nobracket)` 的单次输出
+ * @param stdout 形如 `main|ahead 2, behind 1` 的多行文本（无上游时右侧为空）
+ * @returns 有差距的分支 → ahead/behind 数量
  */
-async function getUnpulledBranches(options: GitCommandOptions): Promise<Map<string, { hasUnpulled: boolean; unpulledCount: number }>> {
-  const map = new Map<string, { hasUnpulled: boolean; unpulledCount: number }>();
-  
-  try {
-    const result = await gitExec('branch --format=%(refname:short)', options);
-    if (!result.stdout) return map;
-    
-    const localBranches = result.stdout.split('\n').filter(b => b && !b.startsWith('origin/'));
-    
-    for (const branch of localBranches) {
-      try {
-        // 检查远程分支相对于本地分支的提交数（未拉取的）。
-        // 同样不能用 shell 管道，原因见 getUnpushedBranches。
-        const unpulledResult = await gitExec(
-          ['rev-list', '--count', `${branch}..origin/${branch}`],
-          options
-        );
-
-        const count = parseInt(unpulledResult.stdout.trim() || '0', 10);
-        if (count > 0) {
-          map.set(branch, { hasUnpulled: true, unpulledCount: count });
-        }
-      } catch {
-        // 远程分支不存在，跳过
-      }
+function parseBranchTracks(stdout: string): Map<string, BranchTrack> {
+  const tracks = new Map<string, BranchTrack>();
+  for (const line of stdout.split('\n')) {
+    if (!line) continue;
+    const separator = line.indexOf('|');
+    if (separator <= 0) continue;
+    const name = line.slice(0, separator);
+    const track = line.slice(separator + 1);
+    const ahead = /ahead (\d+)/.exec(track);
+    const behind = /behind (\d+)/.exec(track);
+    const unpushedCount = ahead ? Number(ahead[1]) : 0;
+    const unpulledCount = behind ? Number(behind[1]) : 0;
+    if (unpushedCount > 0 || unpulledCount > 0) {
+      tracks.set(name, { unpushedCount, unpulledCount });
     }
-  } catch {
-    // 忽略错误
   }
-  
-  return map;
+  return tracks;
 }
 
 /**

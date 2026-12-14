@@ -43,7 +43,8 @@ export function createFileDiffRow(diff: FileDiff, options: FileDiffRowOptions = 
       class="gm-file-diff-item gm-file-diff-row${extraClass}${selectedClass}"
       data-path="${diff.path}"
       title="${title}"
-      role="treeitem"
+      role="option"
+      aria-selected="${options.selected ? 'true' : 'false'}"
       style="${indentStyle}"
     >
       <span class="gm-file-diff-status ${statusClass}">${statusLabel}</span>

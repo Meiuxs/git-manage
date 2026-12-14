@@ -10,6 +10,8 @@
  * 视口底部空间不足时向上翻转。
  */
 
+import { bindMenuKeyboard } from './menu-keyboard';
+
 /** 下拉菜单条目 */
 export interface DropdownMenuItem {
   /** 选择回调携带的标识（分组标题/分隔线可为占位值） */
@@ -38,6 +40,8 @@ interface DropdownMenuInstance {
   onOutsideClick: (ev: MouseEvent) => void;
   /** Escape 键关闭的监听 */
   onKeydown: (ev: KeyboardEvent) => void;
+  /** 键盘导航清理函数（关闭时释放 document 监听） */
+  disposeKeyboard: (() => void) | null;
 }
 
 /** 菜单与锚点之间的垂直间隙（px） */
@@ -73,6 +77,8 @@ function closeMenu(instance: DropdownMenuInstance, reason: string): void {
   }
   document.removeEventListener('click', instance.onOutsideClick);
   document.removeEventListener('keydown', instance.onKeydown);
+  instance.disposeKeyboard?.();
+  instance.disposeKeyboard = null;
   instance.menu.remove();
 
   if (current === instance) current = null;
@@ -211,7 +217,16 @@ export function showDropdownMenu(
     outsideTimer: null,
     onOutsideClick: () => {},
     onKeydown: () => {},
+    disposeKeyboard: null,
   };
+
+  instance.disposeKeyboard = bindMenuKeyboard({
+    container: menu,
+    itemSelector: '.gm-dropdown-item',
+    isDisabled: (item) => item.dataset.disabled === 'true',
+    onClose: () => closeMenu(instance, 'keyboard'),
+    onEscape: () => closeMenu(instance, 'escape'),
+  });
 
   instance.onOutsideClick = (ev: MouseEvent): void => {
     if (!menu.isConnected) {
