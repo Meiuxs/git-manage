@@ -454,6 +454,23 @@
   user-select: none;
 }
 
+/* 远程 origin 分组行（一级，缩进同本地文件夹） */
+.gm-branch-remote-header {
+  display: flex;
+  align-items: center;
+  padding: 5px 10px 5px 28px;
+  font-size: var(--gm-text-label);
+  color: var(--gm-fg);
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+}
+
+/* 远程文件夹分组行（二级，再缩进 20px） */
+.gm-branch-remote-folder-header {
+  padding-left: 48px;
+}
+
 /* 分支项 */
 .gm-branch-item {
   display: flex;

@@ -309,6 +309,49 @@ describe('branch-panel', () => {
     expect(groupHeader('远程').getAttribute('aria-expanded')).toBe('false');
   });
 
+  it('远程分支应按 origin → 文件夹 → 分支 分层并去掉远程前缀显示', () => {
+    setState(s => {
+      s.branches = [
+        { name: 'main', isCurrent: true, isRemote: false },
+        { name: 'origin/main', isCurrent: false, isRemote: true, remote: 'origin' },
+        { name: 'origin/release', isCurrent: false, isRemote: true, remote: 'origin' },
+        { name: 'origin/feature/a', isCurrent: false, isRemote: true, remote: 'origin' },
+        { name: 'origin/feature/b', isCurrent: false, isRemote: true, remote: 'origin' },
+        { name: 'upstream/dev', isCurrent: false, isRemote: true, remote: 'upstream' },
+      ];
+    });
+    createPanel();
+
+    // 远程分区默认折叠
+    expect(branchItem('origin/main')).toBeFalsy();
+    groupHeader('远程').click();
+
+    // 展开远程分区后，origin / upstream 两个远程分组默认展开
+    expect(groupHeader('remote:origin')).toBeTruthy();
+    expect(groupHeader('remote:origin').getAttribute('aria-expanded')).toBe('true');
+    expect(groupHeader('remote:upstream')).toBeTruthy();
+
+    // 根分支显示去掉前缀的名字，data-branch 仍保留完整名
+    const main = branchItem('origin/main');
+    expect(main).toBeTruthy();
+    expect(main.querySelector('.gm-branch-item-name')?.textContent).toBe('main');
+    expect(main.style.paddingLeft).toBe('64px');
+
+    // 文件夹默认折叠；展开后显示相对名并再缩进一级
+    expect(groupHeader('remote:origin/feature')).toBeTruthy();
+    expect(branchItem('origin/feature/a')).toBeFalsy();
+    groupHeader('remote:origin/feature').click();
+    const a = branchItem('origin/feature/a');
+    expect(a).toBeTruthy();
+    expect(a.querySelector('.gm-branch-item-name')?.textContent).toBe('feature/a');
+    expect(a.style.paddingLeft).toBe('84px');
+
+    // origin 分组自身可折叠
+    groupHeader('remote:origin').click();
+    expect(branchItem('origin/main')).toBeFalsy();
+    expect(groupHeader('remote:origin').getAttribute('aria-expanded')).toBe('false');
+  });
+
   it('点击本地分组标题应该折叠再恢复展开（当前分支随本地分组显隐）', () => {
     setState(s => { s.branches = makeBranches(); });
     createPanel();
@@ -1060,10 +1103,10 @@ describe('branch-panel', () => {
 
     panel.expandAll();
 
-    // 集合 = 初始 {'本地'} + '远程' + 多级分支首段 'a' + 远程首段 'origin' = 4；
+    // 集合 = 初始 {'本地','remote:origin'} + '远程' + 多级分支首段 'a' + 远程首段 'origin' = 5；
     // 无 '/' 的根分支（main/develop）不产生文件夹 key，'a/b/c' 只取第一段
     expect(parsePayloads(debugSpy.mock.calls)).toEqual([
-      { prefix: '[branch-panel]', event: 'expand_all', groupCount: 4 },
+      { prefix: '[branch-panel]', event: 'expand_all', groupCount: 5 },
     ]);
 
     expect(branchItem('a/b/c')).toBeTruthy();
