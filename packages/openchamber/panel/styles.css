@@ -1247,13 +1247,13 @@ body.gm-resizing-v {
  */
 .gm-split-diff {
   display: grid;
-  /* 不折行时列宽按内容取 max-content，轨道溢出容器形成横向滚动；
+  /* 不折行时列宽按内容取 max-content；脚本再把过窄的一侧提升到容器一半，
+     保证视口内始终同时看得到左右两栏，长内容由整块内容区横向滚动。
      容器自身必须保持 100% 宽（不能 max-content），否则元素与内容等宽，
-     scrollWidth == clientWidth，overflow:auto 没有可滚动区间，长行会被父级裁掉。
-     --gm-split-col 由脚本按两侧较长内容写入，让左右两列等宽，避免一边窄一边宽 */
+     scrollWidth == clientWidth，overflow:auto 没有可滚动区间，长行会被父级裁掉 */
   grid-template-columns:
-    44px var(--gm-split-col, minmax(max-content, 1fr))
-    44px var(--gm-split-col, minmax(max-content, 1fr));
+    44px var(--gm-split-col-left, minmax(max-content, 1fr))
+    44px var(--gm-split-col-right, minmax(max-content, 1fr));
   width: 100%;
   align-content: start;
   align-items: stretch;
@@ -3240,14 +3240,24 @@ body.gm-resizing-v {
   background: var(--gm-hover);
 }
 
-/* 折叠箭头：与文件行的状态字母同宽（20px），保证目录名与文件名对齐 */
+/* 折叠箭头：紧贴文件夹图标，目录名的起点与下一级文件名对齐 */
 .gm-file-tree-caret {
-  flex: 0 0 20px;
-  width: 20px;
+  flex: 0 0 12px;
+  width: 12px;
+  margin-right: 2px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--gm-subtle);
+  color: var(--gm-muted);
+}
+
+/* 文件夹图标：与文件名同色系，帮助快速区分目录与文件 */
+.gm-file-tree-icon {
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
+  margin-right: 8px;
+  color: var(--gm-muted);
 }
 
 .gm-file-tree-caret svg {

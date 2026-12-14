@@ -10,7 +10,7 @@ import { html } from '../html';
 import type { FileDiff } from '../state';
 import type { ServiceClient } from '../service';
 import { t } from '../i18n';
-import { refreshSplitColumnWidth, renderDiffLines, type DiffLayout } from './diff-lines';
+import { refreshSplitColumnWidths, renderDiffLines, type DiffLayout } from './diff-lines';
 import { createDiffLayoutToggle, defaultDiffLayout } from './diff-layout-toggle';
 import { createFileDiffRow } from './file-row';
 import { renderFileTree } from './file-tree';
@@ -157,7 +157,7 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
    */
   const onWindowResize = (): void => {
     // 并排两列宽度跟随容器宽度，布局是否锁定都要重算
-    refreshSplitColumnWidth(contentEl);
+    refreshSplitColumnWidths(contentEl);
     if (layoutPinned) return;
     const width = contentEl.clientWidth > 0
       ? contentEl.clientWidth

@@ -190,27 +190,29 @@ describe('并排列宽', () => {
     headRight.getBoundingClientRect = () => ({ width: right } as unknown as DOMRect);
   }
 
-  it('两侧内容长短不一时取较长者，让左右列等宽', async () => {
+  it('短内容一侧也至少占容器一半，长内容一侧按自身宽度', async () => {
     const target = render([
       { type: 'delete', content: 'short', oldLine: 1 },
       { type: 'add', content: 'a much longer new line', newLine: 1 },
     ]);
-    measure(target, 800, 200, 1200);
+    measure(target, 800, 100, 1200);
 
     await Promise.resolve();
 
-    // 右侧内容宽 1200 - 44 = 1156，左列跟随同一宽度
-    expect(target.style.getPropertyValue('--gm-split-col')).toBe('1156px');
+    // 左内容 100 - 44 = 56，提升到一半 356；右侧 1200 - 44 = 1156
+    expect(target.style.getPropertyValue('--gm-split-col-left')).toBe('356px');
+    expect(target.style.getPropertyValue('--gm-split-col-right')).toBe('1156px');
   });
 
-  it('内容较短时两列至少各占容器一半', async () => {
+  it('两侧内容都短时各占容器一半', async () => {
     const target = render([{ type: 'context', content: 'x', oldLine: 1, newLine: 1 }]);
     measure(target, 800, 100, 120);
 
     await Promise.resolve();
 
     // (800 - 44 * 2) / 2 = 356
-    expect(target.style.getPropertyValue('--gm-split-col')).toBe('356px');
+    expect(target.style.getPropertyValue('--gm-split-col-left')).toBe('356px');
+    expect(target.style.getPropertyValue('--gm-split-col-right')).toBe('356px');
   });
 
   it('统一视图不设置并排列宽变量', async () => {
@@ -218,6 +220,7 @@ describe('并排列宽', () => {
 
     await Promise.resolve();
 
-    expect(target.style.getPropertyValue('--gm-split-col')).toBe('');
+    expect(target.style.getPropertyValue('--gm-split-col-left')).toBe('');
+    expect(target.style.getPropertyValue('--gm-split-col-right')).toBe('');
   });
 });
