@@ -212,6 +212,23 @@ describe('dropdown-menu', () => {
       expect(getRow(menu, 'ok').classList.contains('gm-dropdown-item-disabled')).toBe(false);
       expect(getRow(menu, 'off').classList.contains('gm-dropdown-item-disabled')).toBe(true);
     });
+
+    it('危险操作项应带 danger 类（移除 worktree 等破坏性动作）', () => {
+      const anchor = createAnchor('anchor-danger');
+      showDropdownMenu(
+        anchor,
+        [
+          { id: 'del', label: '移除', danger: true },
+          { id: 'del-off', label: '移除(禁用)', danger: true, disabled: true },
+        ],
+        vi.fn(),
+      );
+
+      const menu = getMenu();
+      expect(getRow(menu, 'del').classList.contains('gm-dropdown-item-danger')).toBe(true);
+      expect(getRow(menu, 'del-off').classList.contains('gm-dropdown-item-danger')).toBe(true);
+      expect(getRow(menu, 'del-off').dataset.disabled).toBe('true');
+    });
   });
 
   describe('选择回调', () => {

@@ -138,6 +138,10 @@ export const ICONS: Record<string, Icon> = {
   tag: {
     svg: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M2 2H7L14 9L9 14L2 7V2Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>`,
   },
+  // 文件夹（Worktrees 行，对齐资源管理器）
+  folder: {
+    svg: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M2 4.5C2 3.672 2.672 3 3.5 3H6L7.5 4.5H12.5C13.328 4.5 14 5.172 14 6V11C14 11.828 13.328 12.5 12.5 12.5H3.5C2.672 12.5 2 11.828 2 11V4.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>`,
+  },
   // 加载中 (spinner)
   loading: {
     svg: `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M8 1V3M8 13V15M1 8H3M13 8H15M2.9 2.9L4.3 4.3M11.7 11.7L13.1 13.1M13.1 2.9L11.7 4.3M4.3 11.7L2.9 13.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><animateTransform attributeName="transform" type="rotate" from="0 8 8" to="360 8 8" dur="1s" repeatCount="indefinite"/></path></svg>`,

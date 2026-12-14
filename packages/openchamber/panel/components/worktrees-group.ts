@@ -1,0 +1,374 @@
+/**
+ * Worktrees 分组（左栏分支树内）
+ *
+ * 对齐 IDEA/资源管理器的 worktree 管理：列出、创建、移除与清理。
+ * 操作入口全部走右键菜单（分组头/行均可右键），头部只保留 caret + 标题 + 数量，
+ * 避免在 220px 窄栏里塞图标按钮。
+ */
+
+import { html } from '../html';
+import { t } from '../i18n';
+import { getState, subscribeFields } from '../state';
+import type { ServiceClient } from '../service';
+import type { HostClient } from '@openchamber/sdk';
+import { getIcon } from '../icons';
+import { treeCaret } from './tree-caret';
+import { showDropdownMenu, type DropdownMenuItem } from './dropdown-menu';
+import { showConfirmDialog, showPromptDialog } from './dialogs';
+import { showOperationError } from './errors';
+
+/** worktree 信息（与 service 返回结构对齐） */
+export interface WorktreeInfo {
+  /** worktree 绝对路径 */
+  path: string;
+  /** 检出的提交哈希 */
+  head: string;
+  /** 分支引用或 null */
+  branch: string | null;
+  /** 是否裸仓库 */
+  bare: boolean;
+  /** 是否 detached HEAD */
+  detached: boolean;
+  /** 锁定原因 */
+  locked: string | null;
+  /** 是否主工作区 */
+  isMain: boolean;
+}
+
+/** 分组句柄 */
+export interface WorktreesGroupHandle {
+  /** 重新加载列表 */
+  refresh: () => Promise<void>;
+  /** 展开分组 */
+  expand: () => void;
+  /** 折叠分组 */
+  collapse: () => void;
+  /** 释放资源 */
+  dispose: () => void;
+}
+
+/** 分组实例序号：保证 aria-controls 指向的 list id 唯一（测试会同时创建多个实例） */
+let groupSeq = 0;
+
+/**
+ * 取路径最后一段（Windows/Unix 通配；无分隔符时原样返回）
+ * @param path 绝对路径
+ * @returns 路径末段
+ */
+function lastPathSegment(path: string): string {
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  return parts.length > 0 ? parts[parts.length - 1]! : path;
+}
+
+/**
+ * 工作树行的显示名：分支名优先，detached 用短哈希，裸仓库回退到目录名
+ * @param worktree worktree 数据
+ * @returns 显示名
+ */
+function displayName(worktree: WorktreeInfo): string {
+  if (worktree.detached) return `detached ${worktree.head.slice(0, 7)}`;
+  if (worktree.branch) return worktree.branch.replace('refs/heads/', '');
+  return lastPathSegment(worktree.path);
+}
+
+/**
+ * 创建 Worktrees 分组
+ * @param container 挂载容器（分支树顶部）
+ * @param service 服务客户端
+ * @param directory 仓库目录
+ * @param host 宿主客户端（toast 提示）
+ * @returns 分组句柄
+ */
+export function createWorktreesGroup(
+  container: HTMLElement,
+  service: ServiceClient,
+  directory: string,
+  host: HostClient,
+): WorktreesGroupHandle {
+  let disposed = false;
+  let expanded = true;
+  let loadError = false;
+  /** 首次加载是否已结束：结束前不显示空态，避免「没有 worktree」一闪而过 */
+  let loaded = false;
+  let items: WorktreeInfo[] = [];
+  /** 状态订阅取消函数（分支搜索框过滤工作树） */
+  let unsubscribe: (() => void) | null = null;
+
+  const listId = `gm-worktree-list-${++groupSeq}`;
+
+  container.innerHTML = '';
+  const root = html`
+    <div class="gm-worktree-group" data-worktrees>
+      <div
+        data-worktree-header
+        class="gm-branch-group-header gm-worktree-header"
+        aria-expanded="true"
+        aria-controls="${listId}"
+        title="${t('worktree.hint')}"
+      >
+        ${treeCaret(true)}<span class="gm-group-icon">${getIcon('folder')}</span><span class="gm-worktree-title">${t('worktree.title')}</span>
+        <span data-worktree-count class="gm-worktree-count"></span>
+      </div>
+      <div data-worktree-list id="${listId}" class="gm-worktree-list"></div>
+    </div>
+  `;
+  container.appendChild(root);
+
+  const header = root.querySelector<HTMLElement>('[data-worktree-header]')!;
+  const listEl = root.querySelector<HTMLElement>('[data-worktree-list]')!;
+  const countEl = root.querySelector<HTMLElement>('[data-worktree-count]')!;
+
+  /** 同步折叠状态（caret 方向 / aria-expanded / 列表显隐） */
+  const syncExpanded = (): void => {
+    header.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    header.querySelector('.gm-tree-caret')?.classList.toggle('gm-tree-caret-open', expanded);
+    listEl.hidden = !expanded;
+  };
+
+  /** 当前搜索词（分支搜索框同时过滤工作树） */
+  const currentFilter = (): string => getState().branchFilter.trim().toLowerCase();
+
+  /**
+   * 判断工作树是否匹配当前搜索词（分支名或路径）
+   * @param worktree worktree 数据
+   * @param filter 已小写化的搜索词
+   * @returns 是否显示
+   */
+  const matches = (worktree: WorktreeInfo, filter: string): boolean => (
+    !filter
+    || displayName(worktree).toLowerCase().includes(filter)
+    || worktree.path.toLowerCase().includes(filter)
+  );
+
+  /** 渲染加载失败兜底：一行文字 + 刷新入口，避免无按钮可点 */
+  const renderError = (): HTMLElement => {
+    const row = html`
+      <div class="gm-worktree-error">
+        <span>${t('worktree.loadFailed')}</span>
+        <button type="button" class="gm-worktree-link" data-worktree-retry>${t('worktree.refresh')}</button>
+      </div>
+    `;
+    row.querySelector('[data-worktree-retry]')?.addEventListener('click', () => { void load(); });
+    return row;
+  };
+
+  /** 渲染空态兜底：一行文字 + 新建入口 */
+  const renderEmpty = (): HTMLElement => {
+    const row = html`
+      <div class="gm-worktree-empty">
+        <span>${t('worktree.empty')}</span>
+        <button type="button" class="gm-worktree-link" data-worktree-add>${t('worktree.add')}</button>
+      </div>
+    `;
+    row.querySelector('[data-worktree-add]')?.addEventListener('click', onAdd);
+    return row;
+  };
+
+  /** 渲染列表行（受搜索词过滤） */
+  const renderList = (): void => {
+    const filter = currentFilter();
+    const visible = items.filter(item => matches(item, filter));
+    countEl.textContent = loaded ? `(${visible.length})` : '';
+    listEl.innerHTML = '';
+
+    if (!loaded) return;
+    if (loadError) {
+      listEl.appendChild(renderError());
+      return;
+    }
+    if (items.length === 0) {
+      listEl.appendChild(renderEmpty());
+      return;
+    }
+
+    for (const item of visible) {
+      const row = html`
+        <div class="gm-worktree-row" data-path="${item.path}" title="${item.path}">
+          <span class="gm-worktree-icon" aria-hidden="true">${getIcon('folder')}</span>
+          <span class="gm-worktree-name">${displayName(item)}</span>
+          ${item.isMain ? html`<span class="gm-worktree-tag-main">${t('worktree.main')}</span>` : ''}
+          ${item.locked ? html`<span class="gm-worktree-tag-lock">🔒 ${item.locked}</span>` : ''}
+        </div>
+      `;
+      listEl.appendChild(row);
+    }
+  };
+
+  /**
+   * 拉取 worktree 列表
+   * @returns 是否成功
+   */
+  const load = async (): Promise<boolean> => {
+    if (disposed) return false;
+    try {
+      const list = await service.listWorktrees(directory);
+      if (disposed) return false;
+      items = list;
+      loadError = false;
+      loaded = true;
+      renderList();
+      console.debug(JSON.stringify({ prefix: '[worktree]', event: 'list_loaded', count: list.length }));
+      return true;
+    } catch (e) {
+      if (disposed) return false;
+      items = [];
+      loadError = true;
+      loaded = true;
+      renderList();
+      console.error(JSON.stringify({ prefix: '[worktree]', event: 'list_error', error: String(e) }));
+      return false;
+    }
+  };
+
+  /** 右键「刷新」：重新拉取并提示结果 */
+  const onRefresh = async (): Promise<void> => {
+    const ok = await load();
+    void host.toast({
+      kind: ok ? 'success' : 'error',
+      message: ok ? t('worktree.refreshed') : t('worktree.loadFailed'),
+    }).catch(() => {});
+  };
+
+  /** 右键「清理失效项」 */
+  const onPrune = async (): Promise<void> => {
+    try {
+      const before = items.length;
+      await service.pruneWorktrees(directory);
+      // 清理成功后列表刷新失败：保留错误态与重试入口，不误报「清理了 N 个」
+      const ok = await load();
+      if (!ok) {
+        void host.toast({ kind: 'error', message: t('worktree.loadFailed') }).catch(() => {});
+        return;
+      }
+      const removed = before - items.length;
+      void host.toast({
+        kind: 'success',
+        message: removed > 0
+          ? t('worktree.pruneDone', { n: removed })
+          : t('worktree.pruneNothing'),
+      }).catch(() => {});
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(JSON.stringify({ prefix: '[worktree]', event: 'prune_error', error: message }));
+      void host.toast({ kind: 'error', message: `${t('worktree.pruneFailed')}: ${message}`, copy: true, dismiss: true }).catch(() => {});
+    }
+  };
+
+  /** 右键「新建 worktree」：弹多字段输入对话框 */
+  const onAdd = (): void => {
+    showPromptDialog(
+      t('worktree.add'),
+      [
+        { label: t('worktree.addPathPrompt'), placeholder: '/path/to/worktree' },
+        { label: t('worktree.addBranchPrompt', { base: 'HEAD' }), placeholder: 'feature/xxx' },
+      ],
+      async ([path, branch]) => {
+        if (!path || !branch) return;
+        try {
+          await service.addWorktree(directory, path, branch, true, undefined);
+          await load();
+          void host.toast({ kind: 'success', message: t('worktree.added', { path }) }).catch(() => {});
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          console.error(JSON.stringify({ prefix: '[worktree]', event: 'add_error', path, branch, error: message }));
+          showConfirmDialog(`${t('worktree.addFailed')}: ${message}`, () => {}, true);
+        }
+      },
+    );
+  };
+
+  /**
+   * 移除 worktree（含「有未提交改动 → 强制移除」二次确认）
+   * @param worktree 目标工作树
+   */
+  const onRemove = (worktree: WorktreeInfo): void => {
+    showConfirmDialog(t('worktree.removeConfirm', { path: worktree.path }), async () => {
+      try {
+        await service.removeWorktree(directory, worktree.path, false);
+        await load();
+        void host.toast({ kind: 'success', message: t('worktree.removed') }).catch(() => {});
+      } catch (e) {
+        const message = e instanceof Error ? e.message : String(e);
+        console.error(JSON.stringify({ prefix: '[worktree]', event: 'remove_error', path: worktree.path, error: message }));
+        if (message.toLowerCase().includes('modified') || message.toLowerCase().includes('untracked')) {
+          showConfirmDialog(t('worktree.forceConfirm', { path: worktree.path }), async () => {
+            try {
+              await service.removeWorktree(directory, worktree.path, true);
+              await load();
+              void host.toast({ kind: 'success', message: t('worktree.removed') }).catch(() => {});
+            } catch (forceErr) {
+              showOperationError(forceErr, 'worktree.removeFailed', '[worktree]', 'force_remove_error', host);
+            }
+          }, true);
+        } else {
+          showOperationError(e, 'worktree.removeFailed', '[worktree]', 'remove_error', host);
+        }
+      }
+    }, true);
+  };
+
+  /**
+   * 打开右键菜单
+   * @param event 右键事件（用于阻止浏览器默认菜单）
+   * @param anchor 菜单锚点（行或分组头）
+   * @param target 触发右键的行对应工作树；分组头为 null（移除置灰）
+   */
+  const openMenu = (event: MouseEvent, anchor: HTMLElement, target: WorktreeInfo | null): void => {
+    event.preventDefault();
+    event.stopPropagation();
+    const removable = target !== null && !target.isMain;
+    const menuItems: DropdownMenuItem[] = [
+      { id: 'add', label: t('worktree.add') },
+      { id: 'refresh', label: t('worktree.refresh') },
+      { id: 'prune', label: t('worktree.prune') },
+      { id: 'sep', label: '', kind: 'separator' },
+      { id: 'remove', label: t('worktree.remove'), disabled: !removable, danger: true },
+    ];
+    showDropdownMenu(anchor, menuItems, (id) => {
+      if (id === 'add') {
+        onAdd();
+      } else if (id === 'refresh') {
+        void onRefresh();
+      } else if (id === 'prune') {
+        void onPrune();
+      } else if (id === 'remove' && target && removable) {
+        onRemove(target);
+      }
+    });
+  };
+
+  header.addEventListener('click', () => {
+    expanded = !expanded;
+    syncExpanded();
+  });
+
+  root.addEventListener('contextmenu', (event) => {
+    if (disposed) return;
+    const target = event.target as HTMLElement;
+    const row = target.closest<HTMLElement>('[data-path]');
+    const worktree = row ? items.find(item => item.path === row.dataset.path) ?? null : null;
+    openMenu(event, row ?? header, worktree);
+  });
+
+  // 搜索框同时过滤工作树：分支面板的 branchFilter 变化时局部重绘
+  unsubscribe = subscribeFields(['branchFilter'], () => {
+    if (!disposed) renderList();
+  });
+
+  syncExpanded();
+  renderList();
+  void load();
+
+  return {
+    refresh: async () => { await load(); },
+    expand: () => { expanded = true; syncExpanded(); },
+    collapse: () => { expanded = false; syncExpanded(); },
+    dispose: () => {
+      if (disposed) return;
+      disposed = true;
+      unsubscribe?.();
+      unsubscribe = null;
+      container.innerHTML = '';
+    },
+  };
+}

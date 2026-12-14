@@ -388,20 +388,48 @@
   align-items: center;
   padding: 6px 10px;
   font-size: var(--gm-text-label);
-  color: var(--gm-muted);
+  /* 分组标题：前景色 + 加粗，与下层的分支项拉开层次 */
+  color: var(--gm-fg);
+  font-weight: 600;
   cursor: pointer;
   user-select: none;
 }
 
-/* 分组箭头 */
-.gm-branch-group-arrow {
+/* 分组折叠箭头（chevron）：展开时旋转 90° 朝下，替代旧版 ▼/▶ 文本箭头 */
+.gm-tree-caret {
+  flex: 0 0 12px;
+  width: 12px;
+  height: 12px;
   margin-right: 4px;
-  font-size: 0.714rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--gm-subtle);
+}
+
+.gm-tree-caret svg {
+  transition: transform 120ms ease-out;
+}
+
+.gm-tree-caret-open svg {
+  transform: rotate(90deg);
+}
+
+/* 分组图标：位于 caret 与标题之间；弱化图标以突出标题文字 */
+.gm-group-icon {
+  width: 16px;
+  height: 16px;
+  margin-right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--gm-muted);
 }
 
 /* 文件夹分组容器（带缩进） */
 .gm-branch-folder {
-  margin-left: 12px;
+  margin-left: 14px;
 }
 
 /* 文件夹分组标题行 */
@@ -410,7 +438,8 @@
   align-items: center;
   padding: 5px 10px;
   font-size: var(--gm-text-label);
-  color: var(--gm-muted);
+  color: var(--gm-fg);
+  font-weight: 500;
   cursor: pointer;
   user-select: none;
 }
@@ -419,7 +448,7 @@
 .gm-branch-item {
   display: flex;
   align-items: center;
-  padding: 5px 10px 5px 20px;
+  padding: 5px 10px 5px 26px;
   cursor: pointer;
   font-size: var(--gm-text-sm);
   transition: background-color 120ms ease-out;
@@ -439,6 +468,11 @@
 .gm-branch-item-icon {
   margin-right: 6px;
   flex-shrink: 0;
+}
+
+/* 当前分支图标位是 ✓：用前景色而非弱化色，和加粗分支名一起突出 */
+.gm-branch-item-icon-current {
+  color: var(--gm-fg);
 }
 
 /* 收藏星标 */
@@ -465,18 +499,31 @@
   color: var(--gm-primary-text);
 }
 
-/* 未推送徽标 */
-.gm-branch-badge-unpushed {
-  font-size: 0.857rem;
-  color: var(--gm-success-text);
-  margin-left: 4px;
+/* 领先/落后徽标：数字在前、箭头在后，加粗 + 等宽数字，让提交差数更醒目 */
+.gm-branch-badge {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 1px;
+  margin-left: 6px;
+  font-size: var(--gm-text-xs);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  flex-shrink: 0;
 }
 
-/* 未拉取徽标 */
-.gm-branch-badge-unpulled {
-  font-size: 0.857rem;
+.gm-branch-badge-arrow {
+  font-size: 1.08em;
+}
+
+/* 领先（未推送）：成功色 */
+.gm-branch-badge-ahead {
+  color: var(--gm-success-text);
+}
+
+/* 落后（未拉取）：信息色 */
+.gm-branch-badge-behind {
   color: var(--gm-info-text);
-  margin-left: 4px;
 }
 
 /* ============ commit-list ============ */
@@ -1247,13 +1294,13 @@ body.gm-resizing-v {
  */
 .gm-split-diff {
   display: grid;
-  /* 不折行时列宽按内容取 max-content，轨道溢出容器形成横向滚动；
+  /* 不折行时列宽按内容取 max-content；脚本再把过窄的一侧提升到容器一半，
+     保证视口内始终同时看得到左右两栏，长内容由整块内容区横向滚动。
      容器自身必须保持 100% 宽（不能 max-content），否则元素与内容等宽，
-     scrollWidth == clientWidth，overflow:auto 没有可滚动区间，长行会被父级裁掉。
-     --gm-split-col 由脚本按两侧较长内容写入，让左右两列等宽，避免一边窄一边宽 */
+     scrollWidth == clientWidth，overflow:auto 没有可滚动区间，长行会被父级裁掉 */
   grid-template-columns:
-    44px var(--gm-split-col, minmax(max-content, 1fr))
-    44px var(--gm-split-col, minmax(max-content, 1fr));
+    44px var(--gm-split-col-left, minmax(max-content, 1fr))
+    44px var(--gm-split-col-right, minmax(max-content, 1fr));
   width: 100%;
   align-content: start;
   align-items: stretch;
@@ -1929,6 +1976,11 @@ body.gm-resizing-v {
   cursor: default;
 }
 
+/* 危险操作项（移除 worktree 等） */
+.gm-dropdown-item-danger {
+  color: var(--gm-error-text);
+}
+
 /* 悬停高亮（仅未禁用的可选项响应） */
 .gm-dropdown-item-hover {
   background: var(--gm-hover);
@@ -2518,102 +2570,105 @@ body.gm-resizing-v {
   margin-top: 2px;
 }
 
-/* ============ worktrees-panel ============ */
+/* ============ worktrees-group ============ */
 
 /**
- * worktrees-panel 工作区列表面板样式
- * 主题色/字体/圆角走 --gm-* 语义变量
+ * worktrees-group 左栏工作树分组样式
+ * 头部与分支分组一致（caret + 标题 + 数量），操作入口走右键菜单
  */
 
-.gm-wt-toolbar {
+.gm-worktree-group {
+  margin-bottom: 4px;
+}
+
+.gm-worktree-title {
+  flex: 0 0 auto;
+  color: inherit;
+}
+
+.gm-worktree-count {
+  margin-left: 4px;
+  font-size: var(--gm-text-xs);
+  color: var(--gm-subtle);
+}
+
+.gm-worktree-list {
+  display: flex;
+  flex-direction: column;
+}
+
+/* 折叠时隐藏列表：.gm-worktree-list 的 display:flex 会覆盖 [hidden] 的 UA 样式 */
+.gm-worktree-list[hidden] {
+  display: none;
+}
+
+.gm-worktree-row {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 8px;
-  box-shadow: inset 0 -0.5px 0 var(--gm-hairline);
-  flex-shrink: 0;
-}
-
-.gm-wt-slot {
-  display: inline-flex;
-  align-items: center;
-}
-
-.gm-wt-count {
-  font-size: var(--gm-text-xs);
-  color: var(--gm-muted);
-  margin-left: 4px;
-}
-
-.gm-wt-list {
-  flex: 1;
-  overflow-y: auto;
-  min-height: 0;
-}
-
-.gm-wt-empty {
-  padding: 12px 8px;
-  color: var(--gm-subtle);
-  font-size: var(--gm-text-xs);
-}
-
-.gm-wt-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 10px;
-  border-bottom: none;
-  font-size: var(--gm-text-xs);
+  padding: 5px 10px 5px 26px;
+  font-size: var(--gm-text-sm);
+  color: var(--gm-fg);
+  cursor: default;
   transition: background-color 120ms ease-out;
 }
 
-.gm-wt-badge {
+.gm-worktree-row:hover {
+  background: var(--gm-hover);
+}
+
+.gm-worktree-icon {
+  display: inline-flex;
+  align-items: center;
   flex-shrink: 0;
-  padding: 0 5px;
-  border-radius: 2px;
-  font-size: 0.857rem;
+  color: var(--gm-muted);
 }
 
-.gm-wt-badge-main {
-  background: var(--gm-selection);
-  color: var(--gm-primary-text);
-}
-
-.gm-wt-badge-normal {
-  background: var(--gm-muted-surface);
-  color: var(--gm-warning-text);
-}
-
-.gm-wt-path {
+.gm-worktree-name {
   flex: 1;
-  color: var(--gm-fg);
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.gm-wt-tag-main {
+.gm-worktree-tag-main {
   color: var(--gm-primary-text);
   font-size: 0.857rem;
   flex-shrink: 0;
 }
 
-.gm-wt-tag-lock {
+.gm-worktree-tag-lock {
   color: var(--gm-warning-text);
   font-size: 0.857rem;
   flex-shrink: 0;
 }
 
-.gm-wt-remove-slot {
-  display: inline-flex;
+.gm-worktree-empty,
+.gm-worktree-error {
+  display: flex;
   align-items: center;
-  flex-shrink: 0;
+  gap: 6px;
+  padding: 6px 10px 6px 26px;
+  font-size: var(--gm-text-xs);
+  color: var(--gm-subtle);
 }
 
-.gm-wt-load-error {
-  padding: 12px 8px;
+.gm-worktree-error {
   color: var(--gm-error-text);
+}
+
+.gm-worktree-link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--gm-primary-text);
   font-size: var(--gm-text-xs);
+  cursor: pointer;
+}
+
+.gm-worktree-link:hover {
+  text-decoration: underline;
 }
 
 /* ============ main-chrome ============ */
@@ -2723,6 +2778,8 @@ body.gm-resizing-v {
   flex-direction: column;
   overflow: hidden;
   border-bottom: none;
+  /* 与下方差异预览同色：列表区不再露出详情栏的米色底 */
+  background: var(--gm-bg);
 }
 
 /* C2：提交详情 */
@@ -2737,10 +2794,35 @@ body.gm-resizing-v {
 /* 底部可折叠面板容器 */
 .gm-bottom-panel {
   display: none;
+  flex: 0 0 auto;
   height: 220px;
   min-height: 120px;
-  border-top: 1px solid var(--gm-hairline);
   overflow: hidden;
+}
+
+/* 内容区与底部面板之间的拖动条（分隔线由它绘制，面板不再自带 border-top） */
+.gm-bottom-resizer {
+  position: relative;
+  flex: 0 0 7px;
+  display: none;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.gm-bottom-resizer::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 3px;
+  height: 1px;
+  background: var(--gm-hairline);
+  transition: background-color 120ms ease-out;
+}
+
+.gm-bottom-resizer:hover::before,
+.gm-bottom-resizer:focus-visible::before {
+  background: var(--gm-focus);
 }
 
 /* Tab 栏 */
@@ -3241,14 +3323,24 @@ body.gm-resizing-v {
   background: var(--gm-hover);
 }
 
-/* 折叠箭头：与文件行的状态字母同宽（20px），保证目录名与文件名对齐 */
+/* 折叠箭头：紧贴文件夹图标，目录名的起点与下一级文件名对齐 */
 .gm-file-tree-caret {
-  flex: 0 0 20px;
-  width: 20px;
+  flex: 0 0 12px;
+  width: 12px;
+  margin-right: 2px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--gm-subtle);
+  color: var(--gm-muted);
+}
+
+/* 文件夹图标：与文件名同色系，帮助快速区分目录与文件 */
+.gm-file-tree-icon {
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
+  margin-right: 8px;
+  color: var(--gm-muted);
 }
 
 .gm-file-tree-caret svg {

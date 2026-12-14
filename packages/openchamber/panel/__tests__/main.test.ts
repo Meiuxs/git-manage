@@ -1,7 +1,7 @@
 /**
  * 主入口底部页签单元测试（SDK UI Kit mountTabs 接线）
- * 覆盖：底部页签渲染 Git/控制台/Worktrees 三项、点击切换 activeId、
- * 点击激活的可折叠页签收起回 Git、底部面板随页签显隐、dispose 释放 handle。
+ * 覆盖：底部页签渲染 Git/控制台两项、点击切换 activeId、
+ * 点击 Git 收起底部面板、底部面板随页签显隐、底栏高度拖动与复位。
  *
  * 说明：main.ts 在模块加载即注册宿主回调并首次渲染，测试通过 mock 宿主/服务
  * 与重型子组件，仅验证底部页签（Kit mountTabs）这一条链路，不触碰业务数据。
@@ -56,7 +56,6 @@ vi.mock('../components', () => ({
   createFileDiffPanel: () => ({ dispose: vi.fn() }),
   createCommitDetailPanel: () => ({ dispose: vi.fn() }),
   createConsolePanel: () => ({ dispose: vi.fn() }),
-  createWorktreesPanel: () => ({ dispose: vi.fn() }),
   createSidebar: () => ({ dispose: vi.fn() }),
   createViewNav: () => ({ dispose: vi.fn() }),
   createWorkspaceView: () => ({
@@ -112,15 +111,15 @@ describe('main 底部页签（Kit mountTabs）', () => {
   /** 取底部面板容器 */
   const bottomPanel = () => root.querySelector('[data-bottom-panel]') as HTMLElement;
 
-  it('应渲染 Git/控制台/Worktrees 三个 Kit 页签，初始激活 Git', async () => {
+  it('应渲染 Git/控制台两个 Kit 页签，初始激活 Git', async () => {
     // 驱动目录事件进入 render（目录从 null → /repo）
     hostHooks.onDirectory?.('/repo');
     await flush();
 
     expect(tabsEl()).toBeTruthy();
     const tabs = tabButtons();
-    expect(tabs.map((b) => b.dataset.id)).toEqual(['git', 'console', 'worktrees']);
-    expect(tabs.map((b) => b.textContent)).toEqual(['Git', '控制台', 'Worktrees']);
+    expect(tabs.map((b) => b.dataset.id)).toEqual(['git', 'console']);
+    expect(tabs.map((b) => b.textContent)).toEqual(['Git', '控制台']);
     // 初始 Git 激活
     expect(tabById('git').getAttribute('aria-selected')).toBe('true');
     expect(tabById('console').getAttribute('aria-selected')).toBe('false');
@@ -244,14 +243,9 @@ describe('main 底部页签（Kit mountTabs）', () => {
     expect(tabById('git').getAttribute('aria-selected')).toBe('false');
     expect(bottomPanel().style.display).toBe('block');
 
-    // 切到 Worktrees
-    tabById('worktrees').click();
-    await flush();
-    expect(tabById('worktrees').getAttribute('aria-selected')).toBe('true');
-    expect(bottomPanel().style.display).toBe('block');
   });
 
-  it('点击 Git 页签应收起底部面板（收起入口），控制台/Worktrees 切换均显示', async () => {
+  it('点击 Git 页签应收起底部面板（收起入口）', async () => {
     hostHooks.onDirectory?.('/repo');
     await flush();
 
@@ -261,17 +255,50 @@ describe('main 底部页签（Kit mountTabs）', () => {
     expect(tabById('console').getAttribute('aria-selected')).toBe('true');
     expect(bottomPanel().style.display).toBe('block');
 
-    // 切到 Worktrees 仍显示
-    tabById('worktrees').click();
-    await flush();
-    expect(tabById('worktrees').getAttribute('aria-selected')).toBe('true');
-    expect(bottomPanel().style.display).toBe('block');
-
     // 点击 Git 页签 → 收起底部面板
     tabById('git').click();
     await flush();
     expect(tabById('git').getAttribute('aria-selected')).toBe('true');
-    expect(tabById('worktrees').getAttribute('aria-selected')).toBe('false');
+    expect(tabById('console').getAttribute('aria-selected')).toBe('false');
     expect(bottomPanel().style.display).toBe('none');
+  });
+
+  it('控制台页签应显示底栏拖动条，拖动改变高度、双击复位', async () => {
+    hostHooks.onDirectory?.('/repo');
+    await flush();
+
+    const resizer = root.querySelector('.gm-bottom-resizer') as HTMLElement;
+    const panel = bottomPanel();
+    // Git 收起态：拖动条不占位
+    expect(resizer.style.display).toBe('none');
+
+    tabById('console').click();
+    await flush();
+    expect(resizer.style.display).toBe('block');
+
+    const originalHeight = window.innerHeight;
+    try {
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 });
+      // jsdom 不做布局，固定面板起始高度便于断言
+      Object.defineProperty(panel, 'getBoundingClientRect', {
+        configurable: true,
+        value: () => ({
+          height: 220, width: 0, top: 0, left: 0, right: 0, bottom: 220, x: 0, y: 0,
+          toJSON: () => ({}),
+        }),
+      });
+
+      resizer.dispatchEvent(new MouseEvent('pointerdown', { button: 0, clientY: 500, bubbles: true }));
+      resizer.dispatchEvent(new MouseEvent('pointermove', { clientY: 300, bubbles: true }));
+      // 向上拖 200px → 高度 420px（上限 900*0.6=540）
+      expect(panel.style.height).toBe('420px');
+      resizer.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+
+      // 双击复位：清掉内联高度，回到 CSS 默认
+      resizer.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      expect(panel.style.height).toBe('');
+    } finally {
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalHeight });
+    }
   });
 });

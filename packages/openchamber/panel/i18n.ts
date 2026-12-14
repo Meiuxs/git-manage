@@ -30,7 +30,7 @@ const en: Record<string, string> = {
   'branch.batchDeletePartial': 'Deleted {ok} branch(es), failed: {failed}',
   'branch.selectBranch': 'Please select a branch first',
   'branch.deleteCurrent': 'Cannot delete the current branch',
-  'branch.searchPlaceholder': 'Branch or tag',
+  'branch.searchPlaceholder': 'Branch / worktree',
   'branch.notifyDeleted': 'Deleted branch: {name}',
   'branch.restore': 'Restore',
   'branch.deleteTracking': 'Delete Tracking Branch',
@@ -387,6 +387,9 @@ const en: Record<string, string> = {
   'workspace.commitEmpty': 'Commit message cannot be empty',
   'workspace.copyPath': 'Copy Path',
   'workspace.openFile': 'Open File',
+  'worktree.title': 'Worktrees',
+  'worktree.hint': 'Right-click to manage worktrees',
+  'bottom.resizePanel': 'Resize bottom panel',
 };
 
 /** 简体中文 */
@@ -410,7 +413,7 @@ const zhCN: Record<string, string> = {
   'branch.batchDeletePartial': '已删除 {ok} 个分支，失败：{failed}',
   'branch.selectBranch': '请先选择分支',
   'branch.deleteCurrent': '当前分支不能删除',
-  'branch.searchPlaceholder': '分支或标签',
+  'branch.searchPlaceholder': '分支 / 工作树',
   'branch.notifyDeleted': '已删除的分支: {name}',
   'branch.restore': '还原',
   'branch.deleteTracking': '删除跟踪的分支',
@@ -767,6 +770,9 @@ const zhCN: Record<string, string> = {
   'workspace.commitEmpty': '提交信息不能为空',
   'workspace.copyPath': '复制路径',
   'workspace.openFile': '打开文件',
+  'worktree.title': '工作树',
+  'worktree.hint': '右键管理工作树',
+  'bottom.resizePanel': '调整底部面板高度',
 };
 
 /** 繁体中文 */
@@ -790,7 +796,7 @@ const zhTW: Record<string, string> = {
   'branch.batchDeletePartial': '已刪除 {ok} 個分支，失敗：{failed}',
   'branch.selectBranch': '請先選擇分支',
   'branch.deleteCurrent': '目前分支不能刪除',
-  'branch.searchPlaceholder': '分支或標籤',
+  'branch.searchPlaceholder': '分支 / 工作樹',
   'branch.notifyDeleted': '已刪除的分支: {name}',
   'branch.restore': '還原',
   'branch.deleteTracking': '刪除追蹤的分支',
@@ -1147,6 +1153,9 @@ const zhTW: Record<string, string> = {
   'workspace.commitEmpty': '提交資訊不能為空',
   'workspace.copyPath': '複製路徑',
   'workspace.openFile': '開啟檔案',
+  'worktree.title': '工作樹',
+  'worktree.hint': '右鍵管理工作樹',
+  'bottom.resizePanel': '調整底部面板高度',
 };
 
 /** 德语 */
@@ -1170,7 +1179,7 @@ const de: Record<string, string> = {
   'branch.batchDeletePartial': '{ok} Branch(es) gelöscht, fehlgeschlagen: {failed}',
   'branch.selectBranch': 'Bitte zuerst einen Branch auswählen',
   'branch.deleteCurrent': 'Den aktuellen Branch kann man nicht löschen',
-  'branch.searchPlaceholder': 'Branch oder Tag',
+  'branch.searchPlaceholder': 'Branch / Worktree',
   'branch.notifyDeleted': 'Gelöschter Branch: {name}',
   'branch.restore': 'Wiederherstellen',
   'branch.deleteTracking': 'Tracking-Branch löschen',
@@ -1527,6 +1536,9 @@ const de: Record<string, string> = {
   'workspace.commitEmpty': 'Commit-Nachricht darf nicht leer sein',
   'workspace.copyPath': 'Pfad kopieren',
   'workspace.openFile': 'Datei öffnen',
+  'worktree.title': 'Worktrees',
+  'worktree.hint': 'Rechtsklick zum Verwalten von Worktrees',
+  'bottom.resizePanel': 'Unteres Panel anpassen',
 };
 
 /** 法语 */
@@ -1550,7 +1562,7 @@ const fr: Record<string, string> = {
   'branch.batchDeletePartial': '{ok} branche(s) supprimée(s), échec : {failed}',
   'branch.selectBranch': 'Veuillez d’abord sélectionner une branche',
   'branch.deleteCurrent': 'Impossible de supprimer la branche actuelle',
-  'branch.searchPlaceholder': 'Branche ou tag',
+  'branch.searchPlaceholder': 'Branche / worktree',
   'branch.notifyDeleted': 'Branche supprimée : {name}',
   'branch.restore': 'Restaurer',
   'branch.deleteTracking': 'Supprimer la branche de suivi',
@@ -1907,6 +1919,9 @@ const fr: Record<string, string> = {
   'workspace.commitEmpty': 'Le message de commit ne peut pas être vide',
   'workspace.copyPath': 'Copier le chemin',
   'workspace.openFile': 'Ouvrir le fichier',
+  'worktree.title': 'Worktrees',
+  'worktree.hint': 'Clic droit pour gérer les worktrees',
+  'bottom.resizePanel': 'Redimensionner le panneau inférieur',
 };
 
 /** 乌克兰语 */
@@ -1930,7 +1945,7 @@ const uk: Record<string, string> = {
   'branch.batchDeletePartial': 'Видалено {ok} гілок, не вдалося: {failed}',
   'branch.selectBranch': 'Спочатку виберіть гілку',
   'branch.deleteCurrent': 'Неможливо видалити поточну гілку',
-  'branch.searchPlaceholder': 'Гілка або тег',
+  'branch.searchPlaceholder': 'Гілка / worktree',
   'branch.notifyDeleted': 'Видалена гілка: {name}',
   'branch.restore': 'Відновити',
   'branch.deleteTracking': 'Видалити гілку відстеження',
@@ -2287,6 +2302,9 @@ const uk: Record<string, string> = {
   'workspace.commitEmpty': 'Повідомлення коміту не може бути порожнім',
   'workspace.copyPath': 'Копіювати шлях',
   'workspace.openFile': 'Відкрити файл',
+  'worktree.title': 'Робочі дерева',
+  'worktree.hint': 'Клацніть правою кнопкою, щоб керувати worktree',
+  'bottom.resizePanel': 'Змінити висоту нижньої панелі',
 };
 
 /** 西班牙语 */
@@ -2310,7 +2328,7 @@ const es: Record<string, string> = {
   'branch.batchDeletePartial': 'Se eliminaron {ok} ramas, fallaron: {failed}',
   'branch.selectBranch': 'Primero seleccione una rama',
   'branch.deleteCurrent': 'No se puede eliminar la rama actual',
-  'branch.searchPlaceholder': 'Rama o etiqueta',
+  'branch.searchPlaceholder': 'Rama / worktree',
   'branch.notifyDeleted': 'Rama eliminada: {name}',
   'branch.restore': 'Restaurar',
   'branch.deleteTracking': 'Eliminar rama de seguimiento',
@@ -2667,6 +2685,9 @@ const es: Record<string, string> = {
   'workspace.commitEmpty': 'El mensaje del commit no puede estar vacío',
   'workspace.copyPath': 'Copiar ruta',
   'workspace.openFile': 'Abrir archivo',
+  'worktree.title': 'Árboles de trabajo',
+  'worktree.hint': 'Clic derecho para gestionar los worktrees',
+  'bottom.resizePanel': 'Cambiar la altura del panel inferior',
 };
 
 /** 巴西葡萄牙语 */
@@ -2690,7 +2711,7 @@ const ptBR: Record<string, string> = {
   'branch.batchDeletePartial': '{ok} branch(es) excluído(s), falhou: {failed}',
   'branch.selectBranch': 'Selecione uma branch primeiro',
   'branch.deleteCurrent': 'Não é possível excluir a branch atual',
-  'branch.searchPlaceholder': 'Branch ou tag',
+  'branch.searchPlaceholder': 'Branch / worktree',
   'branch.notifyDeleted': 'Branch excluído: {name}',
   'branch.restore': 'Restaurar',
   'branch.deleteTracking': 'Excluir branch de rastreamento',
@@ -3047,6 +3068,9 @@ const ptBR: Record<string, string> = {
   'workspace.commitEmpty': 'A mensagem do commit não pode ficar vazia',
   'workspace.copyPath': 'Copiar caminho',
   'workspace.openFile': 'Abrir arquivo',
+  'worktree.title': 'Árvores de trabalho',
+  'worktree.hint': 'Clique com o botão direito para gerenciar worktrees',
+  'bottom.resizePanel': 'Redimensionar painel inferior',
 };
 
 /** 韩语 */
@@ -3070,7 +3094,7 @@ const ko: Record<string, string> = {
   'branch.batchDeletePartial': '브랜치 {ok}개 삭제, 실패: {failed}',
   'branch.selectBranch': '먼저 브랜치를 선택하세요',
   'branch.deleteCurrent': '현재 브랜치는 삭제할 수 없습니다',
-  'branch.searchPlaceholder': '브랜치 또는 태그',
+  'branch.searchPlaceholder': '브랜치 / worktree',
   'branch.notifyDeleted': '삭제된 브랜치: {name}',
   'branch.restore': '복원',
   'branch.deleteTracking': '추적 브랜치 삭제',
@@ -3427,6 +3451,9 @@ const ko: Record<string, string> = {
   'workspace.commitEmpty': '커밋 메시지는 비울 수 없습니다',
   'workspace.copyPath': '경로 복사',
   'workspace.openFile': '파일 열기',
+  'worktree.title': '작업 트리',
+  'worktree.hint': '마우스 오른쪽 버튼으로 worktree 관리',
+  'bottom.resizePanel': '하단 패널 높이 조정',
 };
 
 /** 波兰语 */
@@ -3450,7 +3477,7 @@ const pl: Record<string, string> = {
   'branch.batchDeletePartial': 'Usunięto {ok} gałęzi, nie udało się: {failed}',
   'branch.selectBranch': 'Najpierw wybierz gałąź',
   'branch.deleteCurrent': 'Nie można usunąć bieżącej gałęzi',
-  'branch.searchPlaceholder': 'Gałąź lub tag',
+  'branch.searchPlaceholder': 'Gałąź / worktree',
   'branch.notifyDeleted': 'Usunięta gałąź: {name}',
   'branch.restore': 'Przywróć',
   'branch.deleteTracking': 'Usuń gałąź śledzenia',
@@ -3807,6 +3834,9 @@ const pl: Record<string, string> = {
   'workspace.commitEmpty': 'Opis commita nie może być pusty',
   'workspace.copyPath': 'Kopiuj ścieżkę',
   'workspace.openFile': 'Otwórz plik',
+  'worktree.title': 'Drzewa robocze',
+  'worktree.hint': 'Kliknij prawym przyciskiem, aby zarządzać worktree',
+  'bottom.resizePanel': 'Zmień wysokość dolnego panelu',
 };
 
 /** 日语 */
@@ -3830,7 +3860,7 @@ const ja: Record<string, string> = {
   'branch.batchDeletePartial': '{ok} 個削除、失敗: {failed}',
   'branch.selectBranch': 'まずブランチを選択してください',
   'branch.deleteCurrent': '現在のブランチは削除できません',
-  'branch.searchPlaceholder': 'ブランチまたはタグ',
+  'branch.searchPlaceholder': 'ブランチ / ワークツリー',
   'branch.notifyDeleted': '削除したブランチ: {name}',
   'branch.restore': '元に戻す',
   'branch.deleteTracking': '追跡ブランチを削除',
@@ -4187,6 +4217,9 @@ const ja: Record<string, string> = {
   'workspace.commitEmpty': 'コミットメッセージは空にできません',
   'workspace.copyPath': 'パスをコピー',
   'workspace.openFile': 'ファイルを開く',
+  'worktree.title': 'ワークツリー',
+  'worktree.hint': '右クリックでワークツリーを管理',
+  'bottom.resizePanel': '下部パネルの高さを調整',
 };
 
 /** 土耳其语 */
@@ -4210,7 +4243,7 @@ const tr: Record<string, string> = {
   'branch.batchDeletePartial': '{ok} dal silindi, başarısız: {failed}',
   'branch.selectBranch': 'Önce bir dal seçin',
   'branch.deleteCurrent': 'Geçerli dal silinemez',
-  'branch.searchPlaceholder': 'Dal veya etiket',
+  'branch.searchPlaceholder': 'Dal / worktree',
   'branch.notifyDeleted': 'Silinen dal: {name}',
   'branch.restore': 'Geri yükle',
   'branch.deleteTracking': 'İzleme dalını sil',
@@ -4567,6 +4600,9 @@ const tr: Record<string, string> = {
   'workspace.commitEmpty': 'Commit mesajı boş olamaz',
   'workspace.copyPath': 'Yolu kopyala',
   'workspace.openFile': 'Dosyayı aç',
+  'worktree.title': 'Çalışma ağaçları',
+  'worktree.hint': 'Worktree\'leri yönetmek için sağ tıklayın',
+  'bottom.resizePanel': 'Alt paneli yeniden boyutlandır',
 };
 
 /** 全部语言字典（导出用于测试完整性校验） */
