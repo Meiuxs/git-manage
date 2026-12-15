@@ -15,7 +15,7 @@ import { ServiceClient } from '../service';
 import { showFileContextMenu } from './file-context-menu';
 import { showFileDiffWindow } from './file-diff-window';
 import { t } from '../i18n';
-import { refreshSplitColumnWidths, renderDiffLines, type DiffLayout } from './diff-lines';
+import { renderDiffLines, type DiffLayout } from './diff-lines';
 import {
   createDiffLayoutToggle,
   defaultDiffLayout,
@@ -516,9 +516,6 @@ export function createFileDiffPanel(
    * 用户手动选过布局（layoutPinned）后不再干预。
    */
   const onWindowResize = (): void => {
-    // 并排两列宽度跟随容器宽度，布局是否锁定都要重算
-    const content = previewContainer?.querySelector<HTMLElement>('.gm-file-diff-content');
-    if (content) refreshSplitColumnWidths(content);
     if (layoutPinned) return;
     // 隐藏页签里 clientWidth 为 0，此时保持当前布局，等 ResizeObserver 在可见后纠正
     if (container.clientWidth <= 0) return;

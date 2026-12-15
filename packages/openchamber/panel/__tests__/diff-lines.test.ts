@@ -181,38 +181,30 @@ describe('renderDiffLines（统一视图）', () => {
 });
 
 describe('并排列宽', () => {
-  /** 覆盖容器宽度与表头两半的实测宽度 */
-  function measure(target: HTMLElement, clientWidth: number, left: number, right: number): void {
-    Object.defineProperty(target, 'clientWidth', { configurable: true, value: clientWidth });
-    const headLeft = target.querySelector('.gm-split-head-left') as HTMLElement;
-    const headRight = target.querySelector('.gm-split-head-right') as HTMLElement;
-    headLeft.getBoundingClientRect = () => ({ width: left } as unknown as DOMRect);
-    headRight.getBoundingClientRect = () => ({ width: right } as unknown as DOMRect);
-  }
-
-  it('短内容一侧也至少占容器一半，长内容一侧按自身宽度', async () => {
+  it('并排视图固定等分两栏，不再写入内联列宽变量', async () => {
     const target = render([
       { type: 'delete', content: 'short', oldLine: 1 },
       { type: 'add', content: 'a much longer new line', newLine: 1 },
     ]);
-    measure(target, 800, 100, 1200);
 
     await Promise.resolve();
+    await Promise.resolve();
 
-    // 左内容 100 - 44 = 56，提升到一半 356；右侧 1200 - 44 = 1156
-    expect(target.style.getPropertyValue('--gm-split-col-left')).toBe('356px');
-    expect(target.style.getPropertyValue('--gm-split-col-right')).toBe('1156px');
+    expect(target.classList.contains('gm-split-diff')).toBe(true);
+    expect(target.style.getPropertyValue('--gm-split-col-left')).toBe('');
+    expect(target.style.getPropertyValue('--gm-split-col-right')).toBe('');
   });
 
-  it('两侧内容都短时各占容器一半', async () => {
-    const target = render([{ type: 'context', content: 'x', oldLine: 1, newLine: 1 }]);
-    measure(target, 800, 100, 120);
+  it('一侧超长行不会让另一侧在 DOM 中缺失', () => {
+    const target = render([
+      { type: 'delete', content: 'old', oldLine: 1 },
+      { type: 'add', content: 'x'.repeat(500), newLine: 1 },
+    ]);
 
-    await Promise.resolve();
-
-    // (800 - 44 * 2) / 2 = 356
-    expect(target.style.getPropertyValue('--gm-split-col-left')).toBe('356px');
-    expect(target.style.getPropertyValue('--gm-split-col-right')).toBe('356px');
+    const row = target.querySelector('.gm-split-row') as HTMLElement;
+    expect(cell(row, 'content-left').textContent).toContain('old');
+    expect(cell(row, 'content-right').textContent).toContain('xxxx');
+    expect(target.querySelectorAll('.gm-split-head-side')).toHaveLength(2);
   });
 
   it('统一视图不设置并排列宽变量', async () => {

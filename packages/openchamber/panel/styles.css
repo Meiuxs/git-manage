@@ -1785,17 +1785,12 @@ body.gm-resizing-v {
 /**
  * 四列网格：左行号 / 旧内容 / 右行号 / 新内容。
  * 行使用 display: contents 参与网格，单元格天然按行对齐。
- * 默认不折行（单元格内横向滚动），开启「自动换行」后折行。
+ * 左右两栏始终固定等分容器宽度：长行在栏内省略，不会再把另一栏挤出视口；
+ * 开启「自动换行」后长行在各自栏内折行。
  */
 .gm-split-diff {
   display: grid;
-  /* 不折行时列宽按内容取 max-content；脚本再把过窄的一侧提升到容器一半，
-     保证视口内始终同时看得到左右两栏，长内容由整块内容区横向滚动。
-     容器自身必须保持 100% 宽（不能 max-content），否则元素与内容等宽，
-     scrollWidth == clientWidth，overflow:auto 没有可滚动区间，长行会被父级裁掉 */
-  grid-template-columns:
-    44px var(--gm-split-col-left, minmax(max-content, 1fr))
-    44px var(--gm-split-col-right, minmax(max-content, 1fr));
+  grid-template-columns: 44px minmax(0, 1fr) 44px minmax(0, 1fr);
   width: 100%;
   align-content: start;
   align-items: stretch;
@@ -1858,16 +1853,16 @@ body.gm-resizing-v {
   align-items: baseline;
   gap: 4px;
   padding: 0 10px 0 2px;
+  overflow: hidden;
   white-space: pre;
 }
 
-/* 自动换行在并排视图同样生效；分支比较对话框没有换行开关，并排时固定折行 */
-.gm-file-diff-content.gm-wrap-lines.gm-split-diff,
+/* 分支比较对话框宽度受左缩进影响，交给容器自身宽度约束 */
 .gm-compare-file-content.gm-split-diff {
-  grid-template-columns: 44px minmax(0, 1fr) 44px minmax(0, 1fr);
   width: auto;
 }
 
+/* 自动换行在并排视图同样生效；分支比较对话框没有换行开关，并排时固定折行 */
 .gm-file-diff-content.gm-wrap-lines .gm-split-content,
 .gm-compare-file-content .gm-split-content {
   white-space: pre-wrap;
@@ -1889,6 +1884,15 @@ body.gm-resizing-v {
 .gm-split-code {
   flex: 1 1 auto;
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 折行模式由内容撑高，不再省略长行 */
+.gm-file-diff-content.gm-wrap-lines .gm-split-code,
+.gm-compare-file-content .gm-split-code {
+  overflow: visible;
+  text-overflow: clip;
 }
 
 /* 单元格底色，与统一视图的增删行保持一致 */

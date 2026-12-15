@@ -15,13 +15,6 @@ import { t } from '../i18n';
 /** 折叠未变更区块时，变更点前后保留的上下文行数 */
 const CONTEXT_LINES = 3;
 
-/** 并排列中行号列的宽度（与 styles.css 的 .gm-split-diff 保持一致） */
-const SPLIT_NUM_WIDTH = 44;
-
-/** 等待测量列宽的并排容器（合并同一轮内的多次请求） */
-const pendingSplitMeasure = new Set<HTMLElement>();
-let splitMeasureScheduled = false;
-
 /** 差异布局 */
 export type DiffLayout = 'unified' | 'split';
 
@@ -336,8 +329,6 @@ function renderCollapsed<T>(
         const fragment = document.createDocumentFragment();
         for (const hidden of hiddenItems) fragment.appendChild(renderItem(hidden));
         gap.element.replaceWith(fragment);
-        // 展开后可能出现更长的行，重新计算两侧列宽
-        refreshSplitColumnWidths(target);
       });
       target.appendChild(gap.element);
       for (let k = end - CONTEXT_LINES; k < end; k += 1) {
@@ -346,56 +337,6 @@ function renderCollapsed<T>(
     }
     index = end;
   }
-}
-
-/**
- * 让并排视图每一侧至少占容器一半
- *
- * 不折行时两列按各自 max-content 撑开，短行一侧可能只有几十像素，
- * 长行一侧又会把另一侧挤出视口。这里把每列宽度提升到「容器一半」与
- * 「该侧内容宽」的较大值：左右两栏始终同时可见，更长的内容由整个
- * 内容区横向滚动到达。
- *
- * @param target 并排容器
- */
-function syncSplitColumnWidths(target: HTMLElement): void {
-  // 每次从自然列宽重新测量，避免沿用旧变量导致测到已固定的宽度
-  target.style.removeProperty('--gm-split-col-left');
-  target.style.removeProperty('--gm-split-col-right');
-  if (!target.isConnected || target.clientWidth <= 0) return;
-
-  const headLeft = target.querySelector<HTMLElement>('.gm-split-head-left');
-  const headRight = target.querySelector<HTMLElement>('.gm-split-head-right');
-  if (!headLeft || !headRight) return;
-
-  const left = headLeft.getBoundingClientRect().width - SPLIT_NUM_WIDTH;
-  const right = headRight.getBoundingClientRect().width - SPLIT_NUM_WIDTH;
-  if (left <= 0 || right <= 0) return;
-
-  const half = Math.floor((target.clientWidth - SPLIT_NUM_WIDTH * 2) / 2);
-  target.style.setProperty('--gm-split-col-left', `${Math.ceil(Math.max(left, half))}px`);
-  target.style.setProperty('--gm-split-col-right', `${Math.ceil(Math.max(right, half))}px`);
-}
-
-/**
- * 排队重新计算两侧列宽
- *
- * 渲染时容器可能还没插入文档（宽度为 0），用微任务等 DOM 挂载后再测；
- * 同一轮内的多次请求合并成一次。容器宽度变化（窗口/分栏拖动）时
- * 也由各视图调用，避免沿用旧宽度。
- *
- * @param target 目标容器
- */
-export function refreshSplitColumnWidths(target: HTMLElement): void {
-  if (!target.classList.contains('gm-split-diff')) return;
-  pendingSplitMeasure.add(target);
-  if (splitMeasureScheduled) return;
-  splitMeasureScheduled = true;
-  queueMicrotask(() => {
-    splitMeasureScheduled = false;
-    for (const element of pendingSplitMeasure) syncSplitColumnWidths(element);
-    pendingSplitMeasure.clear();
-  });
 }
 
 /**
@@ -440,7 +381,6 @@ function renderSplitLines(target: HTMLElement, lines: DiffLine[]): void {
       return { element, button: element.querySelector('button')! };
     },
   );
-  refreshSplitColumnWidths(target);
 }
 
 /**
@@ -460,8 +400,6 @@ export function renderDiffLines(
 ): void {
   target.innerHTML = '';
   target.classList.remove('gm-split-diff');
-  target.style.removeProperty('--gm-split-col-left');
-  target.style.removeProperty('--gm-split-col-right');
   if (lines.length === 0) return;
 
   if (options.layout === 'split') {

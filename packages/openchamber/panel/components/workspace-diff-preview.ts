@@ -9,7 +9,7 @@
 import { html } from '../html';
 import { t } from '../i18n';
 import type { FileDiff, WorkspaceEntryRef } from '../state';
-import { refreshSplitColumnWidths, renderDiffLines, type DiffLayout } from './diff-lines';
+import { renderDiffLines, type DiffLayout } from './diff-lines';
 import {
   createDiffLayoutToggle,
   defaultDiffLayout,
@@ -138,7 +138,6 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
     if (disposed || !contentEl) return;
     const { diff, loading, error } = state;
     contentEl.classList.remove('gm-split-diff');
-    contentEl.style.removeProperty('--gm-split-col');
     contentEl.innerHTML = '';
 
     if (loading) {
@@ -289,13 +288,12 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
   };
 
   /**
-   * 容器宽度变化：并排列宽重算；未手动锁定布局时按容器实际宽度自动切换
+   * 容器宽度变化：未手动锁定布局时按容器实际宽度自动切换；
    * 隐藏页签（clientWidth=0）保持当前布局，等可见后 ResizeObserver 再纠正
    */
   const onContainerResize = (): void => {
     if (disposed) return;
     const content = contentEl;
-    if (content?.classList.contains('gm-split-diff')) refreshSplitColumnWidths(content);
     if (layoutPinned || container.clientWidth <= 0) return;
     const next = defaultDiffLayout(container.clientWidth);
     if (next === layout) return;
