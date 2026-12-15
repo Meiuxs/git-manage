@@ -28,6 +28,7 @@ import { createCommitForm } from './commit-form';
 import { createWorkspaceFileList, type WorkspaceFileListMode } from './workspace-file-list';
 import { createWorkspaceDiffPreview } from './workspace-diff-preview';
 import { hideWorkspaceContextMenu, showWorkspaceContextMenu } from './workspace-context-menu';
+import { bindResizer } from './resizer';
 import { getStatusLabel } from './file-status';
 
 /** 轮询间隔 */
@@ -36,6 +37,10 @@ const POLL_INTERVAL_MS = 3000;
 const REFRESH_FAILURE_THRESHOLD = 3;
 /** 窗口 focus 后的刷新去抖 */
 const FOCUS_DEBOUNCE_MS = 500;
+/** 未暂存 / 已暂存默认高度比例（双侧都有内容时均分） */
+const DEFAULT_SPLIT_RATIO = 0.5;
+/** 拖动分隔条时每个分区至少保留的高度（标题 + 一行文件） */
+const MIN_SECTION_HEIGHT_PX = 68;
 
 /** 选项 */
 export interface WorkspaceViewOptions {
@@ -138,6 +143,10 @@ export function createWorkspaceView(
   let focusTimer: number | null = null;
   /** 上一次通知给外层的干净状态（初始为非干净，避免构造期回调外层尚未初始化的 setView） */
   let lastClean = false;
+  /** 未暂存分区占列表区域高度的比例（拖动分隔条时更新，会话内保持） */
+  let splitRatio = DEFAULT_SPLIT_RATIO;
+  /** 本次拖动开始时的比例 */
+  let splitResizeStart = splitRatio;
 
   const formHost = html`<div class="gm-workspace-form-host"></div>`;
   const refreshError = html`
@@ -149,7 +158,11 @@ export function createWorkspaceView(
   const unstagedHost = html`<div class="gm-workspace-section gm-workspace-section--unstaged"></div>`;
   const stagedHost = html`<div class="gm-workspace-section gm-workspace-section--staged"></div>`;
   const listsHost = html`<div class="gm-workspace-lists"></div>`;
-  listsHost.append(unstagedHost, stagedHost);
+  const sectionResizer = html`
+    <div class="gm-workspace-resizer" role="separator" aria-orientation="horizontal" tabindex="0"
+      aria-label="${t('workspace.resizeSections')}" title="${t('workspace.resizeSections')}" hidden></div>
+  `;
+  listsHost.append(unstagedHost, sectionResizer, stagedHost);
 
   const cleanState = html`
     <div class="gm-workspace-clean" hidden>
@@ -169,6 +182,40 @@ export function createWorkspaceView(
   const previewHandle = createWorkspaceDiffPreview(preview);
 
   const currentStatus = (): WorkspaceStatus | null => getState().workspace.status;
+
+  /** 限制比例，保证两侧至少保留可读高度 */
+  const clampSplitRatio = (ratio: number): number => {
+    const height = listsHost.getBoundingClientRect().height;
+    const minRatio = height > 0
+      ? Math.min(0.45, MIN_SECTION_HEIGHT_PX / height)
+      : 0.15;
+    return Math.min(1 - minRatio, Math.max(minRatio, ratio));
+  };
+
+  /**
+   * 应用分区高度布局
+   * 双侧都有内容时按 splitRatio 分配并显示分隔条；只有一侧时另一侧只占自然高度
+   */
+  const applySplitLayout = (unstagedCount: number, stagedCount: number): void => {
+    const bothNonEmpty = unstagedCount > 0 && stagedCount > 0;
+    sectionResizer.hidden = !bothNonEmpty;
+    if (bothNonEmpty) {
+      splitRatio = clampSplitRatio(splitRatio);
+      unstagedHost.style.flex = `0 0 ${(splitRatio * 100).toFixed(2)}%`;
+      stagedHost.style.flex = '1 1 0';
+      sectionResizer.setAttribute('aria-valuenow', String(Math.round(splitRatio * 100)));
+    } else {
+      unstagedHost.style.flex = '';
+      stagedHost.style.flex = '';
+    }
+  };
+
+  /** 更新拖动比例并立即反映到布局 */
+  const setSplitRatio = (next: number): void => {
+    splitRatio = clampSplitRatio(next);
+    const status = currentStatus();
+    applySplitLayout(status?.unstaged.length ?? 0, status?.staged.length ?? 0);
+  };
 
   const findEntry = (status: WorkspaceStatus, selection: Selection): WorkspaceFileEntry | null => {
     const list = selection.section === 'staged' ? status.staged : status.unstaged;
@@ -211,6 +258,7 @@ export function createWorkspaceView(
     // 空分区只占自然高度，非空分区在空间不足时才有最小可视高度并可内部滚动
     unstagedHost.classList.toggle('gm-workspace-section--empty', unstaged.length === 0);
     stagedHost.classList.toggle('gm-workspace-section--empty', staged.length === 0);
+    applySplitLayout(unstaged.length, staged.length);
     // 整体干净：隐藏空分区与提交表单，换成居中的干净态指引
     root.classList.toggle('gm-workspace--clean', workspaceClean);
     // 干净态铺满整个工作区：去掉中栏与已收起右栏之间的分隔线
@@ -681,6 +729,24 @@ export function createWorkspaceView(
     onViewModeChange: setFileViewMode,
   });
 
+  // 未暂存 / 已暂存之间的分隔条：上下拖动调整比例，双击复位为均分
+  const splitResizer = bindResizer(sectionResizer, {
+    axis: 'y',
+    activeClass: 'gm-resizing-v',
+    min: 15,
+    max: 85,
+    getValue: () => splitRatio * 100,
+    keyStep: () => (listsHost.getBoundingClientRect().height || 1) * 0.05,
+    onStart: () => {
+      splitResizeStart = splitRatio;
+    },
+    onDrag: (delta) => {
+      const height = listsHost.getBoundingClientRect().height || 1;
+      setSplitRatio(splitResizeStart + delta / height);
+    },
+    onReset: () => setSplitRatio(DEFAULT_SPLIT_RATIO),
+  });
+
   const form = createCommitForm(formHost, {
     initial: getState().workspace.form,
     hasStaged: false,
@@ -842,6 +908,7 @@ export function createWorkspaceView(
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       if (focusTimer !== null) window.clearTimeout(focusTimer);
+      splitResizer.dispose();
       unstagedList.dispose();
       stagedList.dispose();
       form.dispose();

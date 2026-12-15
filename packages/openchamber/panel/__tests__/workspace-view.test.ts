@@ -128,6 +128,32 @@ describe('createWorkspaceView', () => {
     expect(staged.classList.contains('gm-workspace-section--empty')).toBe(false);
   });
 
+  it('双侧都有改动时显示分隔条并默认均分，可键盘调整与双击复位，单侧为空时隐藏', async () => {
+    const service = createService();
+    const { view } = setup(service);
+    const resizer = document.querySelector('.gm-workspace-resizer') as HTMLElement;
+    const unstaged = document.querySelector('.gm-workspace-section--unstaged') as HTMLElement;
+    const staged = document.querySelector('.gm-workspace-section--staged') as HTMLElement;
+    expect(resizer.hidden).toBe(true);
+    expect(resizer.getAttribute('aria-orientation')).toBe('horizontal');
+
+    await view.refreshNow();
+    expect(resizer.hidden).toBe(false);
+    expect(unstaged.style.flex).toContain('50.00%');
+    expect(staged.style.flex).toBe('1 1 0px');
+
+    resizer.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+    expect(unstaged.style.flex).toContain('45.00%');
+    resizer.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    expect(unstaged.style.flex).toContain('50.00%');
+
+    service.getWorkspaceStatus.mockResolvedValue({ ...baseStatus, staged: [] });
+    await view.refreshNow();
+    expect(resizer.hidden).toBe(true);
+    expect(unstaged.style.flex).toBe('');
+    expect(staged.style.flex).toBe('');
+  });
+
   it('切换树状/列表模式在两个分区保持一致', async () => {
     const service = createService();
     service.getWorkspaceStatus.mockResolvedValue({

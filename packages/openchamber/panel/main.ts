@@ -323,7 +323,7 @@ async function render(): Promise<void> {
     const branchPanel = html`
       <div class="gm-pane-branch"></div>
     `;
-    // 会话级保留上次的显隐状态：只收起分支树，视图导航（本地更改/所有提交）保持可用
+    // 会话级保留上次的显隐状态：收起时隐藏整个左栏（项目切换 + 视图导航 + 分支面板）
     const applyBranchPanelVisibility = (): void => {
       branchPanel.classList.toggle('gm-pane-branch--collapsed', getState().branchPanelHidden);
     };

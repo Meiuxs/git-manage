@@ -3207,15 +3207,8 @@ body.gm-resizing-v {
   background: var(--gm-panel-bg);
 }
 
-/* 收起分支树：只隐藏分支面板宿主，保留视图导航（本地更改 / 所有提交）可切换 */
+/* 收起左栏：项目切换、视图导航与分支面板整体隐藏 */
 .gm-pane-branch--collapsed {
-  width: auto;
-  min-width: 132px;
-  max-width: 180px;
-  flex: 0 0 auto;
-}
-
-.gm-pane-branch--collapsed .gm-branch-panel-host {
   display: none;
 }
 
@@ -3358,24 +3351,6 @@ body.gm-resizing-v {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/* 分支树收起后：保留切换入口，隐藏占用宽度的已切换标签 */
-.gm-pane-branch--collapsed .gm-project-bar-host {
-  padding: 8px 6px 0;
-}
-
-.gm-pane-branch--collapsed .gm-project-trigger {
-  gap: 5px;
-  padding: 0 6px;
-}
-
-.gm-pane-branch--collapsed .gm-project-tag {
-  display: none;
-}
-
-.gm-pane-branch--collapsed .gm-project-return {
-  padding: 0 6px;
 }
 
 /* 项目菜单：fixed 挂 body，玻璃浮层与现有菜单保持同一套主题 */
@@ -4802,22 +4777,52 @@ body.gm-resizing-h {
   overflow: hidden;
 }
 
-/* 两个分区按内容高度分配剩余空间；内容超出时各自收缩并在列表内滚动，避免互相覆盖 */
+/* 两个非空分区默认均分剩余高度，内容超出时各自内部滚动；
+   用户拖动中间分隔条后可自定义比例（inline flex-basis） */
 .gm-workspace-section {
   display: flex;
   flex-direction: column;
-  flex: 0 1 auto;
-  min-height: 80px;
+  flex: 1 1 0;
+  min-height: 0;
   overflow: hidden;
 }
 
-/* 空分区不参与收缩、不占最小高度，只保留标题与空态文案 */
+/* 空分区不参与均分、不占最小高度，只保留标题与空态文案 */
 .gm-workspace-section--empty {
   flex: 0 0 auto;
   min-height: 0;
 }
 
-.gm-workspace-section + .gm-workspace-section {
+/* 未暂存 / 已暂存之间的可拖动分隔条 */
+.gm-workspace-resizer {
+  flex: 0 0 9px;
+  position: relative;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.gm-workspace-resizer::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 4px;
+  height: 1px;
+  background: var(--gm-hairline);
+  transition: background-color 120ms ease-out;
+}
+
+.gm-workspace-resizer:hover::before,
+.gm-workspace-resizer:focus-visible::before {
+  background: var(--gm-focus);
+}
+
+.gm-workspace-resizer[hidden] {
+  display: none;
+}
+
+/* 只有一侧有内容时分隔条隐藏，用分区顶线保持同样的层次 */
+.gm-workspace-resizer[hidden] + .gm-workspace-section {
   border-top: 1px solid var(--gm-hairline);
 }
 

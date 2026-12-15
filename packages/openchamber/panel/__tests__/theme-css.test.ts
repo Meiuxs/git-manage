@@ -64,11 +64,13 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
     expect(css).toMatch(/\.gm-file-diff-status\s*\{[^}]*white-space:\s*nowrap/);
     expect(css).toMatch(/\.gm-workspace-section-list\s*\{[^}]*overflow:\s*auto/);
     expect(css).toMatch(/\.gm-view-nav-item\s*\{[^}]*font-size:\s*var\(--gm-text-label\)/);
+    expect(css).toMatch(/\.gm-workspace-resizer\s*\{[^}]*cursor:\s*row-resize/);
+    expect(css).toMatch(/\.gm-workspace-resizer\[hidden\]\s*\{[^}]*display:\s*none/);
   });
 
-  it('交互可访问性：键盘焦点环、收起分支保留导航、差异错误态与选中行操作可见', () => {
+  it('交互可访问性：键盘焦点环、收起左栏整体隐藏、差异错误态与选中行操作可见', () => {
     expect(css).toContain(':focus-visible');
-    expect(css).toMatch(/\.gm-pane-branch--collapsed\s+\.gm-branch-panel-host\s*\{[^}]*display:\s*none/);
+    expect(css).toMatch(/\.gm-pane-branch--collapsed\s*\{[^}]*display:\s*none/);
     expect(css).toMatch(/\.gm-workspace-diff-error\s*\{/);
     expect(css).toMatch(/\.gm-workspace-file\[aria-selected="true"\]\s+\.gm-workspace-file-action/);
   });
