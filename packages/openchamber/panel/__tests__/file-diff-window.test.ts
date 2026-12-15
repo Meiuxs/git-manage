@@ -17,6 +17,7 @@ const diffs: FileDiff[] = [
     deletions: 1,
     lines: [
       { type: 'context', content: 'const a = 1;', oldLine: 1, newLine: 1 },
+      { type: 'delete', content: 'const removed = 0;', oldLine: 2 },
       { type: 'add', content: 'const b = 2;', newLine: 2 },
     ],
   },
@@ -68,7 +69,7 @@ describe('file-diff-window', () => {
 
     (overlay.querySelector('[data-layout="unified"]') as HTMLElement).click();
     expect(content.classList.contains('gm-split-diff')).toBe(false);
-    expect(overlay.querySelectorAll('.gm-diff-line')).toHaveLength(2);
+    expect(overlay.querySelectorAll('.gm-diff-line')).toHaveLength(3);
 
     (overlay.querySelector('[data-layout="split"]') as HTMLElement).click();
     expect(content.classList.contains('gm-split-diff')).toBe(true);

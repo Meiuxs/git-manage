@@ -1800,6 +1800,15 @@ body.gm-resizing-v {
   line-height: 1.55;
 }
 
+/* 纯新增 / 纯删除：另一侧没有内容，单侧铺满宽度 */
+.gm-split-diff-single {
+  grid-template-columns: 44px minmax(0, 1fr);
+}
+
+.gm-split-diff-single .gm-split-num-right {
+  border-left: none;
+}
+
 /* 旧/新版本表头：左右标签直接占用两半网格并吸顶，分界与内容一致 */
 .gm-split-head {
   display: contents;
@@ -1829,6 +1838,11 @@ body.gm-resizing-v {
 .gm-split-head-right {
   grid-column: 3 / 5;
   border-left: 1px solid var(--gm-hairline);
+}
+
+/* 单侧视图只有一个版本标签，横跨整行 */
+.gm-split-head-single {
+  grid-column: 1 / -1;
 }
 
 .gm-split-row {

@@ -221,7 +221,7 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
     const diff = options.diffs.find(item => item.path === selectedPath) ?? null;
     if (!diff) {
       contentEl.innerHTML = `<div class="gm-file-diff-empty-inline">${t('file.selectDiff')}</div>`;
-      contentEl.classList.remove('gm-split-diff');
+      contentEl.classList.remove('gm-split-diff', 'gm-split-diff-single');
       return;
     }
 
@@ -230,7 +230,7 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
     contentEl.innerHTML = '';
     contentEl.classList.toggle('gm-wrap-lines', windowWrapLines);
     if (diff.lines.length === 0) {
-      contentEl.classList.remove('gm-split-diff');
+      contentEl.classList.remove('gm-split-diff', 'gm-split-diff-single');
       contentEl.innerHTML = `<div class="gm-file-diff-empty-inline">${t('file.noDiff')}</div>`;
       return;
     }

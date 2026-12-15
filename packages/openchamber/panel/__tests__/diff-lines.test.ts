@@ -107,10 +107,14 @@ describe('renderDiffLines（并排）', () => {
 
   it('单侧缺失时应对应单元格渲染为空占位', () => {
     const target = render([
-      { type: 'delete', content: 'only old', oldLine: 1 },
+      { type: 'delete', content: 'old a', oldLine: 1 },
+      { type: 'delete', content: 'old b', oldLine: 2 },
+      { type: 'add', content: 'new a', newLine: 1 },
     ]);
 
-    const row = target.querySelector('.gm-split-row') as HTMLElement;
+    const rows = Array.from(target.querySelectorAll('.gm-split-row')) as HTMLElement[];
+    expect(rows).toHaveLength(2);
+    const row = rows[1]!;
     expect(cell(row, 'content-left').classList.contains('gm-split-cell-delete')).toBe(true);
     expect(cell(row, 'content-right').classList.contains('gm-split-cell-empty')).toBe(true);
     expect(cell(row, 'num-right').textContent).toBe('');
@@ -122,6 +126,52 @@ describe('renderDiffLines（并排）', () => {
     expect(head).toBeTruthy();
     expect(head.textContent).toContain('原始');
     expect(head.textContent).toContain('修改后');
+  });
+
+  it('纯新增文件只渲染修改后单侧并铺满宽度，不展示空的原始栏', () => {
+    const target = render([
+      { type: 'add', content: '# Notes', newLine: 1 },
+      { type: 'add', content: 'hello', newLine: 2 },
+    ]);
+
+    expect(target.classList.contains('gm-split-diff-single')).toBe(true);
+    expect(target.querySelector('.gm-split-head')?.textContent).toBe('修改后');
+    expect(target.querySelector('.gm-split-head-left')).toBeNull();
+    expect(target.querySelector('.gm-split-num-left')).toBeNull();
+    expect(target.querySelector('.gm-split-content-left')).toBeNull();
+
+    const rows = Array.from(target.querySelectorAll('.gm-split-row')) as HTMLElement[];
+    expect(rows).toHaveLength(2);
+    expect(cell(rows[0]!, 'num-right').textContent).toBe('1');
+    expect(cell(rows[0]!, 'content-right').classList.contains('gm-split-cell-add')).toBe(true);
+    expect(cell(rows[0]!, 'content-right').textContent).toContain('# Notes');
+    expect(cell(rows[1]!, 'num-right').textContent).toBe('2');
+  });
+
+  it('只有新增而无删除时（含上下文行）同样合并为单侧', () => {
+    const target = render([
+      { type: 'context', content: 'before', oldLine: 1, newLine: 1 },
+      { type: 'add', content: 'inserted', newLine: 2 },
+      { type: 'context', content: 'after', oldLine: 2, newLine: 3 },
+    ]);
+
+    expect(target.classList.contains('gm-split-diff-single')).toBe(true);
+    expect(target.querySelectorAll('.gm-split-row')).toHaveLength(3);
+    expect(target.querySelector('.gm-split-content-left')).toBeNull();
+    const rows = Array.from(target.querySelectorAll('.gm-split-row')) as HTMLElement[];
+    expect(cell(rows[2]!, 'num-right').textContent).toBe('3');
+  });
+
+  it('纯删除只渲染原始单侧，不展示空的修改后栏', () => {
+    const target = render([{ type: 'delete', content: 'removed', oldLine: 4 }]);
+
+    expect(target.classList.contains('gm-split-diff-single')).toBe(true);
+    expect(target.querySelector('.gm-split-head')?.textContent).toBe('原始');
+    expect(target.querySelector('.gm-split-content-right')).toBeNull();
+    const row = target.querySelector('.gm-split-row') as HTMLElement;
+    expect(cell(row, 'num-left').textContent).toBe('4');
+    expect(cell(row, 'content-left').classList.contains('gm-split-cell-delete')).toBe(true);
+    expect(cell(row, 'content-left').textContent).toContain('removed');
   });
 
   it('长段未变更行折叠为跨两列的展开入口，展开后补回中间行', () => {

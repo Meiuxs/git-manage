@@ -360,12 +360,66 @@ function renderUnifiedLines(target: HTMLElement, lines: DiffLine[]): void {
 }
 
 /**
+ * 渲染单侧并排视图（纯新增 / 纯删除）
+ *
+ * 另一侧没有任何变更行时，保留空白的原始/修改后栏只会浪费一半宽度，
+ * 这里只渲染实际有内容的一侧并铺满整个区域。
+ *
+ * @param target 目标容器
+ * @param lines 差异行
+ * @param side 保留的一侧
+ */
+function renderSingleSideSplit(target: HTMLElement, lines: DiffLine[], side: 'left' | 'right'): void {
+  target.classList.add('gm-split-diff', 'gm-split-diff-single');
+
+  const head = document.createElement('div');
+  head.className = 'gm-split-head';
+  const label = document.createElement('span');
+  label.className = `gm-split-head-side gm-split-head-single gm-split-head-${side}`;
+  label.textContent = t(side === 'left' ? 'file.oldVersion' : 'file.newVersion');
+  head.appendChild(label);
+  target.appendChild(head);
+
+  renderCollapsed(
+    target,
+    lines,
+    line => line.type === 'context',
+    (line) => {
+      const row = document.createElement('div');
+      row.className = `gm-split-row gm-split-row-${line.type === 'context' ? 'context' : 'change'}`;
+      row.append(createSplitNumber(line, side), createSplitContent(line, side));
+      return row;
+    },
+    (hidden) => {
+      const element = html`
+        <div class="gm-split-gap-row">
+          <button type="button" class="gm-diff-gap">${t('file.expandLines', { n: hidden })}</button>
+        </div>
+      `;
+      return { element, button: element.querySelector('button')! };
+    },
+  );
+}
+
+/**
  * 渲染并排视图
  * @param target 目标容器
  * @param lines 差异行
  */
 function renderSplitLines(target: HTMLElement, lines: DiffLine[]): void {
   target.classList.add('gm-split-diff');
+
+  const hasDeletions = lines.some(line => line.type === 'delete');
+  const hasAdditions = lines.some(line => line.type === 'add');
+  if (!hasDeletions && hasAdditions) {
+    renderSingleSideSplit(target, lines, 'right');
+    return;
+  }
+  if (!hasAdditions && hasDeletions) {
+    renderSingleSideSplit(target, lines, 'left');
+    return;
+  }
+
   target.appendChild(createSplitHead());
   renderCollapsed(
     target,
@@ -399,7 +453,7 @@ export function renderDiffLines(
   options: RenderDiffOptions = {},
 ): void {
   target.innerHTML = '';
-  target.classList.remove('gm-split-diff');
+  target.classList.remove('gm-split-diff', 'gm-split-diff-single');
   if (lines.length === 0) return;
 
   if (options.layout === 'split') {

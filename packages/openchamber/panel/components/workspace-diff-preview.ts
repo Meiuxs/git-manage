@@ -137,7 +137,7 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
   const renderDiffBody = (): void => {
     if (disposed || !contentEl) return;
     const { diff, loading, error } = state;
-    contentEl.classList.remove('gm-split-diff');
+    contentEl.classList.remove('gm-split-diff', 'gm-split-diff-single');
     contentEl.innerHTML = '';
 
     if (loading) {
