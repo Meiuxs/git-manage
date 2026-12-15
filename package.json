@@ -1,0 +1,48 @@
+{
+  "name": "git-manager",
+  "version": "0.0.11",
+  "private": true,
+  "license": "Apache-2.0",
+  "scripts": {
+    "build:panel": "node scripts/build.mjs --panel-only",
+    "build:service": "node scripts/build.mjs --service-only",
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/dev.mjs",
+    "pack": "node scripts/pack.mjs",
+    "typecheck": "tsc --noEmit",
+    "test:blackbox": "node --test service/__test-blackbox__/*.test.mjs"
+  },
+  "openchamber": {
+    "apiVersion": 1,
+    "engines": {
+      "openchamber": ">=2.7.1"
+    },
+    "contributes": {
+      "capabilities": ["files", "sessions"],
+      "panel": {
+        "id": "git-manager",
+        "name": "Git Manager",
+        "icon": "git-branch"
+      },
+      "page": {
+        "entry": "dist/panel/index.html",
+        "title": "Git Manager"
+      },
+      "service": {
+        "entry": "dist/service/main.js",
+        "runtime": "host",
+        "permissions": {
+          "exec": [
+            "git"
+          ]
+        }
+      }
+    }
+  },
+  "dependencies": {
+    "@openchamber/sdk": "^2.10.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}
