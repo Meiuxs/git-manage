@@ -1055,6 +1055,25 @@ describe('service', () => {
     });
   });
 
+  describe('checkGitRepos', () => {
+    it('应批量调用 /git-check-repos 并返回目录映射', async () => {
+      mockHost.serviceRequest.mockResolvedValue({
+        status: 200,
+        body: JSON.stringify({ '/repo': true, '/plain': false }),
+      });
+
+      await expect(service.checkGitRepos(['/repo', '/plain'])).resolves.toEqual({
+        '/repo': true,
+        '/plain': false,
+      });
+      expect(mockHost.serviceRequest).toHaveBeenCalledWith({
+        method: 'POST',
+        path: '/git-check-repos',
+        body: JSON.stringify({ directories: ['/repo', '/plain'] }),
+      });
+    });
+  });
+
   describe('push 可选参数与原有调用点兼容', () => {
     it('push 透传 remote/branch/setUpstream 参数到 /git-push', async () => {
       mockHost.serviceRequest

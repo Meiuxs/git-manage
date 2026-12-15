@@ -187,6 +187,35 @@ describe('service 路由：查询类', () => {
     });
   });
 
+  describe('/git-check-repos', () => {
+    it('应区分 Git 工作区、普通目录、bare 仓库与缺失路径，并保持去重', async () => {
+      const plain = mkdtempSync(join(tmpdir(), 'git-manage-plain-'));
+      const bare = mkdtempSync(join(tmpdir(), 'git-manage-bare-'));
+      const missing = join(tmpdir(), `git-manage-missing-${Date.now()}`);
+      try {
+        await execFileAsync('git', ['init', '--bare', bare], { cwd: tmpdir() });
+        const res = await call('git-check-repos', {
+          directories: [repoDir, repoDir, plain, bare, missing],
+        });
+        expect(res.data).toEqual({
+          [repoDir]: true,
+          [plain]: false,
+          [bare]: false,
+          [missing]: false,
+        });
+      } finally {
+        rmSync(plain, { recursive: true, force: true });
+        rmSync(bare, { recursive: true, force: true });
+      }
+    });
+
+    it('directories 非法时应返回空映射', async () => {
+      const res = await call('git-check-repos', { directories: 'not-an-array' });
+      expect(res.status).toBe(200);
+      expect(res.data).toEqual({});
+    });
+  });
+
   describe('/git-status', () => {
     it('干净仓库应无变更', async () => {
       const res = await call('git-status', { directory: repoDir });

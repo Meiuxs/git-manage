@@ -19,6 +19,18 @@ export type { SidebarHandlers } from './sidebar';
 export { showCompareBranchesView } from './compare-view';
 export type { CompareViewHandle } from './compare-view';
 export { hideContextMenu, showContextMenu, performBranchDelete } from './context-menu';
+export {
+  createProjectSwitcher,
+  hideProjectMenu,
+  showProjectMenu,
+  sameDirectory,
+} from './project-switcher';
+export type {
+  ProjectChoice,
+  ProjectMenuOptions,
+  ProjectSwitcherHandle,
+  ProjectSwitcherOptions,
+} from './project-switcher';
 export { deleteBranches, resolveDeleteTargets } from './batch-delete';
 export { hideFileContextMenu, showFileContextMenu } from './file-context-menu';
 export { hideSettingsMenu, showSettingsMenu } from './settings-menu';

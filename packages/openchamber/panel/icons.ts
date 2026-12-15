@@ -182,6 +182,14 @@ export const ICONS: Record<string, Icon> = {
   goToRef: {
     svg: `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M3 8H13M13 8L9 4M13 8L9 12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   },
+  // 下拉箭头（项目切换）
+  chevronDown: {
+    svg: `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M4 6L8 10L12 6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  },
+  // 返回箭头（回到会话项目）
+  returnArrow: {
+    svg: `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M6.5 3.5L3 7L6.5 10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 7H9.5C11.433 7 13 8.567 13 10.5C13 11.2 12.8 11.85 12.45 12.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`,
+  },
 };
 
 /**

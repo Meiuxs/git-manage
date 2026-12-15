@@ -46,6 +46,7 @@ import {
   isHeadCommit,
   isMergeCommit,
   isWorkingTreeClean,
+  isRepository,
   uncommitHead,
   rewordCommit,
   dropCommit,
@@ -81,6 +82,8 @@ const LONG_OP_TIMEOUT_MS = 10 * 60 * 1000;
 const JOB_RETENTION_MS = 10 * 60 * 1000;
 /** 同时保留的任务上限，防止异常情况下无限增长 */
 const JOB_MAX_ENTRIES = 32;
+/** 批量仓库探测的目录上限，避免一次请求拉起过多 git 进程 */
+const MAX_CHECK_REPOS = 200;
 
 /** 后台任务状态 */
 interface JobRecord {
@@ -784,6 +787,22 @@ export async function handleRequest(request: Request): Promise<Response> {
         } catch {
           return Response.json(false);
         }
+      }
+      case "/git-check-repos": {
+        // 项目切换只展示可操作的工作树：bare 仓库没有工作区，不能进入面板
+        const raw = Array.isArray(body.directories) ? body.directories : [];
+        const seen = new Set<string>();
+        const directories: string[] = [];
+        for (const dir of raw) {
+          if (typeof dir !== "string" || dir.length === 0 || seen.has(dir)) continue;
+          seen.add(dir);
+          directories.push(dir);
+          if (directories.length >= MAX_CHECK_REPOS) break;
+        }
+        const entries = await Promise.all(
+          directories.map(async (dir) => [dir, await isRepository(dir)] as const),
+        );
+        return Response.json(Object.fromEntries(entries));
       }
       default:
         return new Response("Not Found", { status: 404 });

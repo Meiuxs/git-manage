@@ -49,6 +49,11 @@ export interface WorkspaceViewOptions {
   onCommitted: () => Promise<void>;
   /** 工作区整体干净状态变化（用于收起右栏差异预览，只保留一处居中提示） */
   onCleanChange?: (clean: boolean) => void;
+  /**
+   * 是否允许通过宿主 files 能力读写源文件
+   * 手动切到其他项目时为 false：宿主 files 始终指向会话项目
+   */
+  allowHostFiles?: boolean;
 }
 
 /** 句柄 */
@@ -608,6 +613,10 @@ export function createWorkspaceView(
 
   /** 编辑源文件（读写走宿主文件能力） */
   const editSource = async (path: string): Promise<void> => {
+    if (options.allowHostFiles === false) {
+      options.toast('info', t('project.editSourceSessionOnly'));
+      return;
+    }
     try {
       const file = await host.readFile(path);
       showTextDialog({
@@ -633,6 +642,7 @@ export function createWorkspaceView(
       onShowDiff: () => select(path, section),
       onCopyPath: () => { void copyPath(path); },
       onEditSource: () => { void editSource(path); },
+      canEditSource: options.allowHostFiles !== false,
     });
   };
 

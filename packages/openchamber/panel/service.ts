@@ -710,6 +710,14 @@ export function createServiceClient(host: HostClient) {
     return serviceCall<boolean>('git-is-repo', { directory });
   }
 
+  /**
+   * 批量检查目录是否是可操作的 Git 工作区
+   * bare 仓库、缺失目录与普通目录都返回 false
+   */
+  async function checkGitRepos(directories: string[]) {
+    return serviceCall<Record<string, boolean>>('git-check-repos', { directories });
+  }
+
   return {
     serviceCall,
     safeServiceCall,
@@ -771,6 +779,7 @@ export function createServiceClient(host: HostClient) {
     createCommit,
     getLegacyFavorites,
     isGitRepository,
+    checkGitRepos,
   };
 }
 

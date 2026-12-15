@@ -54,6 +54,10 @@ describe('扩展清单：全屏页面', () => {
     expect(pkg.openchamber.contributes.capabilities ?? []).toContain('files');
   });
 
+  it('声明 sessions 能力：项目切换需要读取宿主工作区项目列表', () => {
+    expect(pkg.openchamber.contributes.capabilities ?? []).toContain('sessions');
+  });
+
   it('engines 覆盖「仅页面扩展」的起始版本 2.7.1', () => {
     const minimum = pkg.openchamber.engines.openchamber.replace(/^>=\s*/, '');
     const [major, minor, patch] = minimum.split('.').map(Number);

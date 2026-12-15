@@ -21,6 +21,8 @@ export interface WorkspaceMenuActions {
   onShowDiff: () => void;
   onCopyPath: () => void;
   onEditSource: () => void;
+  /** 手动切到其他项目时为 false：宿主文件能力仍指向会话项目 */
+  canEditSource?: boolean;
 }
 
 /** 当前打开的菜单 */
@@ -42,6 +44,7 @@ interface MenuItem {
   label: string;
   danger?: boolean;
   disabled?: boolean;
+  title?: string;
   run?: () => void;
 }
 
@@ -75,7 +78,14 @@ export function showWorkspaceContextMenu(
     items.push({ action: 'conflict-hint', label: t('workspace.conflictStageHint'), disabled: true });
   }
   items.push({ action: 'copy-path', label: t('workspace.copyPath'), run: actions.onCopyPath });
-  items.push({ action: 'edit-source', label: t('file.editSource'), run: actions.onEditSource });
+  const canEditSource = actions.canEditSource !== false;
+  items.push({
+    action: 'edit-source',
+    label: t('file.editSource'),
+    disabled: !canEditSource,
+    title: canEditSource ? undefined : t('project.editSourceSessionOnly'),
+    run: actions.onEditSource,
+  });
 
   const menu = html`
     <div class="gm-ctx-menu gm-workspace-menu" role="menu" id="gm-workspace-menu"></div>
@@ -85,9 +95,10 @@ export function showWorkspaceContextMenu(
 
   for (const item of items) {
     const button = html`
-      <button type="button" class="gm-ctx-item${item.danger ? ' gm-ctx-item-danger' : ''}"
+      <button type="button" class="gm-ctx-item${item.danger ? ' gm-ctx-item-danger' : ''}${item.disabled ? ' gm-ctx-item-disabled' : ''}"
         role="menuitem" data-action="${item.action}" ${item.disabled ? 'disabled' : ''}>${item.label}</button>
     `;
+    if (item.title) button.title = item.title;
     button.addEventListener('click', () => {
       hideWorkspaceContextMenu();
       item.run?.();

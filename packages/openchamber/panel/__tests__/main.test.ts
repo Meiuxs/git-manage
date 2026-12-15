@@ -9,8 +9,24 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
+/** 捕获的项目切换条参数（仅测试手动切换相关状态） */
+type CapturedProjectOptions = {
+  getSessionDirectory: () => string | null;
+  getActiveDirectory: () => string;
+  getActiveName: () => string | null;
+  onSelect: (choice: { directory: string; name: string }) => void;
+  onReturnToSession: () => void;
+};
+
 /** 捕获的宿主回调句柄（vi.mock 工厂在提升阶段执行，用 vi.hoisted 保存） */
-const { hostHooks, toastMock, serviceMock, workspaceRefreshMock } = vi.hoisted(() => {
+const {
+  hostHooks,
+  toastMock,
+  serviceMock,
+  workspaceRefreshMock,
+  projectOptions,
+  showProjectMenuMock,
+} = vi.hoisted(() => {
   const hostHooks: {
     onReady: ((ctx: unknown) => void) | null;
     onDirectory: ((dir: string) => void) | null;
@@ -26,7 +42,16 @@ const { hostHooks, toastMock, serviceMock, workspaceRefreshMock } = vi.hoisted((
     debugLog: vi.fn().mockResolvedValue(undefined),
   };
   const workspaceRefreshMock = vi.fn().mockResolvedValue(null);
-  return { hostHooks, toastMock, serviceMock, workspaceRefreshMock };
+  const projectOptions: { current: CapturedProjectOptions | null } = { current: null };
+  const showProjectMenuMock = vi.fn();
+  return {
+    hostHooks,
+    toastMock,
+    serviceMock,
+    workspaceRefreshMock,
+    projectOptions,
+    showProjectMenuMock,
+  };
 });
 
 // 宿主模块打桩：捕获 onReady/onDirectory 注册，供测试驱动
@@ -63,6 +88,18 @@ vi.mock('../components', () => ({
     setActive: vi.fn(),
     refreshNow: workspaceRefreshMock,
   }),
+  createProjectSwitcher: (_container: unknown, options: CapturedProjectOptions) => {
+    projectOptions.current = options;
+    return { dispose: vi.fn(), update: vi.fn() };
+  },
+  showProjectMenu: showProjectMenuMock,
+  hideProjectMenu: vi.fn(),
+  // main 用它判断宿主 files 是否可用；目录比较逻辑与组件保持一致即可
+  sameDirectory: (left: string | null | undefined, right: string | null | undefined): boolean => {
+    if (!left || !right) return false;
+    const normalize = (value: string): string => value.trim().replace(/\\/g, '/').replace(/\/+$/, '');
+    return normalize(left) === normalize(right);
+  },
   hideContextMenu: vi.fn(),
   hideWorkspaceContextMenu: vi.fn(),
   showCompareBranchesView: vi.fn(),
@@ -87,6 +124,7 @@ describe('main 底部页签（Kit mountTabs）', () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    projectOptions.current = null;
     // 每次用例重建 #root 并重置模块注册表，让 main 模块重新执行 init()、
     // 重置其模块级目录/页签状态，保证用例间相互独立
     document.body.innerHTML = '<div id="root"></div>';
@@ -300,5 +338,70 @@ describe('main 底部页签（Kit mountTabs）', () => {
     } finally {
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalHeight });
     }
+  });
+
+  it('手动切换项目后保持覆盖态，重复会话目录事件不打断，新会话目录会回退', async () => {
+    hostHooks.onDirectory?.('/repo');
+    await flush();
+    expect(projectOptions.current?.getActiveDirectory()).toBe('/repo');
+    expect(projectOptions.current?.getActiveName()).toBeNull();
+
+    projectOptions.current!.onSelect({ directory: '/other', name: 'Other Repo' });
+    await flush();
+    await flush();
+
+    expect(serviceMock.isGitRepository).toHaveBeenCalledWith('/other');
+    expect(projectOptions.current?.getSessionDirectory()).toBe('/repo');
+    expect(projectOptions.current?.getActiveDirectory()).toBe('/other');
+    expect(projectOptions.current?.getActiveName()).toBe('Other Repo');
+    expect(toastMock).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'success', message: '已切换到 Other Repo' }),
+    );
+
+    // 宿主重复推送同一会话目录：保留手动覆盖，不触发重新加载
+    const probeCalls = serviceMock.isGitRepository.mock.calls.length;
+    hostHooks.onDirectory?.('/repo');
+    await flush();
+    expect(projectOptions.current?.getActiveDirectory()).toBe('/other');
+    expect(serviceMock.isGitRepository.mock.calls.length).toBe(probeCalls);
+
+    // 用户切换会话：清除覆盖并回到新会话目录
+    hostHooks.onDirectory?.('/next');
+    await flush();
+    await flush();
+    expect(projectOptions.current?.getSessionDirectory()).toBe('/next');
+    expect(projectOptions.current?.getActiveDirectory()).toBe('/next');
+    expect(projectOptions.current?.getActiveName()).toBeNull();
+    expect(serviceMock.isGitRepository).toHaveBeenCalledWith('/next');
+  });
+
+  it('覆盖态点击「回到会话项目」应切回会话目录并清除覆盖名', async () => {
+    hostHooks.onDirectory?.('/repo');
+    await flush();
+    projectOptions.current!.onSelect({ directory: '/other', name: 'Other Repo' });
+    await flush();
+    await flush();
+
+    projectOptions.current!.onReturnToSession();
+    await flush();
+    await flush();
+
+    expect(projectOptions.current?.getSessionDirectory()).toBe('/repo');
+    expect(projectOptions.current?.getActiveDirectory()).toBe('/repo');
+    expect(projectOptions.current?.getActiveName()).toBeNull();
+  });
+
+  it('非 Git 项目的空态应提供切换项目入口', async () => {
+    serviceMock.isGitRepository.mockResolvedValueOnce(false);
+    hostHooks.onDirectory?.('/plain');
+    await flush();
+
+    const empty = root.querySelector('.oc-sdk-empty');
+    expect(empty).toBeTruthy();
+    const action = root.querySelector<HTMLButtonElement>('.oc-sdk-empty-action button');
+    expect(action?.textContent).toBe('切换项目');
+
+    action?.click();
+    expect(showProjectMenuMock).toHaveBeenCalledTimes(1);
   });
 });

@@ -36,8 +36,13 @@ import {
   showCompareBranchesView,
   createViewNav,
   createWorkspaceView,
+  createProjectSwitcher,
+  hideProjectMenu,
   hideWorkspaceContextMenu,
+  showProjectMenu,
+  sameDirectory,
 } from './components';
+import type { ProjectMenuOptions } from './components';
 import { showAlertDialog, showConfirmDialog, showCreateBranchDialog } from './components/dialogs';
 import { showSettingsMenu } from './components/settings-menu';
 import { bindResizer } from './components/resizer';
@@ -45,7 +50,7 @@ import { filterCommits } from './components/commit-list';
 import { fetchCommitPage } from './commits';
 import { loadFavorites as loadFavoritesFromStorage, saveFavorites as saveFavoritesToStorage } from './favorites';
 
-const root = document.querySelector("#root")!;
+const root = document.querySelector<HTMLElement>("#root")!;
 const service = createServiceClient(host);
 
 let disposables: Array<{ dispose: () => void }> = [];
@@ -64,10 +69,17 @@ let detailWidth: number | null = null;
 let viewInitialized = false;
 /** 底部面板高度（拖动后本次会话内保持；null 表示使用 CSS 默认高度） */
 let bottomPanelHeight: number | null = null;
+/** 当前面板正在查看的目录（默认等于会话目录，手动切换后为覆盖目录） */
 let directory: string | null = null;
+/** 宿主当前会话所在目录（onDirectory 推送），用于「回到会话项目」与宿主文件权限判断 */
+let sessionDirectory: string | null = null;
+/** 手动切换后的项目显示名；null 表示跟随会话目录 */
+let activeOverrideName: string | null = null;
 let rendering = false;
 /** loadData 进行中标志：防止连点刷新等并发触发重复加载 */
 let loadingData = false;
+/** 加载期间收到目录切换时，完成后再补一次 reset，避免切换丢失 */
+let pendingReset = false;
 /** 首次进入的加载提示（骨架 + 步骤 + 超时重试） */
 let bootStepEl: HTMLElement | null = null;
 let bootStepKey = 'boot.connecting';
@@ -91,8 +103,9 @@ function clearAll(): void {
   }
   disposables = [];
   root.innerHTML = '';
-  // 工作区菜单挂在 document.body，不随 root 清空，需要显式关闭
+  // 工作区菜单与项目菜单挂在 document.body，不随 root 清空，需要显式关闭
   hideWorkspaceContextMenu();
+  hideProjectMenu();
 }
 
 /** 清理首屏加载提示的计时器 */
@@ -160,6 +173,99 @@ function refreshBootText(): void {
 }
 
 /**
+ * 是否允许通过宿主 files 能力读写源文件
+ * 宿主 files 永远作用于当前会话项目，手动切到其他项目时必须禁用
+ */
+function canUseHostFiles(): boolean {
+  return Boolean(
+    directory
+    && sessionDirectory
+    && sameDirectory(directory, sessionDirectory),
+  );
+}
+
+/** 项目菜单上下文（左栏切换条与 not-repo 空态共用） */
+function getProjectMenuOptions(): ProjectMenuOptions {
+  return {
+    service,
+    getSessionDirectory: () => sessionDirectory,
+    getActiveDirectory: () => directory ?? '',
+    isBusy: () => loadingData || rendering,
+    onSelect: (choice) => { void switchProject(choice.directory, choice.name); },
+  };
+}
+
+/**
+ * 切换当前查看的项目
+ * @param targetDirectory - 目标仓库目录
+ * @param projectName - 覆盖态显示名；回到会话项目时传 null
+ */
+async function switchProject(
+  targetDirectory: string,
+  projectName: string | null,
+): Promise<void> {
+  if (!targetDirectory) return;
+  if (loadingData || rendering) {
+    void host.toast({ kind: 'info', message: t('project.switchBusy') }).catch(() => {});
+    return;
+  }
+  if (directory && sameDirectory(targetDirectory, directory)) {
+    // 已在该目录：若是回到会话项目，顺便清掉覆盖名
+    if (sessionDirectory && sameDirectory(targetDirectory, sessionDirectory)) {
+      activeOverrideName = null;
+    }
+    return;
+  }
+
+  const returningToSession = Boolean(
+    sessionDirectory && sameDirectory(targetDirectory, sessionDirectory),
+  );
+  activeOverrideName = returningToSession
+    ? null
+    : (projectName ?? basenameOfDirectoryFallback(targetDirectory));
+  directory = targetDirectory;
+  lastProbe = null;
+
+  // 清掉旧仓库的界面与状态，先给加载提示，再按 reset 重新探测与整体渲染
+  clearAll();
+  renderBootScreen();
+  await loadData({ reset: true });
+
+  const switchedName = activeOverrideName;
+  if (
+    lastProbe === 'repo'
+    && switchedName
+    && directory
+    && sameDirectory(directory, targetDirectory)
+  ) {
+    void host.toast({ kind: 'success', message: t('project.switched', { name: switchedName }) })
+      .catch(() => {});
+  }
+}
+
+/**
+ * 目录名兜底（main 不直接依赖组件内部实现，保持一处简单逻辑）
+ * @param targetDirectory - 目录
+ * @returns 最后一段目录名
+ */
+function basenameOfDirectoryFallback(targetDirectory: string): string {
+  const normalized = targetDirectory.trim().replace(/[\\/]+$/, '');
+  const parts = normalized.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] ?? targetDirectory;
+}
+
+/** not-repo 空态：提供「切换项目」入口，避免用户被迫切会话 */
+function renderNotGitEmptyState(): void {
+  renderEmptyState('main.notGitTitle', 'main.notGitBody', {
+    label: t('project.switch'),
+    onClick: () => {
+      const anchor = root.querySelector<HTMLElement>('.oc-sdk-empty-action button') ?? root;
+      showProjectMenu(anchor, getProjectMenuOptions());
+    },
+  });
+}
+
+/**
  * 主渲染函数 - IntelliJ 三栏布局
  * 仅用于结构性变更（初始化、目录切换）；业务数据更新由组件 subscribeFields 局部渲染
  */
@@ -181,7 +287,7 @@ async function render(): Promise<void> {
       return;
     }
     if (probe === 'not-repo') {
-      renderEmptyState('main.notGitTitle', 'main.notGitBody');
+      renderNotGitEmptyState();
       return;
     }
 
@@ -213,7 +319,7 @@ async function render(): Promise<void> {
     `;
     contentArea.appendChild(sidebarHost);
 
-    // A 区域: 左栏 = 视图导航 + 分支面板
+    // A 区域: 左栏 = 项目切换 + 视图导航 + 分支面板
     const branchPanel = html`
       <div class="gm-pane-branch"></div>
     `;
@@ -224,9 +330,19 @@ async function render(): Promise<void> {
     applyBranchPanelVisibility();
     contentArea.appendChild(branchPanel);
 
+    const projectBarHost = html`<div class="gm-project-bar-host"></div>`;
     const viewNavHost = html`<div class="gm-view-nav-host"></div>`;
     const branchHost = html`<div class="gm-branch-panel-host"></div>`;
-    branchPanel.append(viewNavHost, branchHost);
+    branchPanel.append(projectBarHost, viewNavHost, branchHost);
+
+    const projectSwitcherComp = createProjectSwitcher(projectBarHost, {
+      ...getProjectMenuOptions(),
+      getActiveName: () => activeOverrideName,
+      onReturnToSession: () => {
+        if (sessionDirectory) void switchProject(sessionDirectory, null);
+      },
+    });
+    disposables.push(projectSwitcherComp);
 
     // 「本地更改 / 所有提交」两个目的地；setView 在下方定义，点击时才会执行
     const viewNavComp = createViewNav(viewNavHost, (view) => { setView(view); });
@@ -478,7 +594,9 @@ async function render(): Promise<void> {
     `;
     detailPanel.appendChild(fileDiffPanel);
 
-    const fileDiffComp = createFileDiffPanel(fileDiffPanel, service, getDir());
+    const fileDiffComp = createFileDiffPanel(fileDiffPanel, service, getDir(), {
+      allowHostFiles: canUseHostFiles(),
+    });
     disposables.push(fileDiffComp);
 
     // C2: 提交详情（页签二）
@@ -503,6 +621,7 @@ async function render(): Promise<void> {
     const workspaceComp = createWorkspaceView(workspacePanel, workspacePreview, {
       service,
       directory: getDir(),
+      allowHostFiles: canUseHostFiles(),
       progress: {
         start: () => progress.start(),
         done: () => progress.done(),
@@ -1098,12 +1217,18 @@ async function probeGitRepository(): Promise<RepoProbe> {
  * 用空态替换面板内容
  * @param titleKey 标题文案键
  * @param bodyKey 正文文案键
+ * @param action 可选操作（例如「切换项目」）
  */
-function renderEmptyState(titleKey: string, bodyKey: string): void {
+function renderEmptyState(
+  titleKey: string,
+  bodyKey: string,
+  action?: { label: string; onClick: () => void },
+): void {
   clearAll();
   const empty = mountEmpty(root, {
     title: t(titleKey),
     body: t(bodyKey),
+    ...(action ? { action } : {}),
   });
   disposables.push(empty);
 }
@@ -1149,19 +1274,34 @@ async function init(): Promise<void> {
       event: 'on_directory',
       dir,
       prevDir: directory,
-      same: dir === directory,
+      prevSession: sessionDirectory,
+      same: dir === sessionDirectory,
+      overridden: activeOverrideName !== null,
     }));
-    const prevDir = directory;
-    directory = dir;
-    lastProbe = null;
-    if (!dir) return;
-    // 同一目录的重复事件不重建：宿主高频推送会把面板反复销毁重建，
-    // 表现为「点了页签立刻被重置」
-    if (prevDir === dir) {
+
+    if (!dir) {
+      sessionDirectory = null;
+      directory = null;
+      activeOverrideName = null;
+      lastProbe = null;
+      return;
+    }
+
+    // 同一会话目录的重复推送不重建；若当前跟随会话，同步为宿主最新字符串
+    if (sessionDirectory && sameDirectory(dir, sessionDirectory)) {
+      sessionDirectory = dir;
+      if (!activeOverrideName || !directory || sameDirectory(directory, sessionDirectory)) {
+        directory = dir;
+      }
       console.debug(JSON.stringify({ prefix: '[main]', event: 'on_directory_same_skip', dir }));
       return;
     }
-    // 目录切换：清空旧仓库状态并整体重建布局
+
+    // 新会话目录：清除手动覆盖，回到跟随会话；目录切换后整体重建
+    sessionDirectory = dir;
+    directory = dir;
+    activeOverrideName = null;
+    lastProbe = null;
     loadData({ reset: true });
   });
 }
@@ -1176,6 +1316,8 @@ async function init(): Promise<void> {
 async function loadData(options: { reset?: boolean } = {}): Promise<void> {
   if (!directory) return;
   if (loadingData) {
+    // 加载期间又收到目录切换：记下来，当前加载结束后补一次 reset，避免切换被丢弃
+    if (options.reset === true) pendingReset = true;
     console.debug(JSON.stringify({ prefix: '[main]', event: 'load_data_skipped' }));
     return;
   }
@@ -1226,7 +1368,7 @@ async function loadData(options: { reset?: boolean } = {}): Promise<void> {
         return;
       }
       if (probe === 'not-repo') {
-        renderEmptyState('main.notGitTitle', 'main.notGitBody');
+        renderNotGitEmptyState();
         return;
       }
     }
@@ -1277,6 +1419,11 @@ async function loadData(options: { reset?: boolean } = {}): Promise<void> {
     console.debug(JSON.stringify({ prefix: '[main]', event: 'load_data_done' }));
   } finally {
     loadingData = false;
+    if (pendingReset) {
+      pendingReset = false;
+      console.debug(JSON.stringify({ prefix: '[main]', event: 'load_data_pending_reset' }));
+      void loadData({ reset: true });
+    }
   }
 }
 

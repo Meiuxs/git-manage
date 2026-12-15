@@ -18,7 +18,7 @@
       "openchamber": ">=2.7.1"
     },
     "contributes": {
-      "capabilities": ["files"],
+      "capabilities": ["files", "sessions"],
       "panel": {
         "id": "git-manager",
         "name": "Git Manager",

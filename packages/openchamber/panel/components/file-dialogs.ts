@@ -27,6 +27,8 @@ export interface TextDialogOptions {
   readOnly?: boolean;
   /** 内容是否被截断 */
   truncated?: boolean;
+  /** 额外提示（例如手动切到其他项目时禁止另存为） */
+  note?: string;
   /** 保存回调（只读模式忽略）；抛错时对话框保留并提示 */
   onSave?: (content: string) => Promise<void>;
   /** 另存为回调（可选，例如把补丁保存到项目内文件） */
@@ -63,6 +65,7 @@ export function showTextDialog(options: TextDialogOptions): void {
             aria-label="${t('sidebar.close')}" title="${t('sidebar.close')}">×</button>
         </div>
         ${options.truncated ? html`<div class="gm-textview-notice">${t('file.contentTruncated')}</div>` : ''}
+        ${options.note ? html`<div class="gm-textview-notice">${options.note}</div>` : ''}
         <textarea class="gm-textview-area" data-role="content" spellcheck="false"
           ${readOnly ? 'readonly' : ''}></textarea>
         <div class="gm-textview-actions">

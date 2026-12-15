@@ -121,7 +121,7 @@ function getMenu(): HTMLElement {
  */
 function showWithContext(
   service: ServiceClient,
-  options: { onShowDiff?: () => void } = {},
+  options: { onShowDiff?: () => void; allowHostFiles?: boolean } = {},
 ): void {
   showFileContextMenu(createContextMenuEvent(), fileDiff, service, DIRECTORY, {
     commitHash: COMMIT,
@@ -222,6 +222,19 @@ describe('file-context-menu', () => {
       const menu = getMenu();
       expect(findMenuItem(menu, '回滚选中更改')!.classList.contains('gm-filectx-item-danger')).toBe(true);
       expectThemedClass(findMenuItem(menu, '显示差异')!, 'gm-filectx-item');
+    });
+
+    it('手动切到其他项目时禁用源文件编辑，并提示原因', async () => {
+      showWithContext(service, { allowHostFiles: false });
+
+      const item = findMenuItem(getMenu(), '编辑源文件')!;
+      expect(item.classList.contains('gm-filectx-item-disabled')).toBe(true);
+      expect(item.getAttribute('aria-disabled')).toBe('true');
+      expect(item.title).toContain('仅当前会话项目可编辑源文件');
+
+      item.click();
+      await flush();
+      expect(host.readFile).not.toHaveBeenCalled();
     });
 
     it('悬停高亮、移出恢复；禁用项不显示高亮', () => {
@@ -440,6 +453,18 @@ describe('file-context-menu', () => {
       submitPrompt('patches/app.patch');
       await flush();
       expect(host.writeFile).toHaveBeenCalledWith('patches/app.patch', expect.stringContaining('diff --git'));
+    });
+
+    it('手动切到其他项目时补丁不提供另存为，并提示复制内容', async () => {
+      showWithContext(service, { allowHostFiles: false });
+
+      findMenuItem(getMenu(), '创建补丁')!.click();
+      await flush();
+
+      expect(document.querySelector('[data-action="save-as"]')).toBeNull();
+      const dialog = document.querySelector('#git-file-text-dialog') as HTMLElement;
+      expect(dialog.textContent).toContain('仅可保存到当前会话项目的文件');
+      expect(host.writeFile).not.toHaveBeenCalled();
     });
 
     it('从版本获取：输入版本并确认后调用 checkoutFile', async () => {

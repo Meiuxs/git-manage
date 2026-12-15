@@ -37,6 +37,17 @@ describe('showWorkspaceContextMenu', () => {
     expect((document.querySelector('[data-action="conflict-hint"]') as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it('手动切到其他项目时禁用编辑源文件并提示原因', () => {
+    const callbacks = { ...actions(), canEditSource: false };
+    showWorkspaceContextMenu(new MouseEvent('contextmenu'), 'unstaged', 'modified', callbacks);
+
+    const edit = document.querySelector<HTMLButtonElement>('[data-action="edit-source"]')!;
+    expect(edit.disabled).toBe(true);
+    expect(edit.title).toContain('仅当前会话项目可编辑源文件');
+    edit.click();
+    expect(callbacks.onEditSource).not.toHaveBeenCalled();
+  });
+
   it('点击菜单项执行动作并关闭菜单', () => {
     const callbacks = actions();
     showWorkspaceContextMenu(new MouseEvent('contextmenu'), 'unstaged', 'modified', callbacks);

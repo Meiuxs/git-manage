@@ -27,6 +27,8 @@ interface MenuItem {
   danger?: boolean;
   /** 禁用态（仅展示，不可点击执行） */
   disabled?: boolean;
+  /** 禁用原因（鼠标悬停提示） */
+  title?: string;
   action: () => void | Promise<void>;
 }
 
@@ -44,6 +46,11 @@ export interface FileContextMenuOptions {
   diffs?: FileDiff[];
   /** 侧栏内联「显示差异」回调 */
   onShowDiff?: () => void;
+  /**
+   * 是否允许通过宿主 files 能力读写源文件
+   * 手动切到其他项目时为 false：宿主 files 始终指向会话项目
+   */
+  allowHostFiles?: boolean;
 }
 
 /** 隐藏文件右键菜单 */
@@ -86,6 +93,7 @@ export function showFileContextMenu(
 
   const commit = options.commitHash ?? null;
   const base = options.baseHash ?? null;
+  const allowHostFiles = options.allowHostFiles !== false;
   const openWindow = (diffs: FileDiff[], selectedPath: string, title: string): void => {
     showFileDiffWindow({
       title,
@@ -162,7 +170,10 @@ export function showFileContextMenu(
     { type: 'separator' },
     {
       label: t('file.editSource'),
+      disabled: !allowHostFiles,
+      title: allowHostFiles ? undefined : t('project.editSourceSessionOnly'),
       action: async () => {
+        if (!allowHostFiles) return;
         try {
           // 通过宿主 files 能力读取工作区文件；路径相对当前打开的项目
           const file = await host.readFile(fileDiff.path);
@@ -257,22 +268,25 @@ export function showFileContextMenu(
             subtitle: fileDiff.path,
             content: result.patch,
             readOnly: true,
-            onSaveAs: (content) => {
-              const fileName = fileDiff.path.split('/').pop() || 'changes';
-              showPromptDialog(
-                t('file.saveAs'),
-                [{ label: t('file.patchSavePath'), value: `${fileName}.patch` }],
-                async ([target]) => {
-                  if (!target) return;
-                  try {
-                    await host.writeFile(target, content);
-                    toastSuccess(t('file.saveDone'));
-                  } catch (saveError) {
-                    showOperationError(saveError, 'file.saveFailed', '[file-context-menu]', 'save_patch_error');
-                  }
-                },
-              );
-            },
+            note: allowHostFiles ? undefined : t('project.patchSessionOnly'),
+            onSaveAs: allowHostFiles
+              ? (content) => {
+                const fileName = fileDiff.path.split('/').pop() || 'changes';
+                showPromptDialog(
+                  t('file.saveAs'),
+                  [{ label: t('file.patchSavePath'), value: `${fileName}.patch` }],
+                  async ([target]) => {
+                    if (!target) return;
+                    try {
+                      await host.writeFile(target, content);
+                      toastSuccess(t('file.saveDone'));
+                    } catch (saveError) {
+                      showOperationError(saveError, 'file.saveFailed', '[file-context-menu]', 'save_patch_error');
+                    }
+                  },
+                );
+              }
+              : undefined,
           });
         } catch (error) {
           showOperationError(error, 'file.patchFailed', '[file-context-menu]', 'create_patch_error');
@@ -348,6 +362,7 @@ export function showFileContextMenu(
         ? 'gm-filectx-item gm-filectx-item-danger'
         : 'gm-filectx-item';
     if (menuItem.disabled) el.setAttribute('aria-disabled', 'true');
+    if (menuItem.title) el.title = menuItem.title;
     menu.appendChild(el);
   }
 

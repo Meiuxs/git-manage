@@ -33,9 +33,11 @@ type FileListView = 'tree' | 'flat';
 export function createFileDiffPanel(
   container: HTMLElement,
   service: ServiceClient,
-  directory: string
+  directory: string,
+  options: { allowHostFiles?: boolean } = {},
 ): { dispose: () => void } {
   let disposed = false;
+  const allowHostFiles = options.allowHostFiles !== false;
   /** 列表占差异区的比例（本面板实例内保持） */
   let listRatio = DEFAULT_LIST_RATIO;
   /** 差异行是否自动换行（长行不再被横向截断） */
@@ -119,6 +121,7 @@ export function createFileDiffPanel(
           baseHash: commit?.parents[0] ?? null,
           diffs: state.diffs,
           onShowDiff: select,
+          allowHostFiles,
         });
       },
     });
@@ -228,6 +231,7 @@ export function createFileDiffPanel(
       baseHash: commit?.parents[0] ?? null,
       diffs: getState().diffs,
       onShowDiff: () => selectFile(diff.path),
+      allowHostFiles,
     });
   };
 
