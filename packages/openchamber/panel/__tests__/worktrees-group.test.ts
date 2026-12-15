@@ -70,9 +70,14 @@ describe('worktrees-group', () => {
       .find(el => el.textContent === label) as HTMLElement | undefined
   );
 
-  /** 在元素上触发右键菜单 */
-  const rightClick = (el: HTMLElement) => {
-    el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  /** 在元素上触发右键菜单（可指定鼠标位置） */
+  const rightClick = (el: HTMLElement, point?: { x: number; y: number }) => {
+    el.dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      clientX: point?.x ?? 0,
+      clientY: point?.y ?? 0,
+    }));
   };
 
   /** 关闭当前右键菜单，避免跨用例残留 */
@@ -174,6 +179,22 @@ describe('worktrees-group', () => {
     const remove = menuItem(t('worktree.remove'))!;
     expect(remove.dataset.disabled).toBe('true');
     expect(remove.classList.contains('gm-dropdown-item-danger')).toBe(true);
+    closeMenu();
+  });
+
+  it('工作树右键菜单应跟随鼠标位置弹出，而不是固定在行或分组头下方', async () => {
+    const service = {
+      listWorktrees: vi.fn().mockResolvedValue([wt()]),
+    } as unknown as ServiceClient;
+
+    create(service);
+    await flush();
+
+    rightClick(container.querySelector('[data-path]') as HTMLElement, { x: 248, y: 176 });
+
+    const menu = document.querySelector('.gm-dropdown-menu') as HTMLElement;
+    expect(menu.style.left).toBe('248px');
+    expect(menu.style.top).toBe('176px');
     closeMenu();
   });
 

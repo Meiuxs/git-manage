@@ -334,7 +334,7 @@ export function createWorktreesGroup(
       } else if (id === 'remove' && target && removable) {
         onRemove(target);
       }
-    });
+    }, { point: { x: event.clientX, y: event.clientY } });
   };
 
   header.addEventListener('click', () => {

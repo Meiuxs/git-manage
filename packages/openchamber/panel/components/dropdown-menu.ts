@@ -46,6 +46,15 @@ interface DropdownMenuInstance {
   disposeKeyboard: (() => void) | null;
 }
 
+/** 菜单弹出位置选项 */
+export interface DropdownMenuOptions {
+  /**
+   * 指针位置（视口坐标）：传入时按鼠标位置弹出并夹取进视口（右键菜单语义），
+   * 不传则贴在锚点元素下方/上方（按钮下拉语义）
+   */
+  point?: { x: number; y: number };
+}
+
 /** 菜单与锚点之间的垂直间隙（px） */
 const ANCHOR_GAP = 2;
 
@@ -132,19 +141,37 @@ function createRow(item: DropdownMenuItem): HTMLElement {
 }
 
 /**
- * 计算菜单定位（锚点下方左对齐；视口底部空间不足时向上翻转）
+ * 计算菜单定位
+ * - 传 point：按指针位置弹出，右侧/底部越界时向内夹取进视口（右键菜单）
+ * - 不传 point：锚点下方左对齐，视口底部空间不足时向上翻转（下拉菜单）
  * 需先把菜单挂到文档中再调用，以便测量宽高
- * @param anchor 锚点元素
+ * @param anchor 锚点元素（无 point 时用于定位）
  * @param menu 菜单容器
+ * @param point 可选的指针位置（视口坐标）
  * @returns left/top 坐标与是否向上翻转
  */
 function computePosition(
   anchor: HTMLElement,
   menu: HTMLElement,
+  point?: { x: number; y: number },
 ): { left: number; top: number; flipped: boolean } {
-  const rect = anchor.getBoundingClientRect();
   const width = menu.offsetWidth;
   const height = menu.offsetHeight;
+
+  if (point) {
+    // 指针弹出：夹取进视口，避免贴边时菜单被裁掉
+    const left = Math.max(
+      VIEWPORT_MARGIN,
+      Math.min(point.x, window.innerWidth - width - VIEWPORT_MARGIN),
+    );
+    const top = Math.max(
+      VIEWPORT_MARGIN,
+      Math.min(point.y, window.innerHeight - height - VIEWPORT_MARGIN),
+    );
+    return { left, top, flipped: false };
+  }
+
+  const rect = anchor.getBoundingClientRect();
 
   // 左对齐锚点；右侧越界时向左收进视口
   const left = Math.max(0, Math.min(rect.left, window.innerWidth - width - VIEWPORT_MARGIN));
@@ -173,21 +200,23 @@ function isSelectableRow(row: HTMLElement | null): boolean {
 }
 
 /**
- * 在锚点元素下方弹出下拉菜单
- * 关闭时机：选中 item 后、点击菜单外部、再次点击同一锚点（toggle）、
+ * 在锚点元素下方弹出下拉菜单（或按指针位置弹出右键菜单）
+ * 关闭时机：选中 item 后、点击菜单外部、再次点击同一锚点（toggle，仅锚点模式）、
  * Escape 键、调用返回的关闭函数；新弹出菜单会先关闭已有菜单（互斥）
  * @param anchor 触发按钮（再次点击同一按钮 = 关闭，toggle 语义）
  * @param items 菜单条目列表
  * @param onSelect 选中 item 时回调（仅 kind='item' 且非 disabled 时触发，携带其 id）
+ * @param options 定位选项：传 point 表示按鼠标位置弹出（不触发锚点 toggle）
  * @returns 关闭函数（幂等，重复调用无副作用）
  */
 export function showDropdownMenu(
   anchor: HTMLElement,
   items: DropdownMenuItem[],
   onSelect: (id: string) => void,
+  options: DropdownMenuOptions = {},
 ): () => void {
-  // toggle 语义：同一锚点重复调用 = 关闭当前菜单
-  if (current && current.anchor === anchor) {
+  // toggle 语义：同一锚点重复调用 = 关闭当前菜单；指针模式每次右键都应按新位置重开
+  if (!options.point && current && current.anchor === anchor) {
     const instance = current;
     closeMenu(instance, 'toggle');
     return () => closeMenu(instance, 'api');
@@ -208,8 +237,8 @@ export function showDropdownMenu(
 
   document.body.appendChild(menu);
 
-  // 先挂载再测量，计算锚点下方定位与向上翻转
-  const pos = computePosition(anchor, menu);
+  // 先挂载再测量，计算锚点定位或指针定位
+  const pos = computePosition(anchor, menu, options.point);
   menu.style.left = `${pos.left}px`;
   menu.style.top = `${pos.top}px`;
 

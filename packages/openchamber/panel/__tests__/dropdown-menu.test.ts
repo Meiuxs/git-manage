@@ -568,6 +568,38 @@ describe('dropdown-menu', () => {
       expect(getMenu().style.top).toBe('741px');
     });
 
+    it('传入指针位置时应按鼠标位置弹出，越界时夹取进视口', () => {
+      stubViewport(800, 600);
+      stubMenuSize(180, 200);
+      const anchor = createAnchor('anchor-point');
+      stubRect(anchor, { left: 100, top: 50, right: 180, bottom: 74, width: 80, height: 24 });
+
+      // 常规位置：左缘/上缘对齐指针
+      showDropdownMenu(anchor, createItems(), vi.fn(), { point: { x: 240, y: 180 } });
+      expect(getMenu().style.left).toBe('240px');
+      expect(getMenu().style.top).toBe('180px');
+
+      // 右侧/底部越界：夹取进视口并保留 4px 边距
+      showDropdownMenu(anchor, createItems(), vi.fn(), { point: { x: 790, y: 590 } });
+      expect(getMenu().style.left).toBe('616px');
+      expect(getMenu().style.top).toBe('396px');
+
+      // 紧贴左上角：夹取到最小边距
+      showDropdownMenu(anchor, createItems(), vi.fn(), { point: { x: 1, y: 2 } });
+      expect(getMenu().style.left).toBe('4px');
+      expect(getMenu().style.top).toBe('4px');
+    });
+
+    it('指针模式下对同一锚点再次右键应按新位置重开而不是 toggle 关闭', () => {
+      const anchor = createAnchor('anchor-point-toggle');
+      showDropdownMenu(anchor, createItems(), vi.fn(), { point: { x: 120, y: 130 } });
+      showDropdownMenu(anchor, createItems(), vi.fn(), { point: { x: 200, y: 220 } });
+
+      const menu = getMenu();
+      expect(menu.style.left).toBe('200px');
+      expect(menu.style.top).toBe('220px');
+    });
+
     it('可选项悬停应高亮，分组标题与禁用项不响应悬停', () => {
       const anchor = createAnchor('anchor-hover');
       showDropdownMenu(
