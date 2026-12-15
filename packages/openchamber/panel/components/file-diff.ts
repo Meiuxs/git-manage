@@ -9,6 +9,7 @@
  */
 
 import { html } from '../html';
+import { getIcon } from '../icons';
 import { getState, subscribeFields, FileDiff } from '../state';
 import { ServiceClient } from '../service';
 import { showFileContextMenu } from './file-context-menu';
@@ -59,6 +60,8 @@ export function createFileDiffPanel(
   let selectedPath: string | null = null;
   let unsubscribe: (() => void) | null = null;
   let titleEl: HTMLElement | null = null;
+  let splitAreaEl: HTMLElement | null = null;
+  let standbyEl: HTMLElement | null = null;
   /** 已折叠的目录（默认全部展开；只在本次面板实例内有效） */
   const collapsedDirs = new Set<string>();
 
@@ -235,6 +238,21 @@ export function createFileDiffPanel(
     });
   };
 
+  /** 是否处于「未选提交」的待命态（历史视图初始状态） */
+  const isStandby = (): boolean => {
+    const state = getState();
+    return state.selectedCommit === null && state.diffs.length === 0;
+  };
+
+  /** 待命态整块显示引导，隐藏标题栏与文件列表 */
+  const updateStandby = (): void => {
+    if (!standbyEl) return;
+    const standby = isStandby();
+    standbyEl.hidden = !standby;
+    if (titleEl) titleEl.hidden = standby;
+    if (splitAreaEl) splitAreaEl.hidden = standby;
+  };
+
   /** 更新视图切换按钮的按下态 */
   const updateViewButtons = (): void => {
     titleEl?.querySelectorAll<HTMLElement>('[data-view]').forEach((btn) => {
@@ -398,6 +416,17 @@ export function createFileDiffPanel(
     splitArea.appendChild(previewContainer);
 
     container.appendChild(splitArea);
+    splitAreaEl = splitArea;
+
+    // 未选提交时的待命态：与「提交详情」页签空态使用同一套视觉
+    standbyEl = html`
+      <div class="gm-file-diff-standby" hidden>
+        <span class="gm-detail-empty-icon" aria-hidden="true">${getIcon('history')}</span>
+        <span class="gm-detail-empty-title">${t('commit.noSelection')}</span>
+        <span class="gm-detail-empty-hint">${t('commit.noSelectionHint')}</span>
+      </div>
+    `;
+    container.appendChild(standbyEl);
 
     // 渲染文件列表
     renderFileList();
@@ -406,15 +435,19 @@ export function createFileDiffPanel(
     updateViewButtons();
 
     renderPreview(null);
+    updateStandby();
 
-    // 订阅 diffs，变化时局部更新标题计数 + 文件列表
+    // 订阅 diffs / selectedCommit，变化时局部更新标题计数 + 文件列表 + 待命态
     if (unsubscribe) unsubscribe();
-    unsubscribe = subscribeFields(['diffs'], () => {
+    unsubscribe = subscribeFields(['diffs', 'selectedCommit'], (changed) => {
       if (disposed) return;
-      updateTitleCount();
-      selectedPath = null;
-      renderFileList();
-      renderPreview(null);
+      if (changed.includes('diffs')) {
+        updateTitleCount();
+        selectedPath = null;
+        renderFileList();
+        renderPreview(null);
+      }
+      updateStandby();
     });
   };
 

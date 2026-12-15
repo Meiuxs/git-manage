@@ -1186,6 +1186,10 @@ function createCommitItem(
     }
     return refs.map(r => renderRef(r.name, r.isTag));
   })();
+  // 多个引用收进同组：窄列表里整体可收缩裁切，不挤掉日期/作者列
+  const refsGroup = branchTags.length > 0
+    ? html`<span class="gm-commit-refs">${branchTags}</span>`
+    : '';
 
   // 哈希列 / 日期列 / 作者列按显示设置开关；日期列隐藏时作者列接替右对齐
   // 列内容是本函数拼好的可信 HTML 片段，因此用 raw() 标记；其中的 git 文本已由 escapeText 转义
@@ -1213,11 +1217,11 @@ function createCommitItem(
       <!-- 哈希列 -->
       ${hashCol}
       <!-- 引用在左：referencesOnLeft 开启时标签置于消息之前 -->
-      ${settings.referencesOnLeft ? branchTags : ''}
+      ${settings.referencesOnLeft ? refsGroup : ''}
       <!-- 提交消息 -->
       <span class="gm-commit-msg">${commit.message}</span>
       <!-- 引用在右（默认） -->
-      ${settings.referencesOnLeft ? '' : branchTags}
+      ${settings.referencesOnLeft ? '' : refsGroup}
       <!-- 时间 -->
       ${dateCol}
       <!-- 作者 -->

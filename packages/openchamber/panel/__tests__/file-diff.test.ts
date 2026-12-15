@@ -159,6 +159,35 @@ describe('file-diff', () => {
       expect(getPreviewContainer(container).textContent).toContain('选择文件查看差异');
       expect(getListContainer(container).querySelectorAll('[data-path]').length).toBe(0);
     });
+
+    it('未选择提交且没有变更时显示待命态，选中提交后恢复正常空态', () => {
+      const { container } = createPanel();
+      const standby = container.querySelector('.gm-file-diff-standby') as HTMLElement;
+
+      // 未选提交：待命态可见，标题与文件列表隐藏
+      expect(standby.hidden).toBe(false);
+      expect(standby.textContent).toContain('选择要查看更改的提交');
+      expect(getTitle(container).hidden).toBe(true);
+      expect((container.children[1] as HTMLElement).hidden).toBe(true);
+
+      // 选中一个没有变更的提交：回到「暂无变更文件」的常规空态
+      setState(s => {
+        s.selectedCommit = {
+          hash: 'abc1234',
+          shortHash: 'abc1234',
+          message: 'chore: empty',
+          authorName: 'Tester',
+          authorEmail: 't@example.com',
+          date: new Date().toISOString(),
+          parents: [],
+        };
+        s.diffs = [];
+      });
+      expect(standby.hidden).toBe(true);
+      expect(getTitle(container).hidden).toBe(false);
+      expect((container.children[1] as HTMLElement).hidden).toBe(false);
+      expect(getListContainer(container).textContent).toContain('暂无变更文件');
+    });
   });
 
   describe('diffs 变化渲染文件列表', () => {
@@ -494,12 +523,13 @@ describe('file-diff', () => {
   });
 
   describe('渲染结构清理', () => {
-    it('渲染面板时应先清空容器再插入标题与分割区', () => {
+    it('渲染面板时应先清空容器再插入标题、分割区与待命态', () => {
       const { container } = createPanel();
 
-      // 清空后再插入：只应有标题、分割区两个节点，不应残留占位文本节点
-      expect(container.childNodes.length).toBe(2);
+      // 清空后再插入：只应有标题、分割区、待命态三个节点，不应残留占位文本节点
+      expect(container.childNodes.length).toBe(3);
       expect(container.firstChild).toBe(getTitle(container));
+      expect(container.children[2].classList.contains('gm-file-diff-standby')).toBe(true);
     });
 
     it('点击文件后预览区只应保留标题与差异内容两个节点', () => {

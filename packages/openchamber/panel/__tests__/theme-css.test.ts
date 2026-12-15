@@ -74,4 +74,13 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
     expect(css).toMatch(/\.gm-workspace-diff-error\s*\{/);
     expect(css).toMatch(/\.gm-workspace-file\[aria-selected="true"\]\s+\.gm-workspace-file-action/);
   });
+
+  it('空态与待命态：未选提交时隐藏文件差异标题与列表，空态图标统一主色着色', () => {
+    expect(css).toMatch(/\.gm-file-diff-title\[hidden\][\s\S]*?display:\s*none/);
+    expect(css).toMatch(/\.gm-file-diff-standby\[hidden\]\s*\{[^}]*display:\s*none/);
+    expect(css).toMatch(/\.gm-detail-empty-icon\s*\{[^}]*background:\s*var\(--gm-accent-tint\)/);
+    expect(css).toMatch(/\.gm-commit-empty-icon\s*\{[^}]*background:\s*var\(--gm-accent-tint\)/);
+    // 引用组在窄列表里可收缩裁切
+    expect(css).toMatch(/\.gm-commit-refs\s*\{[^}]*overflow:\s*hidden/);
+  });
 });

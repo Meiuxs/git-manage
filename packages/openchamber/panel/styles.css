@@ -22,9 +22,10 @@
   --gm-elevated: var(--oc-elevated, #f7f7f8);
   --gm-fg: var(--oc-fg, #1f2328);
   --gm-muted: var(--oc-muted, #656d76);
-  /* 三级文字由 muted 向背景收敛；--oc-subtle 是「表面」令牌，不能当文字色用 */
-  --gm-subtle: color-mix(in srgb, var(--gm-muted) 76%, var(--gm-bg));
-  --gm-faint: color-mix(in srgb, var(--gm-muted) 48%, var(--gm-bg));
+  /* 三级文字由 muted 向背景收敛；--oc-subtle 是「表面」令牌，不能当文字色用。
+   * 92% / 66%：亮暗回退下元信息保持约 4.4:1、行号保持约 2.7:1 以上，避免小字发灰 */
+  --gm-subtle: color-mix(in srgb, var(--gm-muted) 92%, var(--gm-bg));
+  --gm-faint: color-mix(in srgb, var(--gm-muted) 66%, var(--gm-bg));
   --gm-border: var(--oc-border, #d0d7de);
   --gm-hover: var(--oc-hover, rgb(20 22 26 / 0.055));
   --gm-selection: var(--oc-selection, rgb(64 110 220 / 0.14));
@@ -275,10 +276,13 @@ button:focus-visible,
 a:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
+select:focus-visible,
 [role="button"]:focus-visible,
 [role="option"]:focus-visible,
 [role="tab"]:focus-visible,
-[role="menuitem"]:focus-visible {
+[role="menuitem"]:focus-visible,
+[role="listbox"]:focus-visible,
+[role="tree"]:focus-visible {
   outline: 2px solid var(--gm-focus);
   outline-offset: -2px;
 }
@@ -1037,8 +1041,13 @@ textarea:focus-visible,
   width: 34px;
   height: 34px;
   border-radius: 999px;
-  background: var(--gm-surface-2);
-  color: var(--gm-subtle);
+  background: var(--gm-accent-tint);
+  color: var(--gm-primary-text);
+}
+
+.gm-commit-empty-icon svg {
+  width: 20px;
+  height: 20px;
 }
 
 /* 提交列表底部分页入口 */
@@ -1160,6 +1169,23 @@ textarea:focus-visible,
   font-weight: 500;
 }
 
+/* 引用组：空间不足时整体收缩裁切，避免把日期/作者列挤出视野 */
+.gm-commit-refs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 42%;
+  margin: 0 4px 0 6px;
+  overflow: hidden;
+}
+
+.gm-commit-refs > span {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
 /* 引用标签（基础） */
 .gm-commit-ref {
   margin-left: 6px;
@@ -1228,8 +1254,13 @@ textarea:focus-visible,
   height: 40px;
   margin-bottom: 2px;
   border-radius: 999px;
-  background: var(--gm-surface-2);
-  color: var(--gm-subtle);
+  background: var(--gm-accent-tint);
+  color: var(--gm-primary-text);
+}
+
+.gm-detail-empty-icon svg {
+  width: 20px;
+  height: 20px;
 }
 
 .gm-detail-empty-title {
@@ -1544,10 +1575,11 @@ body.gm-resizing-v {
   box-shadow: inset 0 0.5px 0 var(--gm-hairline);
 }
 
-/* 预览标题：窄栏时操作组换行，路径优先占满一行避免被截成几个字符 */
+/* 预览标题：两行网格（状态/路径/统计 + 所在侧/操作），路径稳定占满首行剩余宽度，
+ * 窄栏下不会被操作组挤成几个字符 */
 .gm-file-diff-preview-title {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 4px 8px;
   min-height: 36px;
@@ -1561,6 +1593,9 @@ body.gm-resizing-v {
 
 /* 预览标题里的状态做成色块徽标：比裸字母更容易扫读 */
 .gm-file-diff-preview-title .gm-file-diff-status {
+  grid-column: 1;
+  grid-row: 1;
+  justify-self: start;
   margin-right: 0;
   min-width: 0;
   padding: 1px 6px;
@@ -1573,7 +1608,8 @@ body.gm-resizing-v {
 }
 
 .gm-file-diff-preview-path {
-  flex: 1 1 120px;
+  grid-column: 2;
+  grid-row: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1584,9 +1620,11 @@ body.gm-resizing-v {
 }
 
 .gm-file-diff-preview-stats {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
   display: inline-flex;
   gap: 6px;
-  flex-shrink: 0;
   font-size: var(--gm-text-xs);
   font-variant-numeric: tabular-nums;
 }
@@ -1597,13 +1635,15 @@ body.gm-resizing-v {
   font-size: inherit;
 }
 
-/* 预览头部右侧操作组：布局 / 换行 / 放大 */
+/* 预览头部操作组：布局 / 换行 / 放大，固定落在第二行右侧 */
 .gm-file-diff-preview-actions {
+  grid-column: 2 / -1;
+  grid-row: 2;
+  justify-self: end;
   display: inline-flex;
   align-items: center;
   gap: 2px;
   flex-shrink: 0;
-  margin-left: auto;
 }
 
 /* 并排 / 统一布局切换 */
@@ -1910,8 +1950,8 @@ body.gm-resizing-v {
   height: 40px;
   margin-bottom: 2px;
   border-radius: 999px;
-  background: var(--gm-surface-2);
-  color: var(--gm-subtle);
+  background: var(--gm-accent-tint);
+  color: var(--gm-primary-text);
   font-family: var(--gm-mono);
   font-size: 1.286rem;
   line-height: 1;
@@ -1920,6 +1960,29 @@ body.gm-resizing-v {
 .gm-file-diff-empty-hint {
   color: var(--gm-subtle);
   font-size: var(--gm-text-xs);
+}
+
+/* 未选提交时的待命态：整块替换标题与列表，避免出现「0 个变更文件」的无效界面 */
+.gm-file-diff-title[hidden],
+.gm-file-diff-split[hidden] {
+  display: none;
+}
+
+.gm-file-diff-standby {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 220px;
+  padding: 24px;
+  color: var(--gm-muted);
+  text-align: center;
+}
+
+.gm-file-diff-standby[hidden] {
+  display: none;
 }
 
 /* 空态文本（内联变体） */
@@ -5141,6 +5204,9 @@ body.gm-resizing-h {
 
 /* 预览标题里的所在侧标签 / 空态统计合计 */
 .gm-workspace-diff-section {
+  grid-column: 1;
+  grid-row: 2;
+  justify-self: start;
   flex-shrink: 0;
   padding: 1px 6px;
   border-radius: 999px;
