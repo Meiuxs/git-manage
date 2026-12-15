@@ -372,6 +372,25 @@ describe('file-context-menu', () => {
       expect(document.getElementById('git-file-text-dialog')).toBeNull();
     });
 
+    it('编辑源文件：按路径自动识别语言并渲染行号与语法高亮', async () => {
+      vi.mocked(host.readFile).mockResolvedValueOnce({ content: 'const value = 1; // note\n' });
+      showWithContext(service);
+
+      findMenuItem(getMenu(), '编辑源文件')!.click();
+      await flush();
+
+      const dialog = document.getElementById('git-file-text-dialog') as HTMLElement;
+      const panel = dialog.querySelector('.gm-textview-dialog') as HTMLElement;
+      expect(panel.getAttribute('data-language')).toBe('typescript');
+      expect(dialog.querySelector('.gm-textview-lang')?.textContent).toBe('TypeScript');
+      expect(dialog.querySelector('[data-role="gutter"]')?.textContent).toBe('1\n2');
+      const highlight = dialog.querySelector('[data-role="highlight"]') as HTMLElement;
+      expect(highlight.querySelector('.gm-syntax-keyword')?.textContent).toBe('const');
+      expect(highlight.querySelector('.gm-syntax-number')?.textContent).toBe('1');
+      expect(highlight.querySelector('.gm-syntax-comment')?.textContent).toBe('// note');
+      expect(highlight.textContent?.replace('​', '')).toBe('const value = 1; // note\n');
+    });
+
     it('编辑源文件：读取失败时提示错误并保留菜单已关闭', async () => {
       vi.mocked(host.readFile).mockRejectedValueOnce(new Error('BAD_PATH'));
       showWithContext(service);
@@ -446,6 +465,10 @@ describe('file-context-menu', () => {
       const area = document.querySelector('#git-file-text-dialog textarea') as HTMLTextAreaElement;
       expect(area.value).toContain('diff --git');
       expect(area.readOnly).toBe(true);
+      const panel = document.querySelector('#git-file-text-dialog .gm-textview-dialog') as HTMLElement;
+      expect(panel.getAttribute('data-language')).toBe('diff');
+      expect(panel.querySelector('.gm-textview-lang')?.textContent).toBe('Diff');
+      expect(panel.querySelector('.gm-syntax-insert')?.textContent).toBe('+new');
 
       // 另存为：弹出路径输入，确认后通过宿主写入项目内文件
       (document.querySelector('[data-action="save-as"]') as HTMLElement).click();

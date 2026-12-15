@@ -3826,6 +3826,10 @@ body.gm-resizing-v {
 .gm-syntax-comment { color: var(--gm-syntax-comment); }
 .gm-syntax-variable { color: var(--gm-syntax-variable); }
 .gm-syntax-operator { color: var(--gm-syntax-operator); }
+/* 补丁 diff 专用：增删行与元信息 */
+.gm-syntax-insert { color: var(--gm-success-text); }
+.gm-syntax-delete { color: var(--gm-error-text); }
+.gm-syntax-meta { color: var(--gm-muted); }
 
 /* ============ 工具栏内联下拉（分支/用户过滤）对齐 ============ */
 /* 分支/用户过滤已退回自绘 dropdown-menu，与日期/路径共用 .gm-commit-filter-btn(-menu) 视觉 */
@@ -4590,20 +4594,104 @@ body.gm-resizing-h {
   font-size: var(--gm-text-xs);
 }
 
-.gm-textview-area {
+.gm-textview-lang {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: var(--gm-control-radius);
+  background: var(--gm-muted-surface);
+  color: var(--gm-muted);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-xs);
+  line-height: 1.6;
+}
+
+/* 代码编辑器：行号栏 + 语法高亮底层 + 透明文本输入层叠加 */
+.gm-textview-editor {
+  display: flex;
   flex: 1;
   min-height: 0;
-  width: 100%;
-  padding: 10px 12px;
-  border: none;
-  outline: none;
-  resize: none;
+  overflow: hidden;
   background: var(--gm-bg);
+}
+
+.gm-textview-gutter {
+  flex: 0 0 auto;
+  min-width: 44px;
+  margin: 0;
+  padding: 10px 10px 10px 8px;
+  box-sizing: border-box;
+  overflow: hidden;
+  background: var(--gm-bg);
+  color: var(--gm-faint);
+  box-shadow: inset -1px 0 0 var(--gm-hairline);
+  font-family: var(--gm-mono);
+  font-size: var(--gm-text-sm);
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+  font-variant-ligatures: none;
+  text-align: right;
+  white-space: pre;
+  user-select: none;
+}
+
+.gm-textview-code {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.gm-textview-highlight {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 10px 12px;
+  box-sizing: border-box;
+  overflow: hidden;
+  background: transparent;
   color: var(--gm-fg);
   font-family: var(--gm-mono);
   font-size: var(--gm-text-sm);
   line-height: 1.55;
   tab-size: 4;
+  font-variant-ligatures: none;
+  white-space: pre;
+  pointer-events: none;
+}
+
+.gm-textview-highlight code {
+  font: inherit;
+  white-space: inherit;
+  tab-size: inherit;
+}
+
+.gm-textview-area {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 10px 12px;
+  box-sizing: border-box;
+  border: none;
+  outline: none;
+  resize: none;
+  overflow: auto;
+  background: transparent;
+  color: transparent;
+  caret-color: var(--gm-fg);
+  font-family: var(--gm-mono);
+  font-size: var(--gm-text-sm);
+  line-height: 1.55;
+  tab-size: 4;
+  font-variant-ligatures: none;
+  white-space: pre;
+}
+
+/* 选中的文字仍由底层高亮着色，只叠加宿主的半透明选区底色 */
+.gm-textview-area::selection {
+  background: var(--gm-selection);
+  color: transparent;
 }
 
 .gm-textview-actions {

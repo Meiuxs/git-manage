@@ -670,6 +670,7 @@ export function createWorkspaceView(
       showTextDialog({
         title: t('file.editSource'),
         subtitle: path,
+        path,
         content: file.content,
         onSave: async (next) => { await host.writeFile(path, next); },
       });

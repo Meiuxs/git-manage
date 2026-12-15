@@ -180,6 +180,7 @@ export function showFileContextMenu(
           showTextDialog({
             title: t('file.editSource'),
             subtitle: fileDiff.path,
+            path: fileDiff.path,
             content: file.content,
             onSave: async (next) => {
               await host.writeFile(fileDiff.path, next);
@@ -204,6 +205,7 @@ export function showFileContextMenu(
           showTextDialog({
             title: t('file.openRepoVersion'),
             subtitle: `${fileDiff.path} @ ${shortHash(commit)}`,
+            path: fileDiff.path,
             content: result.content,
             readOnly: true,
             truncated: result.truncated,
@@ -266,6 +268,7 @@ export function showFileContextMenu(
           showTextDialog({
             title: t('file.createPatch'),
             subtitle: fileDiff.path,
+            language: 'diff',
             content: result.patch,
             readOnly: true,
             note: allowHostFiles ? undefined : t('project.patchSessionOnly'),

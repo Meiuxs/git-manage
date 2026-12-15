@@ -12,8 +12,12 @@ import { html } from '../html';
 import { t, getLang } from '../i18n';
 import type { CommitInfo } from '../state';
 import { host } from '../host';
+import { detectLanguage, highlightLines, languageLabel, type LanguageId } from '../syntax';
 import { showOperationError } from './errors';
 import { isTopmostOverlay } from './overlay-stack';
+
+/** 超过该字符数不再逐 token 高亮，避免大文件编辑卡顿 */
+const MAX_HIGHLIGHT_CHARS = 300_000;
 
 /** 文本查看/编辑对话框参数 */
 export interface TextDialogOptions {
@@ -23,6 +27,10 @@ export interface TextDialogOptions {
   subtitle?: string;
   /** 初始内容 */
   content: string;
+  /** 源文件路径（用于自动识别语法高亮语言） */
+  path?: string;
+  /** 显式指定语言（优先于 path 自动识别） */
+  language?: LanguageId;
   /** 只读模式 */
   readOnly?: boolean;
   /** 内容是否被截断 */
@@ -50,12 +58,17 @@ export function showTextDialog(options: TextDialogOptions): void {
   previous?.remove();
 
   const readOnly = options.readOnly === true;
+  const language: LanguageId = options.language
+    ?? detectLanguage(options.path ?? options.subtitle ?? '', options.content);
+  const languageName = language === 'plaintext' ? '' : languageLabel(language);
   const overlay = html`
     <div id="${TEXT_DIALOG_ID}" class="gm-textview-overlay">
-      <div class="gm-textview-dialog" role="dialog" aria-modal="true" aria-label="${options.title}">
+      <div class="gm-textview-dialog" role="dialog" aria-modal="true" aria-label="${options.title}"
+        data-language="${language}">
         <div class="gm-textview-toolbar">
           <span class="gm-textview-title">${options.title}</span>
           <span class="gm-textview-subtitle" title="${options.subtitle ?? ''}">${options.subtitle ?? ''}</span>
+          ${languageName ? html`<span class="gm-textview-lang">${languageName}</span>` : ''}
           <span class="gm-textview-spacer"></span>
           ${options.onSaveAs
             ? html`<button type="button" class="gm-file-diff-wrap" data-action="save-as">${t('file.saveAs')}</button>`
@@ -66,8 +79,14 @@ export function showTextDialog(options: TextDialogOptions): void {
         </div>
         ${options.truncated ? html`<div class="gm-textview-notice">${t('file.contentTruncated')}</div>` : ''}
         ${options.note ? html`<div class="gm-textview-notice">${options.note}</div>` : ''}
-        <textarea class="gm-textview-area" data-role="content" spellcheck="false"
-          ${readOnly ? 'readonly' : ''}></textarea>
+        <div class="gm-textview-editor">
+          <pre class="gm-textview-gutter" data-role="gutter" aria-hidden="true"></pre>
+          <div class="gm-textview-code">
+            <pre class="gm-textview-highlight" data-role="highlight" aria-hidden="true"><code></code></pre>
+            <textarea class="gm-textview-area" data-role="content" spellcheck="false" wrap="off"
+              autocomplete="off" autocapitalize="off" ${readOnly ? 'readonly' : ''}></textarea>
+          </div>
+        </div>
         <div class="gm-textview-actions">
           <span class="gm-textview-spacer"></span>
           <button type="button" class="gm-file-diff-wrap" data-action="cancel">${t('dialog.cancel')}</button>
@@ -78,10 +97,76 @@ export function showTextDialog(options: TextDialogOptions): void {
   `;
 
   const area = overlay.querySelector('[data-role="content"]') as HTMLTextAreaElement;
+  const gutter = overlay.querySelector('[data-role="gutter"]') as HTMLElement;
+  const highlight = overlay.querySelector('[data-role="highlight"]') as HTMLElement;
+  const highlightCode = highlight.querySelector('code') as HTMLElement;
   area.value = options.content;
+
+  /** 高亮层与输入框同步滚动，保证光标、行号与彩色文本始终对齐 */
+  const syncScroll = (): void => {
+    highlight.scrollTop = area.scrollTop;
+    highlight.scrollLeft = area.scrollLeft;
+    gutter.scrollTop = area.scrollTop;
+  };
+
+  let highlightFrame = 0;
+
+  /** 重新生成行号与彩色高亮层（不触碰输入框内容） */
+  const renderHighlight = (): void => {
+    const text = area.value;
+    const lines = text.split('\n');
+    gutter.textContent = lines.map((_, index) => String(index + 1)).join('\n');
+    const digits = String(lines.length).length;
+    gutter.style.width = `calc(${digits}ch + 24px)`;
+
+    highlightCode.textContent = '';
+    const fragment = document.createDocumentFragment();
+    if (text.length > MAX_HIGHLIGHT_CHARS) {
+      // 超大文件退回普通文本渲染，避免逐 token 造成输入卡顿
+      fragment.appendChild(document.createTextNode(`${text}​`));
+    } else {
+      const rows = highlightLines(lines, language);
+      rows.forEach((tokens, lineIndex) => {
+        if (lineIndex > 0) fragment.appendChild(document.createTextNode('\n'));
+        for (const token of tokens) {
+          if (token.kind === 'plain') {
+            fragment.appendChild(document.createTextNode(token.text));
+          } else {
+            const span = document.createElement('span');
+            span.className = `gm-syntax-${token.kind}`;
+            span.textContent = token.text;
+            fragment.appendChild(span);
+          }
+        }
+      });
+      // 结尾零宽字符确保以换行结束时的最后一个空行也有行高
+      fragment.appendChild(document.createTextNode('​'));
+    }
+    highlightCode.appendChild(fragment);
+    syncScroll();
+  };
+
+  /** 输入时在下一帧合并重绘高亮，避免连续输入反复重建 DOM */
+  const scheduleHighlight = (): void => {
+    if (highlightFrame) return;
+    if (typeof requestAnimationFrame !== 'function') {
+      renderHighlight();
+      return;
+    }
+    highlightFrame = requestAnimationFrame(() => {
+      highlightFrame = 0;
+      if (overlay.isConnected) renderHighlight();
+    });
+  };
 
   const close = (): void => {
     document.removeEventListener('keydown', onKeydown);
+    area.removeEventListener('scroll', syncScroll);
+    area.removeEventListener('input', scheduleHighlight);
+    if (highlightFrame && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(highlightFrame);
+    }
+    highlightFrame = 0;
     overlay.remove();
   };
   (overlay as HTMLElement & { __close?: () => void }).__close = close;
@@ -103,6 +188,8 @@ export function showTextDialog(options: TextDialogOptions): void {
   });
   overlay.querySelector('[data-action="close"]')?.addEventListener('click', close);
   overlay.querySelector('[data-action="cancel"]')?.addEventListener('click', close);
+  area.addEventListener('scroll', syncScroll);
+  area.addEventListener('input', scheduleHighlight);
 
   overlay.querySelector('[data-action="copy"]')?.addEventListener('click', async () => {
     try {
@@ -135,10 +222,13 @@ export function showTextDialog(options: TextDialogOptions): void {
   overlay.querySelector('[data-action="save"]')?.addEventListener('click', () => { void save(); });
 
   document.body.appendChild(overlay);
+  renderHighlight();
   area.focus();
   // 光标置于开头，长文件从第一行开始阅读
   area.setSelectionRange(0, 0);
   area.scrollTop = 0;
+  area.scrollLeft = 0;
+  syncScroll();
 }
 
 /** 文件历史对话框参数 */
