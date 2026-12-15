@@ -110,6 +110,60 @@ describe('service 路由：分支操作', () => {
     });
   });
 
+  describe('/git-checkout-smart', () => {
+    it('应携带未提交改动切换到目标分支', async () => {
+      await git(['checkout', '-b', 'target']);
+      writeFileSync(join(repoDir, 'other.txt'), 'target\n');
+      await git(['add', 'other.txt']);
+      await git(['commit', '-m', '目标分支新增文件']);
+      await git(['checkout', 'main']);
+      writeFileSync(join(repoDir, 'a.txt'), 'local-a\n');
+      await git(['add', 'a.txt']);
+      writeFileSync(join(repoDir, 'a.txt'), 'local-a-worktree\n');
+
+      const res = await call('git-checkout-smart', { directory: repoDir, branch: 'target' });
+
+      expect(res.status).toBe(200);
+      expect(res.data).toMatchObject({ success: true, conflicts: [], stashed: true });
+      expect(await git(['rev-parse', '--abbrev-ref', 'HEAD'])).toBe('target');
+      expect(await git(['status', '--porcelain'])).toContain('a.txt');
+    });
+
+    it('产生冲突时应返回冲突文件并保留 stash', async () => {
+      await git(['checkout', '-b', 'target']);
+      writeFileSync(join(repoDir, 'a.txt'), 'target-a\n');
+      await git(['commit', '-am', '目标分支修改 a']);
+      await git(['checkout', 'main']);
+      writeFileSync(join(repoDir, 'a.txt'), 'local-a\n');
+
+      const res = await call('git-checkout-smart', { directory: repoDir, branch: 'target' });
+
+      expect(res.status).toBe(200);
+      const data = res.data as { success: boolean; conflicts: string[]; stashed: boolean; stashRef?: string };
+      expect(data.success).toBe(true);
+      expect(data.stashed).toBe(true);
+      expect(data.conflicts).toEqual(['a.txt']);
+      expect(data.stashRef).toBeTruthy();
+      expect(await git(['rev-parse', '--abbrev-ref', 'HEAD'])).toBe('target');
+      expect(await git(['stash', 'list'])).toContain('git-manage-smart-checkout');
+    });
+
+    it('被拦截时返回 500 且不破坏工作区', async () => {
+      await git(['checkout', '-b', 'target']);
+      writeFileSync(join(repoDir, 'new.txt'), 'target\n');
+      await git(['add', 'new.txt']);
+      await git(['commit', '-m', '目标分支新增文件']);
+      await git(['checkout', 'main']);
+      writeFileSync(join(repoDir, 'new.txt'), 'local-untracked\n');
+
+      const res = await call('git-checkout-smart', { directory: repoDir, branch: 'target' });
+
+      expect(res.status).toBe(500);
+      expect(String(res.data)).toContain('new.txt');
+      expect(await git(['rev-parse', '--abbrev-ref', 'HEAD'])).toBe('main');
+    });
+  });
+
   describe('/git-rename-branch', () => {
     it('应重命名分支', async () => {
       await git(['branch', 'old-name']);

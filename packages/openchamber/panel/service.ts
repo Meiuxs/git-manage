@@ -60,6 +60,17 @@ export interface DeleteBranchResult {
   canDeleteTracking: boolean;
 }
 
+/** 智能签出响应 */
+export interface SmartCheckoutResult {
+  success: true;
+  /** 恢复未提交改动后产生合并冲突的文件路径 */
+  conflicts: string[];
+  /** 是否暂存并恢复了已跟踪文件的未提交改动 */
+  stashed: boolean;
+  /** 存在冲突或恢复失败时保留在 stash 栈中的提交哈希 */
+  stashRef?: string;
+}
+
 /** 创建 service 客户端 */
 export function createServiceClient(host: HostClient) {
   /**
@@ -176,10 +187,14 @@ export function createServiceClient(host: HostClient) {
     );
   }
 
-  /** 切换分支 */
+  /** 切换分支（不改动 stash；工作区改动由 Git 自行携带或拦截） */
   async function checkoutBranch(directory: string, branch: string) {
-    await serviceCall('git-stash', { directory });
     await serviceCall('git-checkout', { directory, branch });
+  }
+
+  /** 智能签出分支：携带未提交改动切换，可能产生冲突并保留 stash */
+  async function smartCheckoutBranch(directory: string, branch: string): Promise<SmartCheckoutResult> {
+    return serviceCall<SmartCheckoutResult>('git-checkout-smart', { directory, branch });
   }
 
   /** 合并分支 */
@@ -724,6 +739,7 @@ export function createServiceClient(host: HostClient) {
     getBranches,
     getMyBranches,
     checkoutBranch,
+    smartCheckoutBranch,
     mergeBranch,
     deleteBranch,
     restoreBranch,

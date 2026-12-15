@@ -117,25 +117,54 @@ describe('service', () => {
   });
 
   describe('checkoutBranch', () => {
-    it('应该签出分支', async () => {
+    it('应该直接签出分支且不再预先 stash', async () => {
       mockHost.serviceRequest.mockResolvedValue({
         status: 200,
-        body: JSON.stringify(true),
+        body: JSON.stringify({ success: true }),
       });
 
       await service.checkoutBranch('/path/to/repo', 'feature/test');
 
-      expect(mockHost.serviceRequest).toHaveBeenCalledTimes(2);
-      expect(mockHost.serviceRequest).toHaveBeenNthCalledWith(1, {
-        method: 'POST',
-        path: '/git-stash',
-        body: JSON.stringify({ directory: '/path/to/repo' }),
-      });
-      expect(mockHost.serviceRequest).toHaveBeenNthCalledWith(2, {
+      expect(mockHost.serviceRequest).toHaveBeenCalledTimes(1);
+      expect(mockHost.serviceRequest).toHaveBeenCalledWith({
         method: 'POST',
         path: '/git-checkout',
         body: JSON.stringify({ directory: '/path/to/repo', branch: 'feature/test' }),
       });
+    });
+  });
+
+  describe('smartCheckoutBranch', () => {
+    it('应该调用智能签出路由并返回冲突信息', async () => {
+      const result = {
+        success: true,
+        conflicts: ['a.txt'],
+        stashed: true,
+        stashRef: 'abc123',
+      };
+      mockHost.serviceRequest.mockResolvedValue({
+        status: 200,
+        body: JSON.stringify(result),
+      });
+
+      const actual = await service.smartCheckoutBranch('/path/to/repo', 'feature/test');
+
+      expect(actual).toEqual(result);
+      expect(mockHost.serviceRequest).toHaveBeenCalledWith({
+        method: 'POST',
+        path: '/git-checkout-smart',
+        body: JSON.stringify({ directory: '/path/to/repo', branch: 'feature/test' }),
+      });
+    });
+
+    it('失败时应抛出 service 返回的错误文本', async () => {
+      mockHost.serviceRequest.mockResolvedValue({
+        status: 500,
+        body: '目标分支会覆盖未跟踪的本地文件',
+      });
+
+      await expect(service.smartCheckoutBranch('/path/to/repo', 'feature/test'))
+        .rejects.toThrow('目标分支会覆盖未跟踪的本地文件');
     });
   });
 

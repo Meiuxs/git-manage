@@ -50,6 +50,9 @@ export {
   findMyBranches,
 } from './git/branches.js';
 
+// 智能签出（携带未提交改动切换分支）
+export { checkoutSmart } from './git/smart-checkout.js';
+
 // worktree 管理
 export {
   listWorktrees,
@@ -189,6 +192,7 @@ export type {
   WorkspaceDiffSection,
   WorkspaceFileEntry,
   WorkspaceStatus,
+  SmartCheckoutResult,
 } from './git/types.js';
 
 export { GitError } from './git/types.js';

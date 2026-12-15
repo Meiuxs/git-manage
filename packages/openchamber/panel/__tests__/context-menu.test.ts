@@ -5,7 +5,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { showContextMenu, showCommitContextMenu, hideContextMenu } from '../components/context-menu';
 import { host } from '../host';
-import { getState, setState, createInitialState, Branch, CommitInfo, FileDiff } from '../state';
+import { getState, setState, createInitialState, Branch, CommitInfo, FileDiff, WORKSPACE_REFRESH_EVENT } from '../state';
 import { setLocale, t } from '../i18n';
 import { ServiceClient, DeleteBranchResult } from '../service';
 import { expectThemedClass, expectNoHardcodedHex } from './theme-helpers';
@@ -63,6 +63,7 @@ let confirmMock: ReturnType<typeof vi.fn>;
 function createMockService(): ServiceClient {
   return {
     checkoutBranch: vi.fn().mockResolvedValue(undefined),
+    smartCheckoutBranch: vi.fn().mockResolvedValue({ success: true, conflicts: [], stashed: true }),
     getBranches: vi.fn().mockResolvedValue([{ name: 'feature', isCurrent: false, isRemote: false }]),
     mergeBranch: vi.fn().mockResolvedValue(undefined),
     rebaseBranch: vi.fn().mockResolvedValue(undefined),
@@ -381,6 +382,99 @@ describe('context-menu', () => {
         { name: 'feature', isCurrent: false, isRemote: false },
       ]);
       expect(document.getElementById('git-context-menu')).toBeNull();
+    });
+
+    it('普通签出因未提交改动被拦截时应弹出智能签出确认框', async () => {
+      const service = createMockService();
+      vi.mocked(service.checkoutBranch).mockRejectedValueOnce(new Error(
+        'Git 命令执行失败: checkout dev\nerror: Your local changes to the following files would be overwritten by checkout:\n\ta.txt\nPlease commit your changes or stash them before you switch branches.\nAborting',
+      ));
+      showContextMenu(createContextMenuEvent(), branch, service, DIRECTORY);
+
+      findMenuItem(getMenu(), '签出分支')!.click();
+      await flush();
+
+      expect(document.getElementById('confirm-message')?.textContent).toContain('dev');
+      expect(confirmOkButton()?.textContent).toBe('智能签出');
+      expect(toastMock).not.toHaveBeenCalled();
+
+      // 取消后不触发智能签出，也不弹失败提示
+      confirmCancelButton()!.click();
+      await flush();
+      expect(service.smartCheckoutBranch).not.toHaveBeenCalled();
+      expect(toastMock).not.toHaveBeenCalled();
+      expect(document.getElementById('confirm-message')).toBeNull();
+    });
+
+    it('确认智能签出后应携带改动切换、刷新分支/提交并通知工作区刷新', async () => {
+      const service = createMockService();
+      vi.mocked(service.checkoutBranch).mockRejectedValueOnce(new Error(
+        'error: Your local changes to the following files would be overwritten by checkout:\n\ta.txt\nPlease commit your changes or stash them before you switch branches.',
+      ));
+      const refreshListener = vi.fn();
+      window.addEventListener(WORKSPACE_REFRESH_EVENT, refreshListener);
+      showContextMenu(createContextMenuEvent(), branch, service, DIRECTORY);
+
+      findMenuItem(getMenu(), '签出分支')!.click();
+      await flush();
+      confirmOkButton()!.click();
+      await flush();
+
+      expect(service.smartCheckoutBranch).toHaveBeenCalledWith(DIRECTORY, 'dev');
+      expect(service.getBranches).toHaveBeenCalledWith(DIRECTORY);
+      expect(service.getLog).toHaveBeenCalled();
+      expect(refreshListener).toHaveBeenCalledTimes(1);
+      expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
+        kind: 'success',
+        message: '已签出 dev',
+      }));
+      window.removeEventListener(WORKSPACE_REFRESH_EVENT, refreshListener);
+    });
+
+    it('智能签出产生冲突时应提示冲突文件与保留的 stash', async () => {
+      const service = createMockService();
+      vi.mocked(service.checkoutBranch).mockRejectedValueOnce(new Error(
+        'error: Your local changes to the following files would be overwritten by checkout:\n\ta.txt\nPlease commit your changes or stash them before you switch branches.',
+      ));
+      vi.mocked(service.smartCheckoutBranch).mockResolvedValueOnce({
+        success: true,
+        conflicts: ['a.txt', 'b.txt'],
+        stashed: true,
+        stashRef: 'abcdef1234567890',
+      });
+      showContextMenu(createContextMenuEvent(), branch, service, DIRECTORY);
+
+      findMenuItem(getMenu(), '签出分支')!.click();
+      await flush();
+      confirmOkButton()!.click();
+      await flush();
+
+      const call = toastMock.mock.calls.find((args) => (args[0] as { kind?: string }).kind === 'error');
+      expect(call).toBeTruthy();
+      const toast = call![0] as { message: string; copy?: boolean };
+      expect(toast.message).toContain('dev');
+      expect(toast.message).toContain('2 个文件');
+      expect(toast.message).toContain('a.txt');
+      expect(toast.message).toContain('abcdef12');
+      expect(toast.copy).toBe(true);
+    });
+
+    it('未跟踪文件冲突不应弹出智能签出确认框', async () => {
+      const service = createMockService();
+      vi.mocked(service.checkoutBranch).mockRejectedValueOnce(new Error(
+        'error: The following untracked working tree files would be overwritten by checkout:\n\tnew.txt\nPlease move or remove them before you switch branches.',
+      ));
+      showContextMenu(createContextMenuEvent(), branch, service, DIRECTORY);
+
+      findMenuItem(getMenu(), '签出分支')!.click();
+      await flush();
+
+      expect(document.getElementById('confirm-message')).toBeNull();
+      expect(service.smartCheckoutBranch).not.toHaveBeenCalled();
+      expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
+        kind: 'error',
+        message: expect.stringContaining('未跟踪'),
+      }));
     });
 
     it('点击合并到当前分支应调用 mergeBranch', async () => {

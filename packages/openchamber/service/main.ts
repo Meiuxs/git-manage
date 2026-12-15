@@ -6,6 +6,7 @@ import {
   getStatus,
   checkout,
   checkoutNew,
+  checkoutSmart,
   stash,
   merge,
   deleteBranch,
@@ -364,6 +365,10 @@ export async function handleRequest(request: Request): Promise<Response> {
       case "/git-checkout": {
         await checkout(body.branch as string, { cwd: directory });
         return Response.json({ success: true });
+      }
+      case "/git-checkout-smart": {
+        const result = await checkoutSmart(body.branch as string, { cwd: directory });
+        return Response.json({ success: true, ...result });
       }
       case "/git-stash": {
         await stash({ cwd: directory });

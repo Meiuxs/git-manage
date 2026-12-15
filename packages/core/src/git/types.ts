@@ -113,6 +113,18 @@ export interface StatusResult {
 }
 
 /**
+ * 智能签出结果
+ */
+export interface SmartCheckoutResult {
+  /** 恢复未提交改动后产生合并冲突的文件路径 */
+  conflicts: string[];
+  /** 是否暂存并恢复了已跟踪文件的未提交改动 */
+  stashed: boolean;
+  /** 存在冲突或恢复失败时保留在 stash 栈中的提交哈希 */
+  stashRef?: string;
+}
+
+/**
  * 差异行
  */
 export interface DiffLine {

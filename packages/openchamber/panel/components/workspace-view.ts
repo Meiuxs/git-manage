@@ -10,7 +10,7 @@
 
 import { html } from '../html';
 import { getIcon } from '../icons';
-import { getState, setState } from '../state';
+import { getState, setState, WORKSPACE_REFRESH_EVENT } from '../state';
 import type {
   FileDiff,
   WorkspaceDiffSection,
@@ -882,8 +882,14 @@ export function createWorkspaceView(
     if (active && !busy && document.visibilityState === 'visible') void refreshNow();
   };
 
+  /** 其他组件（如分支签出）完成操作后请求刷新工作区 */
+  const onRefreshRequest = (): void => {
+    void refreshNow();
+  };
+
   window.addEventListener('focus', onFocus);
   document.addEventListener('visibilitychange', onVisibilityChange);
+  window.addEventListener(WORKSPACE_REFRESH_EVENT, onRefreshRequest);
 
   const setActive = (value: boolean): void => {
     if (active === value) return;
@@ -908,6 +914,7 @@ export function createWorkspaceView(
       stopPolling();
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener(WORKSPACE_REFRESH_EVENT, onRefreshRequest);
       if (focusTimer !== null) window.clearTimeout(focusTimer);
       splitResizer.dispose();
       unstagedList.dispose();

@@ -17,6 +17,7 @@ import { t } from '../i18n';
  */
 export function classifyGitError(message: string): string | null {
   const text = message.toLowerCase();
+  if (text.includes('untracked working tree files would be overwritten')) return 'op.untrackedWouldBeOverwritten';
   if (text.includes('conflict') || text.includes('merge conflict')) return 'op.conflict';
   if (
     text.includes('authentication failed')
@@ -30,6 +31,23 @@ export function classifyGitError(message: string): string | null {
   ) return 'op.unreachable';
   if (text.includes('rejected') || text.includes('non-fast-forward')) return 'op.rejected';
   return null;
+}
+
+/**
+ * 判断普通签出是否因「已跟踪文件有未提交改动」被拦截
+ *
+ * 这类失败可以改用智能签出携带改动；未跟踪文件会被覆盖的情况不在此列，
+ * 因为未跟踪文件没有共同祖先，无法做三方合并。
+ * @param message git 原始错误信息
+ * @returns 可尝试智能签出返回 true
+ */
+export function isTrackedDirtyCheckoutError(message: string): boolean {
+  const text = message.toLowerCase();
+  if (text.includes('untracked working tree files would be overwritten')) return false;
+  return text.includes('your local changes to the following files would be overwritten')
+    || text.includes('please commit your changes or stash them before you switch branches')
+    || text.includes('本地修改将被检出操作覆盖')
+    || text.includes('本地修改將被檢出操作覆蓋');
 }
 
 /**

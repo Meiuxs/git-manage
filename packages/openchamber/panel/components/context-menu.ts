@@ -4,13 +4,13 @@
  */
 
 import { html } from '../html';
-import { getState, setState, Branch, CommitInfo } from '../state';
+import { getState, setState, Branch, CommitInfo, WORKSPACE_REFRESH_EVENT } from '../state';
 import { t } from '../i18n';
 import { host } from '../host';
 import { ServiceClient, DeleteBranchResult } from '../service';
 import { showRenameDialog, showDeleteBranchDialog, parseDeleteBranchError, showRewordCommitDialog, showConfirmDialog, showCreateBranchDialog } from './dialogs';
 import { showBranchDeletedNotify } from './notify';
-import { classifyGitError, showOperationError } from './errors';
+import { classifyGitError, isTrackedDirtyCheckoutError, showOperationError } from './errors';
 import { deleteBranches, resolveDeleteTargets } from './batch-delete';
 import { fetchCommitPage } from '../commits';
 import { saveFavorites as saveFavoritesToStorage } from '../favorites';
@@ -192,12 +192,14 @@ async function runGitAction(options: {
   action: string;
   /** 实际执行体 */
   run: () => Promise<void>;
-  /** 成功提示文案（已含参数） */
-  successMessage: string;
+  /** 成功提示文案（已含参数）；省略时不弹成功 toast */
+  successMessage?: string;
   /** 是否刷新分支列表（签出/删除/新建等需要） */
   refreshBranches?: boolean;
   /** 是否刷新提交列表（提交类操作需要） */
   refreshCommits?: boolean;
+  /** 自定义错误处理：返回 true 表示已处理，不再弹通用失败提示 */
+  handleError?: (message: string) => boolean;
 }): Promise<void> {
   const { service, directory, action, run, successMessage } = options;
   console.debug(JSON.stringify({ prefix: '[context-menu]', event: `${action}_start` }));
@@ -216,10 +218,13 @@ async function runGitAction(options: {
       await reloadCommits(service, directory);
     }
     console.debug(JSON.stringify({ prefix: '[context-menu]', event: `${action}_done` }));
-    void host.toast({ kind: 'success', message: successMessage }).catch(() => {});
+    if (successMessage) {
+      void host.toast({ kind: 'success', message: successMessage }).catch(() => {});
+    }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(JSON.stringify({ prefix: '[context-menu]', event: `${action}_error`, error: message }));
+    if (options.handleError?.(message)) return;
     const reasonKey = classifyGitError(message);
     // 已知类型用专门文案，其余附带原始错误便于排查
     const text = reasonKey
@@ -227,6 +232,56 @@ async function runGitAction(options: {
       : `${t('op.failed')}: ${message}`;
     void host.toast({ kind: 'error', message: text, copy: true, dismiss: true }).catch(() => {});
   }
+}
+
+/**
+ * 弹出智能签出确认框；确认后携带未提交改动切换分支
+ * @param branch 目标分支
+ * @param service 服务客户端
+ * @param directory 仓库目录
+ */
+function promptSmartCheckout(
+  branch: Branch,
+  service: ServiceClient,
+  directory: string,
+): void {
+  showConfirmDialog(
+    t('op.smartCheckoutConfirm', { name: branch.name }),
+    () => runGitAction({
+      service,
+      directory,
+      action: 'smart-checkout',
+      refreshBranches: true,
+      refreshCommits: true,
+      run: async () => {
+        const result = await service.smartCheckoutBranch(directory, branch.name);
+        window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
+        if (result.conflicts.length > 0) {
+          const shown = result.conflicts.slice(0, 5).join(', ');
+          const more = result.conflicts.length > 5 ? ` (+${result.conflicts.length - 5})` : '';
+          void host.toast({
+            kind: 'error',
+            message: t('op.smartCheckoutConflict', {
+              name: branch.name,
+              count: result.conflicts.length,
+              files: `${shown}${more}`,
+              stash: (result.stashRef ?? '').slice(0, 8),
+            }),
+            copy: true,
+            dismiss: true,
+          }).catch(() => {});
+        } else {
+          void host.toast({
+            kind: 'success',
+            message: t('op.checkoutDone', { name: branch.name }),
+          }).catch(() => {});
+        }
+      },
+    }),
+    false,
+    undefined,
+    { confirmLabel: t('op.smartCheckout'), cancelLabel: t('dialog.cancel') },
+  );
 }
 
 export function showContextMenu(
@@ -261,7 +316,15 @@ export function showContextMenu(
       action: () => runGitAction({
         service, directory, action: 'checkout', refreshBranches: true, refreshCommits: true,
         successMessage: t('op.checkoutDone', { name: branch.name }),
-        run: async () => { await service.checkoutBranch(directory, branch.name); },
+        run: async () => {
+          await service.checkoutBranch(directory, branch.name);
+          window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
+        },
+        handleError: (message) => {
+          if (!isTrackedDirtyCheckoutError(message)) return false;
+          promptSmartCheckout(branch, service, directory);
+          return true;
+        },
       }),
     },
     {

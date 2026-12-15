@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { classifyCreateBranchError, classifyGitError, errorText, showOperationError } from '../components/errors';
+import { classifyCreateBranchError, classifyGitError, errorText, isTrackedDirtyCheckoutError, showOperationError } from '../components/errors';
 import { setLocale } from '../i18n';
 
 /** 宿主 toast 断言句柄 */
@@ -36,8 +36,37 @@ describe('classifyGitError', () => {
     expect(classifyGitError('! [rejected] main -> main (non-fast-forward)')).toBe('op.rejected');
   });
 
+  it('未跟踪文件会被覆盖时应归类为未跟踪文件冲突', () => {
+    expect(classifyGitError('error: The following untracked working tree files would be overwritten by checkout:\n\tnew.txt'))
+      .toBe('op.untrackedWouldBeOverwritten');
+  });
+
   it('无法识别的错误应返回 null', () => {
     expect(classifyGitError('something totally unexpected')).toBeNull();
+  });
+});
+
+describe('isTrackedDirtyCheckoutError', () => {
+  it('已跟踪文件改动被拦截时可尝试智能签出', () => {
+    expect(isTrackedDirtyCheckoutError(
+      'Git 命令执行失败: checkout target\nerror: Your local changes to the following files would be overwritten by checkout:\n\ta.txt\nPlease commit your changes or stash them before you switch branches.\nAborting',
+    )).toBe(true);
+  });
+
+  it('未跟踪文件会被覆盖时不应尝试智能签出', () => {
+    expect(isTrackedDirtyCheckoutError(
+      'error: The following untracked working tree files would be overwritten by checkout:\n\tnew.txt\nPlease move or remove them before you switch branches.',
+    )).toBe(false);
+  });
+
+  it('同时包含本地改动与未跟踪冲突时也不应尝试', () => {
+    expect(isTrackedDirtyCheckoutError(
+      'Your local changes to the following files would be overwritten by checkout:\n\ta.txt\nThe following untracked working tree files would be overwritten by checkout:\n\tnew.txt',
+    )).toBe(false);
+  });
+
+  it('无关错误返回 false', () => {
+    expect(isTrackedDirtyCheckoutError('fatal: not a git repository')).toBe(false);
   });
 });
 

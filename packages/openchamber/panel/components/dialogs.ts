@@ -1535,6 +1535,14 @@ export function showRewordCommitDialog(
   });
 }
 
+/** 确认对话框自定义按钮文案（省略时使用通用确定/取消） */
+export interface ConfirmDialogOptions {
+  /** 确认按钮文案 */
+  confirmLabel?: string;
+  /** 取消按钮文案 */
+  cancelLabel?: string;
+}
+
 /**
  * 通用确认对话框
  * 沙箱 iframe 中 window.confirm 会被浏览器拦截并直接返回 false，
@@ -1542,12 +1550,15 @@ export function showRewordCommitDialog(
  * @param message 确认文案
  * @param onConfirm 用户点击确认后的回调
  * @param danger 是否为危险操作（确认按钮显示为红色）
+ * @param onCancel 用户取消后的回调
+ * @param options 自定义按钮文案
  */
 export function showConfirmDialog(
   message: string,
   onConfirm: () => void | Promise<void>,
   danger = false,
   onCancel?: () => void,
+  options?: ConfirmDialogOptions,
 ): void {
   const kit = new KitHandles();
   const overlay = html`
@@ -1573,12 +1584,12 @@ export function showConfirmDialog(
   };
 
   mountBtn(kit, overlay.querySelector('[data-confirm-cancel]') as HTMLElement, {
-    label: t('dialog.cancel'),
+    label: options?.cancelLabel ?? t('dialog.cancel'),
     variant: 'secondary',
     onClick: () => close('cancel'),
   });
   mountBtn(kit, overlay.querySelector('[data-confirm-ok]') as HTMLElement, {
-    label: t('dialog.ok'),
+    label: options?.confirmLabel ?? t('dialog.ok'),
     variant: danger ? 'destructive' : 'default',
     onClick: () => {
       close('confirm');

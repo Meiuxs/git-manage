@@ -3,6 +3,9 @@
  * 集中管理所有 UI 状态
  */
 
+/** 请求工作区视图立即刷新状态的窗口事件名 */
+export const WORKSPACE_REFRESH_EVENT = 'git-manager:refresh-workspace';
+
 /** 分支信息 */
 export interface Branch {
   name: string;
