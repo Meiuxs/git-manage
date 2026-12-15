@@ -4,13 +4,14 @@
  * 复用 `buildFileTree` 的目录树构建，但行渲染独立实现：
  * - 未跟踪文件没有行数统计，不能显示 `+0 -0`
  * - 行内需要「暂存/取消暂存」按钮与「另一侧也有改动」提示
+ * - 支持树状 / 平铺列表两种展示方式（默认树状）
  */
 
 import { html } from '../html';
 import { getIcon } from '../icons';
 import { t } from '../i18n';
 import type { FileDiff, WorkspaceFileEntry, WorkspaceSection } from '../state';
-import { buildFileTree, type FileTreeNode } from './file-tree';
+import { buildFileTree, type FileTreeNode, type FileTreeDir } from './file-tree';
 import { getStatusClass, getStatusLabel } from './file-status';
 import { treeCaret } from './tree-caret';
 
@@ -18,12 +19,17 @@ import { treeCaret } from './tree-caret';
 const TREE_BASE_INDENT = 10;
 const TREE_INDENT_STEP = 16;
 
+/** 工作区文件列表展示方式 */
+export type WorkspaceFileListMode = 'tree' | 'flat';
+
 /** 列表选项 */
 export interface WorkspaceFileListOptions {
   section: WorkspaceSection;
   entries: WorkspaceFileEntry[];
   selectedPath: string | null;
   busy: boolean;
+  /** 树状（默认）或平铺列表 */
+  viewMode?: WorkspaceFileListMode;
   /** 空列表时显示的文案：undefined 用默认的「工作区是干净的」，null 表示不显示（如仅一侧为空） */
   emptyMessage?: string | null;
   /** 另一侧列表里也存在的路径（用于 MM 提示） */
@@ -32,6 +38,8 @@ export interface WorkspaceFileListOptions {
   onAction: (path: string) => void;
   onAll: () => void;
   onContextMenu: (event: MouseEvent, path: string) => void;
+  /** 切换展示方式（由父级同步到其他列表） */
+  onViewModeChange?: (mode: WorkspaceFileListMode) => void;
 }
 
 /** 列表句柄 */
@@ -57,6 +65,21 @@ function toDiffLike(entry: WorkspaceFileEntry): FileDiff {
 }
 
 /**
+ * 合并只有单个子目录的连续路径（类似 VS Code 紧凑文件夹）
+ * @param node 目录节点
+ * @returns 尾部目录（折叠状态与子节点归属）与合并后的显示名
+ */
+function compactDir(node: FileTreeDir): { tail: FileTreeDir; label: string } {
+  let tail = node;
+  const parts = [node.name];
+  while (tail.children.length === 1 && tail.children[0]!.kind === 'dir') {
+    tail = tail.children[0]!;
+    parts.push(tail.name);
+  }
+  return { tail, label: parts.join('/') };
+}
+
+/**
  * 创建工作区文件列表
  * @param container 挂载容器
  * @param initial 初始选项
@@ -79,6 +102,7 @@ export function createWorkspaceFileList(
     section: options.section,
     selectedPath: options.selectedPath,
     busy: options.busy,
+    viewMode: options.viewMode ?? 'tree',
     emptyMessage: options.emptyMessage === undefined ? 'default' : options.emptyMessage,
     entries: options.entries.map(entry => [
       entry.path,
@@ -145,23 +169,25 @@ export function createWorkspaceFileList(
     return row;
   };
 
-  /** 递归渲染目录树 */
+  /** 递归渲染目录树；只有一个子目录的连续路径合并成一行（如 .agents/skills） */
   const renderNodes = (nodes: FileTreeNode[], depth: number, parent: HTMLElement): void => {
     for (const node of nodes) {
       if (node.kind === 'dir') {
-        const isCollapsed = collapsedDirs.has(node.path);
+        const { tail, label } = compactDir(node);
+        const isCollapsed = collapsedDirs.has(tail.path);
         const toggleDir = (): void => {
-          if (collapsedDirs.has(node.path)) collapsedDirs.delete(node.path);
-          else collapsedDirs.add(node.path);
+          if (collapsedDirs.has(tail.path)) collapsedDirs.delete(tail.path);
+          else collapsedDirs.add(tail.path);
           render();
         };
         const dirRow = html`
-          <div class="gm-workspace-dir" data-dir-path="${node.path}" role="button" tabindex="0"
-            aria-expanded="${isCollapsed ? 'false' : 'true'}"
+          <div class="gm-workspace-dir" data-dir-path="${tail.path}" role="button" tabindex="0"
+            aria-expanded="${isCollapsed ? 'false' : 'true'}" title="${tail.path}"
             style="padding-left: ${TREE_BASE_INDENT + depth * TREE_INDENT_STEP}px">
             ${treeCaret(!isCollapsed)}
             <span class="gm-group-icon" aria-hidden="true">${getIcon('folder')}</span>
-            <span class="gm-workspace-dir-name">${node.name}</span>
+            <span class="gm-workspace-dir-name">${label}</span>
+            <span class="gm-workspace-dir-count">${node.fileCount}</span>
           </div>
         `;
         dirRow.addEventListener('click', toggleDir);
@@ -178,10 +204,21 @@ export function createWorkspaceFileList(
           }
         });
         parent.appendChild(dirRow);
-        if (!isCollapsed) renderNodes(node.children, depth + 1, parent);
+        if (!isCollapsed) renderNodes(tail.children, depth + 1, parent);
         continue;
       }
       parent.appendChild(renderRow(node.diff, node.name, depth));
+    }
+  };
+
+  /** 平铺渲染所有文件（展示完整路径，不显示目录行） */
+  const renderFlatNodes = (nodes: FileTreeNode[], parent: HTMLElement): void => {
+    for (const node of nodes) {
+      if (node.kind === 'dir') {
+        renderFlatNodes(node.children, parent);
+        continue;
+      }
+      parent.appendChild(renderRow(node.diff, node.path, 0));
     }
   };
 
@@ -191,6 +228,8 @@ export function createWorkspaceFileList(
     const activeElement = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const hadFocus = listElement !== null && listElement.contains(document.activeElement);
     const focusedDirPath = hadFocus ? activeElement?.getAttribute('data-dir-path') ?? null : null;
+    const focusedView = activeElement?.getAttribute('data-view') ?? null;
+    const currentView: WorkspaceFileListMode = options.viewMode ?? 'tree';
     // 重建列表前记住滚动位置，选中/暂存/折叠/轮询更新后不跳回顶部
     const previousScrollTop = listElement?.scrollTop ?? 0;
     const previousScrollLeft = listElement?.scrollLeft ?? 0;
@@ -202,6 +241,16 @@ export function createWorkspaceFileList(
         <span class="gm-workspace-section-title">${t(titleKey())}
           <span class="gm-workspace-section-count">${options.entries.length}</span>
         </span>
+        ${options.entries.length > 0 ? html`
+          <span class="gm-workspace-viewgroup" role="group" aria-label="${t('settings.groupView')}">
+            <button type="button" class="gm-file-diff-viewbtn" data-view="tree"
+              aria-pressed="${currentView === 'tree' ? 'true' : 'false'}"
+              title="${t('file.treeView')}">${t('file.treeView')}</button>
+            <button type="button" class="gm-file-diff-viewbtn" data-view="flat"
+              aria-pressed="${currentView === 'flat' ? 'true' : 'false'}"
+              title="${t('file.flatView')}">${t('file.flatView')}</button>
+          </span>
+        ` : ''}
         <button type="button" class="gm-workspace-all" data-action="all"
           ${options.busy || options.entries.length === 0 ? 'disabled' : ''}>
           ${t(options.section === 'staged' ? 'workspace.unstageAll' : 'workspace.stageAll')}
@@ -209,6 +258,13 @@ export function createWorkspaceFileList(
       </div>
     `;
     header.querySelector('[data-action="all"]')?.addEventListener('click', () => options.onAll());
+    header.querySelectorAll<HTMLButtonElement>('.gm-file-diff-viewbtn[data-view]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const next: WorkspaceFileListMode = button.getAttribute('data-view') === 'flat' ? 'flat' : 'tree';
+        if (next === currentView) return;
+        options.onViewModeChange?.(next);
+      });
+    });
     container.appendChild(header);
 
     listElement = html`
@@ -223,7 +279,9 @@ export function createWorkspaceFileList(
         listElement.appendChild(empty);
       }
     } else {
-      renderNodes(buildFileTree(options.entries.map(toDiffLike)), 0, listElement);
+      const tree = buildFileTree(options.entries.map(toDiffLike));
+      if (currentView === 'flat') renderFlatNodes(tree, listElement);
+      else renderNodes(tree, 0, listElement);
     }
 
     listElement.addEventListener('keydown', (event) => {
@@ -252,7 +310,11 @@ export function createWorkspaceFileList(
     container.appendChild(listElement);
     listElement.scrollTop = previousScrollTop;
     listElement.scrollLeft = previousScrollLeft;
-    if (hadFocus) {
+    if (focusedView) {
+      container
+        .querySelector<HTMLElement>(`.gm-file-diff-viewbtn[data-view="${focusedView}"]`)
+        ?.focus({ preventScroll: true });
+    } else if (hadFocus) {
       const restoredDir = focusedDirPath
         ? Array.from(listElement.querySelectorAll<HTMLElement>('[data-dir-path]'))
           .find(el => el.getAttribute('data-dir-path') === focusedDirPath)

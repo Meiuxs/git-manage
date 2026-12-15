@@ -24,7 +24,7 @@ import { errorText } from './errors';
 import { host } from '../host';
 import { showTextDialog } from './file-dialogs';
 import { createCommitForm } from './commit-form';
-import { createWorkspaceFileList } from './workspace-file-list';
+import { createWorkspaceFileList, type WorkspaceFileListMode } from './workspace-file-list';
 import { createWorkspaceDiffPreview } from './workspace-diff-preview';
 import { hideWorkspaceContextMenu, showWorkspaceContextMenu } from './workspace-context-menu';
 import { getStatusLabel } from './file-status';
@@ -119,6 +119,8 @@ export function createWorkspaceView(
   let disposed = false;
   let active = false;
   let busy = false;
+  /** 未暂存/已暂存两个列表共享的展示方式（会话内保持） */
+  let fileViewMode: WorkspaceFileListMode = 'tree';
   let statusSeq = 0;
   let diffSeq = 0;
   /** 状态请求进行中：轮询/聚焦不叠加 */
@@ -197,6 +199,7 @@ export function createWorkspaceView(
       entries: unstaged,
       selectedPath: selected?.section === 'unstaged' ? selected.path : null,
       busy,
+      viewMode: fileViewMode,
       emptyMessage: workspaceClean ? t('workspace.cleanBody') : null,
       otherSidePaths: stagedPaths,
     });
@@ -204,6 +207,7 @@ export function createWorkspaceView(
       entries: staged,
       selectedPath: selected?.section === 'staged' ? selected.path : null,
       busy,
+      viewMode: fileViewMode,
       emptyMessage: null,
       otherSidePaths: unstagedPaths,
     });
@@ -611,16 +615,25 @@ export function createWorkspaceView(
     });
   };
 
+  /** 切换列表展示方式：未暂存与已暂存保持同步 */
+  const setFileViewMode = (mode: WorkspaceFileListMode): void => {
+    if (fileViewMode === mode) return;
+    fileViewMode = mode;
+    sync();
+  };
+
   const unstagedList = createWorkspaceFileList(unstagedHost, {
     section: 'unstaged',
     entries: [],
     selectedPath: null,
     busy: false,
+    viewMode: fileViewMode,
     otherSidePaths: new Set(),
     onSelect: path => select(path, 'unstaged'),
     onAction: path => { void runAction('stage', path, 'unstaged'); },
     onAll: () => { void runAll('unstaged'); },
     onContextMenu: (event, path) => openMenu(event, path, 'unstaged'),
+    onViewModeChange: setFileViewMode,
   });
 
   const stagedList = createWorkspaceFileList(stagedHost, {
@@ -628,11 +641,13 @@ export function createWorkspaceView(
     entries: [],
     selectedPath: null,
     busy: false,
+    viewMode: fileViewMode,
     otherSidePaths: new Set(),
     onSelect: path => select(path, 'staged'),
     onAction: path => { void runAction('unstage', path, 'staged'); },
     onAll: () => { void runAll('staged'); },
     onContextMenu: (event, path) => openMenu(event, path, 'staged'),
+    onViewModeChange: setFileViewMode,
   });
 
   const form = createCommitForm(formHost, {

@@ -128,6 +128,30 @@ describe('createWorkspaceView', () => {
     expect(staged.classList.contains('gm-workspace-section--empty')).toBe(false);
   });
 
+  it('切换树状/列表模式在两个分区保持一致', async () => {
+    const service = createService();
+    service.getWorkspaceStatus.mockResolvedValue({
+      ...baseStatus,
+      staged: [{ path: 'staged/dir/s.ts', status: 'modified', additions: 1, deletions: 0 }],
+      unstaged: [
+        { path: 'nested/u1.ts', status: 'modified', additions: 2, deletions: 1 },
+        { path: 'u2.ts', status: 'untracked' },
+      ],
+    });
+    const { view } = setup(service);
+    await view.refreshNow();
+    expect(document.querySelectorAll('.gm-workspace-dir').length).toBeGreaterThan(0);
+
+    (document.querySelector('.gm-workspace-section--unstaged [data-view="flat"]') as HTMLButtonElement).click();
+    expect(document.querySelectorAll('.gm-workspace-dir').length).toBe(0);
+    expect(
+      document.querySelector('.gm-workspace-section--staged [data-view="flat"]')?.getAttribute('aria-pressed'),
+    ).toBe('true');
+    const stagedRow = document.querySelector('.gm-workspace-section--staged [data-path="staged/dir/s.ts"]') as HTMLElement;
+    expect(stagedRow.querySelector('.gm-file-diff-path')?.textContent).toBe('staged/dir/s.ts');
+    expect(stagedRow.style.paddingLeft).toBe('10px');
+  });
+
   it('单侧为空时不显示「工作区是干净的」，整个工作区干净时才显示', async () => {
     const service = createService();
     service.getWorkspaceStatus.mockResolvedValue({ ...baseStatus, staged: [] });

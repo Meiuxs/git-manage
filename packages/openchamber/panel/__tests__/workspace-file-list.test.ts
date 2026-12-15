@@ -18,6 +18,7 @@ function setup(overrides: Record<string, unknown> = {}) {
     action: [] as string[],
     all: 0,
     menu: [] as string[],
+    view: [] as string[],
   };
   const handle = createWorkspaceFileList(container, {
     section: 'unstaged',
@@ -29,6 +30,7 @@ function setup(overrides: Record<string, unknown> = {}) {
     onAction: path => calls.action.push(path),
     onAll: () => { calls.all += 1; },
     onContextMenu: (_event, path) => calls.menu.push(path),
+    onViewModeChange: mode => calls.view.push(mode),
     ...overrides,
   });
   return { container, calls, handle };
@@ -165,5 +167,60 @@ describe('createWorkspaceFileList', () => {
     expect(container.textContent).toContain('Conflict');
     expect(container.textContent).toContain('Untracked');
     setLocale('zh-CN');
+  });
+
+  it('单链目录合并为紧凑路径并显示目录内文件数', () => {
+    const { container } = setup({
+      entries: [
+        { path: '.agents/skills/a.md', status: 'untracked' },
+        { path: '.agents/skills/b.md', status: 'untracked' },
+        { path: 'dir/sub/c.ts', status: 'modified', additions: 1, deletions: 0 },
+        { path: 'dir/sub/d.ts', status: 'modified', additions: 1, deletions: 0 },
+        { path: 'root.ts', status: 'modified', additions: 2, deletions: 1 },
+      ],
+    });
+    const agents = container.querySelector('[data-dir-path=".agents/skills"]') as HTMLElement;
+    expect(agents.querySelector('.gm-workspace-dir-name')?.textContent).toBe('.agents/skills');
+    expect(agents.querySelector('.gm-workspace-dir-count')?.textContent).toBe('2');
+    expect(agents.querySelector('.gm-tree-caret svg')).not.toBeNull();
+    expect(container.querySelector('[data-dir-path=".agents"]')).toBeNull();
+    expect((container.querySelector('[data-path=".agents/skills/a.md"]') as HTMLElement).style.paddingLeft).toBe('26px');
+    // dir/sub 同样合并，且仍可折叠
+    const nested = container.querySelector('[data-dir-path="dir/sub"]') as HTMLElement;
+    expect(nested.querySelector('.gm-workspace-dir-count')?.textContent).toBe('2');
+    expect(container.querySelector('[data-path="dir/sub/c.ts"]')).not.toBeNull();
+    nested.click();
+    expect(container.querySelector('[data-path="dir/sub/c.ts"]')).toBeNull();
+    expect((container.querySelector('[data-dir-path="dir/sub"]') as HTMLElement).getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('树状/列表切换按钮触发回调并高亮当前模式', () => {
+    const { container, calls } = setup();
+    const treeButton = container.querySelector('[data-view="tree"]') as HTMLButtonElement;
+    const flatButton = container.querySelector('[data-view="flat"]') as HTMLButtonElement;
+    expect(treeButton.getAttribute('aria-pressed')).toBe('true');
+    expect(flatButton.getAttribute('aria-pressed')).toBe('false');
+    expect(treeButton.title.length).toBeGreaterThan(0);
+    flatButton.click();
+    expect(calls.view).toEqual(['flat']);
+  });
+
+  it('列表模式平铺文件并展示完整路径，不渲染目录行', () => {
+    const { container, handle } = setup();
+    handle.update({ viewMode: 'flat' });
+    expect(container.querySelector('[data-dir-path]')).toBeNull();
+    const row = container.querySelector('[data-path="dir/b.ts"]') as HTMLElement;
+    expect(row.querySelector('.gm-file-diff-path')?.textContent).toBe('dir/b.ts');
+    expect(row.style.paddingLeft).toBe('10px');
+    expect((container.querySelector('[data-view="flat"]') as HTMLButtonElement).getAttribute('aria-pressed')).toBe('true');
+    expect((container.querySelector('[data-view="tree"]') as HTMLButtonElement).getAttribute('aria-pressed')).toBe('false');
+    // 列表模式仍可键盘选中与触发行内动作
+    const list = container.querySelector('.gm-workspace-section-list') as HTMLElement;
+    list.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+  });
+
+  it('空列表不显示树状/列表切换按钮', () => {
+    const { container } = setup({ entries: [] });
+    expect(container.querySelector('.gm-workspace-viewgroup')).toBeNull();
   });
 });
