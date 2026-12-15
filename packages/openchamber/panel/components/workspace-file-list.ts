@@ -146,7 +146,14 @@ export function createWorkspaceFileList(
         <span class="gm-file-diff-status ${statusClass}">${statusText}</span>
         <span class="gm-file-diff-path">${name}</span>
         ${hasStats
-          ? html`<span class="gm-file-diff-additions">+${entry?.additions ?? 0}</span><span class="gm-file-diff-deletions">-${entry?.deletions ?? 0}</span>`
+          ? [
+              (entry?.additions ?? 0) > 0
+                ? html`<span class="gm-file-diff-additions">+${entry?.additions ?? 0}</span>`
+                : '',
+              (entry?.deletions ?? 0) > 0
+                ? html`<span class="gm-file-diff-deletions">-${entry?.deletions ?? 0}</span>`
+                : '',
+            ]
           : ''}
         ${otherSide ? html`<span class="gm-workspace-both" title="${t('workspace.bothSides')}">•</span>` : ''}
         <button type="button" class="gm-workspace-file-action" data-action="toggle"

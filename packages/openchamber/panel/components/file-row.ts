@@ -3,7 +3,7 @@
  * 侧栏列表与差异大窗口共用，避免两处状态标记/统计渲染不一致。
  */
 
-import { html } from '../html';
+import { html, raw } from '../html';
 import type { FileDiff } from '../state';
 import { getStatusClass, getStatusLabel } from './file-status';
 
@@ -37,6 +37,11 @@ export function createFileDiffRow(diff: FileDiff, options: FileDiffRowOptions = 
   const extraClass = options.className ? ` ${options.className}` : '';
   const selectedClass = options.selected ? ' gm-file-diff-item-selected' : '';
   const indentStyle = options.indent ? `padding-left: ${options.indent}px` : '';
+  // 只显示非零统计，避免每行都挂一个无意义的 "+0 -0"
+  const stats = raw([
+    diff.additions > 0 ? `<span class="gm-file-diff-additions">+${diff.additions}</span>` : '',
+    diff.deletions > 0 ? `<span class="gm-file-diff-deletions">-${diff.deletions}</span>` : '',
+  ].join(''));
 
   const row = html`
     <div
@@ -49,8 +54,7 @@ export function createFileDiffRow(diff: FileDiff, options: FileDiffRowOptions = 
     >
       <span class="gm-file-diff-status ${statusClass}">${statusLabel}</span>
       <span class="gm-file-diff-path">${displayName}</span>
-      <span class="gm-file-diff-additions">+${diff.additions}</span>
-      <span class="gm-file-diff-deletions">-${diff.deletions}</span>
+      ${stats}
     </div>
   `;
 

@@ -34,9 +34,9 @@ function createPanel(): { container: HTMLElement; dispose: () => void } {
   return { container, dispose: panel.dispose };
 }
 
-/** 获取内容区（container 第二个子元素，第一个是标题） */
+/** 获取内容区（面板唯一子元素；标题由外层页签承担，面板内不再重复渲染） */
 function getContent(container: HTMLElement): HTMLElement {
-  return container.children[1] as HTMLElement;
+  return container.children[0] as HTMLElement;
 }
 
 /** 获取状态管理器内部的监听器集合（用于断言订阅是否被解除） */
@@ -80,11 +80,12 @@ describe('commit-detail', () => {
   });
 
   describe('空态', () => {
-    it('commitDetail 为 null 时应该显示标题与空态提示', () => {
+    it('commitDetail 为 null 时应该显示空态提示', () => {
       const { container } = createPanel();
       const text = container.textContent ?? '';
 
-      expect(text).toContain('提交详情');
+      // 标题由外层页签承担，面板内不再重复「提交详情」
+      expect(text).not.toContain('提交详情');
       expect(text).toContain('选择要查看更改的提交');
       expect(text).toContain('在左侧提交列表中选择一个提交');
       expect(text).not.toContain(sampleCommit.hash);
@@ -101,10 +102,10 @@ describe('commit-detail', () => {
 
       const text = container.textContent ?? '';
 
-      // 标题保留
-      expect(text).toContain('提交详情');
+      // 面板内不重复外层页签标题
+      expect(text).not.toContain('提交详情');
       // 字段标签
-      expect(text).toContain('提交');
+      expect(text).toContain('哈希');
       expect(text).toContain('作者');
       expect(text).toContain('日期');
       // 字段值
@@ -228,11 +229,11 @@ describe('commit-detail', () => {
   });
 
   describe('渲染结构清理', () => {
-    it('渲染面板时应先清空容器再插入标题与内容区', () => {
+    it('渲染面板时应先清空容器再插入内容区', () => {
       const { container } = createPanel();
 
-      // 清空后再插入：只应有标题、内容区两个节点，不应残留占位文本节点
-      expect(container.childNodes.length).toBe(2);
+      // 清空后再插入：只应有内容区一个节点，不应残留占位文本节点
+      expect(container.childNodes.length).toBe(1);
       expect(container.firstChild).toBe(container.children[0]);
     });
 
@@ -259,7 +260,7 @@ describe('commit-detail', () => {
       const content = getContent(container);
       const [hashField, authorField, dateField] = Array.from(content.children) as HTMLElement[];
 
-      // 标题里也含“提交”字样，必须按字段块精确断言
+      // 必须按字段块精确断言标签
       expect(hashField.children[0].textContent).toBe('哈希');
       expect(authorField.children[0].textContent).toBe('作者');
       expect(dateField.children[0].textContent).toBe('日期');

@@ -158,6 +158,18 @@ export const ICONS: Record<string, Icon> = {
   branchIcon: {
     svg: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M5 2V14M11 2V14M5 8H11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="5" cy="5" r="2" fill="currentColor"/><circle cx="11" cy="11" r="2" fill="currentColor"/></svg>`,
   },
+  // 完成/干净（圆环对勾）
+  checkCircle: {
+    svg: `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.4"/><path d="M5.2 8.2L7.1 10.1L10.8 6.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  },
+  // 本地更改（文档 + 改动行）
+  changes: {
+    svg: `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M4.5 2.5H9.5L12.5 5.5V12.5C12.5 13.0523 12.0523 13.5 11.5 13.5H4.5C3.94772 13.5 3.5 13.0523 3.5 12.5V3.5C3.5 2.94772 3.94772 2.5 4.5 2.5Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9.5 2.5V5.5H12.5" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M6 8.5H10M6 11H8.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>`,
+  },
+  // 提交历史（提交轨 + 节点）
+  history: {
+    svg: `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M4 2.8V13.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="4" cy="4.6" r="1.6" fill="currentColor"/><circle cx="4" cy="8" r="1.6" fill="currentColor"/><circle cx="4" cy="11.4" r="1.6" fill="currentColor"/><path d="M8 4.6H12.8M8 8H11.4M8 11.4H12.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>`,
+  },
   // 图形 (graph)
   graph: {
     svg: `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="4" cy="4" r="2" stroke="currentColor" stroke-width="1.5"/><circle cx="4" cy="12" r="2" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="8" r="2" stroke="currentColor" stroke-width="1.5"/><path d="M4 6V10M6 4H8L10 8M6 12H8L10 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`,

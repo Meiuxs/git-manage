@@ -196,6 +196,9 @@ export function createCommitListPanel(
       if (!btn) continue;
       btn.classList.toggle('gm-commit-filter-btn-active', active);
     }
+    // 正则/大小写是 toggle 按钮：同步 aria-pressed，读屏与高亮状态一致
+    filterBtnRefs.regex?.setAttribute('aria-pressed', String(state.searchRegex));
+    filterBtnRefs.caseSensitive?.setAttribute('aria-pressed', String(state.searchCaseSensitive));
 
     // 「筛选」入口只统计四个字段过滤器，徽标显示生效数量
     const activeCount = [state.logBranch, state.filterAuthor, state.filterDateFrom || state.filterDateTo, state.filterPaths.length > 0]
@@ -297,25 +300,23 @@ export function createCommitListPanel(
     // mountButton 仅支持文本 label、无图标插槽，图标型按钮用 Kit 会退化为空白，故保留自绘。
     toolbar = html`
       <div class="gm-commit-toolbar">
-        <!-- 搜索输入框（Kit mountSearchField 容器） -->
-        <div data-action="search-box" class="gm-commit-search-slot"></div>
-        <!-- 正则/大小写按钮 -->
-        <button data-action="btn-regex" class="gm-commit-filter-btn gm-commit-filter-btn-mono" title="${t('filter.regex')}">.*</button>
-        <button data-action="btn-case" class="gm-commit-filter-btn gm-commit-filter-btn-bold" title="${t('filter.case')}">Cc</button>
-        <!-- 分隔线 -->
-        <div class="gm-commit-toolbar-sep"></div>
+        <!-- 搜索簇：输入框 + 正则/大小写开关，合成一个连续控件面 -->
+        <div class="gm-commit-search-cluster">
+          <div data-action="search-box" class="gm-commit-search-slot"></div>
+          <button data-action="btn-regex" class="gm-commit-filter-btn gm-commit-filter-btn-mono gm-commit-filter-toggle" title="${t('filter.regex')}" aria-pressed="false">.*</button>
+          <button data-action="btn-case" class="gm-commit-filter-btn gm-commit-filter-btn-bold gm-commit-filter-toggle" title="${t('filter.case')}" aria-pressed="false">Cc</button>
+        </div>
         <!-- 分支/用户/日期/路径收进「筛选」浮层，工具栏只保留一个入口 -->
         <button data-action="btn-filters" class="gm-commit-filter-btn gm-commit-filter-btn-menu"
-          title="${t('filter.title')}" aria-haspopup="dialog" aria-expanded="false">
-          ${t('filter.title')}<span class="gm-filter-count" data-role="filter-count" hidden></span> ▾
-        </button>
-        <!-- 分隔线 -->
-        <div class="gm-commit-toolbar-sep"></div>
+          title="${t('filter.title')}" aria-haspopup="dialog" aria-expanded="false">${t('filter.title')}<span class="gm-filter-count" data-role="filter-count" hidden></span><span class="gm-filter-caret" aria-hidden="true">▾</span></button>
+        <div class="gm-commit-toolbar-spacer"></div>
         <!-- 右侧角：刷新 / Cherry-pick / 视图选项 / 搜索（自绘图标按钮） -->
-        <button data-action="btn-refresh" class="gm-commit-toolbar-btn" title="${t('sidebar.refresh')}">${getIcon('refresh')}</button>
-        <button data-action="btn-cherry-pick" class="gm-commit-toolbar-btn" title="${t('commit.cherryPick')}">${getIcon('cherryPick')}</button>
-        <button data-action="btn-settings" class="gm-commit-toolbar-btn" title="${t('settings.title')}">${getIcon('gearSettings')}</button>
-        <button data-action="btn-goto" class="gm-commit-toolbar-btn" title="${t('goto.title')}">${getIcon('search')}</button>
+        <div class="gm-commit-toolbar-actions">
+          <button data-action="btn-refresh" class="gm-commit-toolbar-btn" title="${t('sidebar.refresh')}">${getIcon('refresh')}</button>
+          <button data-action="btn-cherry-pick" class="gm-commit-toolbar-btn" title="${t('commit.cherryPick')}">${getIcon('cherryPick')}</button>
+          <button data-action="btn-settings" class="gm-commit-toolbar-btn" title="${t('settings.title')}">${getIcon('gearSettings')}</button>
+          <button data-action="btn-goto" class="gm-commit-toolbar-btn" title="${t('goto.title')}">${getIcon('search')}</button>
+        </div>
       </div>
     `;
 
@@ -1071,7 +1072,11 @@ export function createCommitListPanel(
 
     const commits = state.filteredCommits;
     if (commits.length === 0) {
-      listContainer.innerHTML = `<div class="gm-commit-empty">${t('commit.empty')}</div>`;
+      listContainer.innerHTML = `
+        <div class="gm-commit-empty">
+          <span class="gm-commit-empty-icon" aria-hidden="true">${getIcon('history').value}</span>
+          <span>${t('commit.empty')}</span>
+        </div>`;
       // 过滤后为空但还有下一页时仍允许继续加载
       if (state.commitsHasMore) {
         listContainer.appendChild(html`

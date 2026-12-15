@@ -22,7 +22,9 @@
   --gm-elevated: var(--oc-elevated, #f7f7f8);
   --gm-fg: var(--oc-fg, #1f2328);
   --gm-muted: var(--oc-muted, #656d76);
-  --gm-subtle: var(--oc-subtle, #8c959f);
+  /* 三级文字由 muted 向背景收敛；--oc-subtle 是「表面」令牌，不能当文字色用 */
+  --gm-subtle: color-mix(in srgb, var(--gm-muted) 76%, var(--gm-bg));
+  --gm-faint: color-mix(in srgb, var(--gm-muted) 48%, var(--gm-bg));
   --gm-border: var(--oc-border, #d0d7de);
   --gm-hover: var(--oc-hover, rgb(20 22 26 / 0.055));
   --gm-selection: var(--oc-selection, rgb(64 110 220 / 0.14));
@@ -34,6 +36,21 @@
   --gm-elevated-fg: var(--oc-elevated-fg, #1f2328);
   --gm-active: var(--oc-active, rgb(20 22 26 / 0.11));
   --gm-selection-fg: var(--oc-selection-fg, #1f2328);
+
+  /* ---- 自适应表面与着色 ----
+   * 以 fg 的小比例叠在 bg 上：扁平主题（如 Vercel 的纯黑）也能读出面板层级，
+   * 亮/暗主题自动镜像，无需在深色回退块里各写一份。 */
+  --gm-surface-1: color-mix(in srgb, var(--gm-fg) 2.6%, var(--gm-bg));
+  --gm-surface-2: color-mix(in srgb, var(--gm-fg) 4.8%, var(--gm-bg));
+  --gm-surface-3: color-mix(in srgb, var(--gm-fg) 7.5%, var(--gm-bg));
+  --gm-panel-bg: var(--gm-surface-1);
+  --gm-panel-strong-bg: var(--gm-surface-2);
+  --gm-field-bg: color-mix(in srgb, var(--gm-fg) 5%, var(--gm-bg));
+  --gm-accent-tint: color-mix(in srgb, var(--gm-primary) 13%, transparent);
+  --gm-accent-soft: color-mix(in srgb, var(--gm-primary) 10%, var(--gm-bg));
+  --gm-add-bg: color-mix(in srgb, var(--gm-success) 13%, var(--gm-bg));
+  --gm-del-bg: color-mix(in srgb, var(--gm-error) 12%, var(--gm-bg));
+  --gm-rail: color-mix(in srgb, var(--gm-fg) 14%, transparent);
 
   --gm-success: var(--oc-success, #1a7f37);
   --gm-warning: var(--oc-warning, #9a6700);
@@ -48,7 +65,17 @@
   --gm-mono: var(--oc-mono, ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace);
   --gm-radius: var(--oc-radius, 9px);
   --gm-control-radius: calc(var(--gm-radius) - 2px);
-  --gm-popup-radius: 12px;
+  --gm-small-radius: calc(var(--gm-radius) - 4px);
+  --gm-popup-radius: calc(var(--gm-radius) + 3px);
+
+  /* ---- 控件尺寸与动效 ---- */
+  --gm-control-h: 30px;
+  --gm-control-h-sm: 26px;
+  --gm-icon-btn: 28px;
+  --gm-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --gm-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --gm-dur-fast: 120ms;
+  --gm-dur: 180ms;
 
   /* ---- 层次 / 描边 ---- */
   /* 半像素描边：控件与浮层的“玻璃边”，比 1px 边框更轻 */
@@ -57,24 +84,27 @@
   --gm-lit-line: inset 0 1px 0 0 rgb(255 255 255 / 0.24);
   --gm-raised-lift: 0 1px 1.5px rgb(0 0 0 / 0.08);
   --gm-raised-shadow: var(--gm-edge), var(--gm-lit-line), var(--gm-raised-lift);
-  --gm-field-bg: var(--oc-sdk-field-bg, var(--gm-muted-surface));
   --gm-field-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--gm-fg) 14%, transparent),
     inset 0 1px 2px rgb(0 0 0 / 0.05);
-  --gm-popup-bg: color-mix(in srgb, var(--gm-elevated) 90%, transparent);
+  --gm-popup-bg: color-mix(in srgb, color-mix(in srgb, var(--gm-elevated) 70%, var(--gm-surface-2)) 90%, transparent);
   --gm-popup-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--gm-fg) 14%, transparent),
-    0 10px 28px rgb(0 0 0 / 0.16), 0 2px 6px rgb(0 0 0 / 0.08);
+    0 12px 32px rgb(0 0 0 / 0.16), 0 2px 6px rgb(0 0 0 / 0.08);
   --gm-overlay: rgb(12 14 18 / 0.42);
+  --gm-focus-ring: 0 0 0 2px color-mix(in srgb, var(--gm-focus) 40%, transparent);
+  --gm-scrollbar: color-mix(in srgb, var(--gm-fg) 18%, transparent);
+  --gm-scrollbar-hover: color-mix(in srgb, var(--gm-fg) 32%, transparent);
 
   /* 分隔线：只用于分区，比 1px 的 --gm-border 更轻 */
   --gm-hairline: color-mix(in srgb, var(--gm-border) 55%, transparent);
   --gm-hairline-strong: var(--gm-border);
 
-  /* ---- 排版（rem；1rem = 宿主正文字号，默认 14px） ---- */
-  --gm-text-xs: 0.929rem;    /* 13px：哈希、日期、作者、徽标等次要信息 */
+  /* ---- 排版（rem；1rem = 宿主正文字号，默认 14px；刻度 12 / 13 / 14 / 16） ---- */
+  --gm-text-2xs: 0.857rem;   /* 12px：哈希、日期、计数、元信息 */
+  --gm-text-xs: 0.929rem;    /* 13px：次要说明、徽标文字 */
   --gm-text-sm: 1rem;        /* 14px：正文（提交信息、分支名、菜单、输入） */
   --gm-text-base: 1rem;      /* 14px：正文（表单/详情复用） */
-  --gm-text-lg: 1.143rem;    /* 16px：标题（对话框） */
-  --gm-text-label: 0.964rem; /* 13.5px：分组标题、标签页等控件文字 */
+  --gm-text-lg: 1.143rem;    /* 16px：标题（对话框/首屏） */
+  --gm-text-label: 0.929rem; /* 13px：分组标题、标签页、导航等控件文字 */
 
   /* 语法高亮（diff 行 tokeniser 消费） */
   --gm-syntax-keyword: var(--oc-syntax-keyword, #8250df);
@@ -93,7 +123,6 @@
   --gm-elevated: var(--oc-elevated, #14171c);
   --gm-fg: var(--oc-fg, #e6e9ee);
   --gm-muted: var(--oc-muted, #9aa2ad);
-  --gm-subtle: var(--oc-subtle, #6f7782);
   --gm-border: var(--oc-border, #262b33);
   --gm-hover: var(--oc-hover, rgb(255 255 255 / 0.065));
   --gm-selection: var(--oc-selection, rgb(110 150 255 / 0.22));
@@ -120,7 +149,6 @@
   --gm-lit-line: inset 0 1px 0 0 rgb(255 255 255 / 0.06);
   --gm-raised-lift: 0 1px 2px rgb(0 0 0 / 0.4);
   --gm-raised-shadow: var(--gm-edge), var(--gm-lit-line), var(--gm-raised-lift);
-  --gm-field-bg: var(--oc-sdk-field-bg, var(--gm-muted-surface));
   --gm-field-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--gm-fg) 16%, transparent),
     inset 0 1px 2px rgb(0 0 0 / 0.25);
   --gm-popup-bg: color-mix(in srgb, var(--gm-elevated) 88%, transparent);
@@ -146,8 +174,7 @@
     --gm-elevated: var(--oc-elevated, #14171c);
     --gm-fg: var(--oc-fg, #e6e9ee);
     --gm-muted: var(--oc-muted, #9aa2ad);
-    --gm-subtle: var(--oc-subtle, #6f7782);
-    --gm-border: var(--oc-border, #262b33);
+      --gm-border: var(--oc-border, #262b33);
     --gm-hover: var(--oc-hover, rgb(255 255 255 / 0.065));
     --gm-selection: var(--oc-selection, rgb(110 150 255 / 0.22));
     --gm-focus: var(--oc-focus, #6e96ff);
@@ -173,12 +200,11 @@
     --gm-lit-line: inset 0 1px 0 0 rgb(255 255 255 / 0.06);
     --gm-raised-lift: 0 1px 2px rgb(0 0 0 / 0.4);
     --gm-raised-shadow: var(--gm-edge), var(--gm-lit-line), var(--gm-raised-lift);
-    --gm-field-bg: var(--oc-sdk-field-bg, var(--gm-muted-surface));
     --gm-field-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--gm-fg) 16%, transparent),
       inset 0 1px 2px rgb(0 0 0 / 0.25);
-    --gm-popup-bg: color-mix(in srgb, var(--gm-elevated) 88%, transparent);
+    --gm-popup-bg: color-mix(in srgb, color-mix(in srgb, var(--gm-elevated) 62%, var(--gm-surface-2)) 88%, transparent);
     --gm-popup-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--gm-fg) 16%, transparent),
-      0 14px 34px rgb(0 0 0 / 0.45), 0 3px 8px rgb(0 0 0 / 0.3);
+      0 16px 38px rgb(0 0 0 / 0.5), 0 3px 8px rgb(0 0 0 / 0.32);
     --gm-overlay: rgb(0 0 0 / 0.55);
 
     --gm-hairline: color-mix(in srgb, var(--gm-border) 80%, transparent);
@@ -201,6 +227,42 @@
   font-family: var(--gm-font);
   font-size: var(--gm-text-sm);
   line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  font-variant-ligatures: contextual;
+}
+
+/* 细滚动条：跟随主题前景色，悬停加深；不抢内容注意力 */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--gm-scrollbar) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--gm-scrollbar);
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--gm-scrollbar-hover);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
 /* 焦点不画外圈：输入框自己提亮描边，行内控件取 hover 底色 */
@@ -211,6 +273,8 @@
 /* 键盘导航必须可见：鼠标点击不触发 focus-visible，仅键盘操作时显示焦点环 */
 button:focus-visible,
 a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
 [role="button"]:focus-visible,
 [role="option"]:focus-visible,
 [role="tab"]:focus-visible,
@@ -300,21 +364,22 @@ a:focus-visible,
 
 /* 侧边栏容器 */
 .gm-sidebar {
-  width: 40px;
-  min-width: 40px;
-  background: var(--gm-muted-surface);
+  width: 44px;
+  min-width: 44px;
+  background: var(--gm-panel-strong-bg);
   box-shadow: inset -0.5px 0 0 var(--gm-hairline);
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 4px 0;
+  padding: 8px 0 10px;
   gap: 2px;
 }
 
 /* 侧边栏按钮（button 元素重置浏览器默认外观） */
 .gm-sidebar-btn {
-  width: 32px;
-  height: 32px;
+  position: relative;
+  width: 30px;
+  height: 30px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -323,18 +388,48 @@ a:focus-visible,
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  border-radius: var(--gm-radius);
+  border-radius: var(--gm-control-radius);
   color: var(--gm-muted);
+  transition: background-color var(--gm-dur-fast) ease-out, color var(--gm-dur-fast) ease-out;
+}
+
+.gm-sidebar-btn svg {
+  display: block;
+}
+
+/* 按职责把 12 个动作分成若干组，用细线隔开，降低一列图标的辨认成本 */
+.gm-sidebar-btn[data-sidebar="newBranch"],
+.gm-sidebar-btn[data-sidebar="favorite"],
+.gm-sidebar-btn[data-sidebar="settings"],
+.gm-sidebar-btn[data-sidebar="expandAll"] {
+  margin-top: 11px;
+}
+
+.gm-sidebar-btn[data-sidebar="newBranch"]::before,
+.gm-sidebar-btn[data-sidebar="favorite"]::before,
+.gm-sidebar-btn[data-sidebar="settings"]::before,
+.gm-sidebar-btn[data-sidebar="expandAll"]::before {
+  content: '';
+  position: absolute;
+  top: -7px;
+  left: 5px;
+  right: 5px;
+  height: 1px;
+  background: var(--gm-hairline);
+  pointer-events: none;
 }
 
 /* 按钮悬停 */
 .gm-sidebar-btn-hover {
   background: var(--gm-hover);
+  color: var(--gm-fg);
 }
 
 /* 按钮选中/激活 */
 .gm-sidebar-btn-active {
-  background: var(--gm-selection);
+  background: var(--gm-accent-tint);
+  color: var(--gm-primary-text);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--gm-primary) 26%, transparent);
 }
 
 /* 按钮禁用 */
@@ -359,9 +454,53 @@ a:focus-visible,
 
 /* 搜索框外层 */
 .gm-branch-search {
-  padding: 6px 8px;
-  box-shadow: inset 0 -0.5px 0 var(--gm-hairline);
+  padding: 8px 10px;
   flex-shrink: 0;
+}
+
+/* 宿主 SDK 搜索框与面板控件对齐：统一高度、表面与聚焦描边 */
+.gm-branch-search-slot .oc-sdk-input,
+.gm-commit-search-slot .oc-sdk-input {
+  height: var(--gm-control-h);
+  padding-left: 32px;
+  padding-right: 30px;
+  border-radius: var(--gm-control-radius);
+  background: var(--gm-field-bg);
+  box-shadow: var(--gm-field-shadow);
+  color: var(--gm-fg);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-sm);
+  transition: box-shadow var(--gm-dur-fast) ease-out, background-color var(--gm-dur-fast) ease-out;
+}
+
+.gm-branch-search-slot .oc-sdk-input:hover:not(:focus),
+.gm-commit-search-slot .oc-sdk-input:hover:not(:focus) {
+  background-image: none;
+  box-shadow: var(--gm-field-shadow), inset 0 0 0 0.5px color-mix(in srgb, var(--gm-fg) 20%, transparent);
+}
+
+.gm-branch-search-slot .oc-sdk-input:focus,
+.gm-branch-search-slot .oc-sdk-input:focus-visible,
+.gm-commit-search-slot .oc-sdk-input:focus,
+.gm-commit-search-slot .oc-sdk-input:focus-visible {
+  background: var(--gm-bg);
+  box-shadow: inset 0 0 0 1px var(--gm-focus), var(--gm-focus-ring);
+}
+
+.gm-branch-search-slot .oc-sdk-search-icon,
+.gm-commit-search-slot .oc-sdk-search-icon {
+  color: var(--gm-muted);
+}
+
+.gm-branch-search-slot .oc-sdk-search-clear,
+.gm-commit-search-slot .oc-sdk-search-clear {
+  color: var(--gm-muted);
+}
+
+.gm-branch-search-slot .oc-sdk-search-clear:hover,
+.gm-commit-search-slot .oc-sdk-search-clear:hover {
+  background: var(--gm-hover);
+  color: var(--gm-fg);
 }
 
 /* 搜索框内层（含图标与输入） */
@@ -399,6 +538,7 @@ a:focus-visible,
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
+  padding: 0 0 10px;
 }
 
 /* 分组块（含文件夹分组） */
@@ -407,25 +547,38 @@ a:focus-visible,
   margin: 6px 0 2px;
 }
 
-/* 分组标题行 */
+/* 分组标题行：吸顶小标题，滚动时仍能辨认所在分区 */
 .gm-branch-group-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   display: flex;
   align-items: center;
-  padding: 6px 10px;
-  font-size: var(--gm-text-label);
-  /* 分组标题：前景色 + 加粗，与下层的分支项拉开层次 */
-  color: var(--gm-fg);
+  padding: 8px 12px 5px;
+  font-size: var(--gm-text-2xs);
+  /* 分组标题：弱化色 + 加粗 + 字距，像仪表刻度而非正文 */
+  color: var(--gm-muted);
   font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: var(--gm-panel-bg);
   cursor: pointer;
   user-select: none;
+  transition: color var(--gm-dur-fast) ease-out;
+}
+
+.gm-branch-group-header:hover {
+  color: var(--gm-fg);
 }
 
 /* 分区标题计数：弱化小字，规模信息不抢标题 */
 .gm-branch-group-count {
-  margin-left: 4px;
-  font-size: var(--gm-text-xs);
+  margin-left: 5px;
+  font-size: var(--gm-text-2xs);
   font-weight: 400;
+  letter-spacing: 0;
   color: var(--gm-subtle);
+  font-variant-numeric: tabular-nums;
 }
 
 /* 分组折叠箭头（chevron）：展开时旋转 90° 朝下，替代旧版 ▼/▶ 文本箭头 */
@@ -472,10 +625,15 @@ a:focus-visible,
   align-items: center;
   padding: 5px 10px 5px 28px;
   font-size: var(--gm-text-label);
-  color: var(--gm-fg);
+  color: var(--gm-muted);
   font-weight: 500;
   cursor: pointer;
   user-select: none;
+  transition: color var(--gm-dur-fast) ease-out;
+}
+
+.gm-branch-folder-header:hover {
+  color: var(--gm-fg);
 }
 
 /* 远程 origin 分组行（一级，缩进同本地文件夹） */
@@ -484,10 +642,15 @@ a:focus-visible,
   align-items: center;
   padding: 5px 10px 5px 28px;
   font-size: var(--gm-text-label);
-  color: var(--gm-fg);
+  color: var(--gm-muted);
   font-weight: 500;
   cursor: pointer;
   user-select: none;
+  transition: color var(--gm-dur-fast) ease-out;
+}
+
+.gm-branch-remote-header:hover {
+  color: var(--gm-fg);
 }
 
 /* 远程文件夹分组行（二级，再缩进 20px） */
@@ -495,24 +658,32 @@ a:focus-visible,
   padding-left: 48px;
 }
 
-/* 分支项 */
+/* 分支项：两端留白 + 圆角，像可点选的令牌而不是整宽色带 */
 .gm-branch-item {
   display: flex;
   align-items: center;
-  padding: 5px 10px 5px 44px;
+  height: 28px;
+  margin: 1px 6px;
+  padding: 5px 8px 5px 44px;
+  border-radius: var(--gm-small-radius);
   cursor: pointer;
   font-size: var(--gm-text-sm);
-  transition: background-color 120ms ease-out;
+  transition: background-color var(--gm-dur-fast) ease-out, color var(--gm-dur-fast) ease-out;
 }
 
-/* 分支项 - 选中态 */
-.gm-branch-item-selected {
-  background: var(--gm-selection);
+.gm-branch-item:hover {
+  background: var(--gm-hover);
 }
 
 /* 分支项 - 当前分支（HEAD）态 */
 .gm-branch-item-current {
-  background: color-mix(in srgb, var(--gm-primary) 9%, transparent);
+  background: var(--gm-accent-tint);
+}
+
+/* 分支项 - 选中态（优先于当前分支态） */
+.gm-branch-item-selected {
+  background: var(--gm-selection);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--gm-fg) 12%, transparent);
 }
 
 /* 分支图标 */
@@ -547,7 +718,7 @@ a:focus-visible,
 
 /* 当前分支名（加粗高亮） */
 .gm-branch-item-name-current {
-  font-weight: bold;
+  font-weight: 600;
   color: var(--gm-primary-text);
 }
 
@@ -589,11 +760,11 @@ a:focus-visible,
 .gm-commit-toolbar {
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 6px 10px;
+  gap: 6px;
+  padding: 8px 10px;
   border-bottom: 1px solid var(--gm-hairline);
   flex-shrink: 0;
-  background: transparent;
+  background: var(--gm-bg);
   flex-wrap: nowrap;
   min-width: 0;
   overflow-x: auto;
@@ -606,39 +777,52 @@ a:focus-visible,
   display: none;
 }
 
-/* 搜索输入框容器 */
-.gm-commit-search-box {
+/* 搜索簇：输入框 + 正则/大小写开关合成一个连续控件面，不再是三个孤岛 */
+.gm-commit-search-cluster {
   display: flex;
   align-items: center;
-  min-height: 32px;
-  background: var(--gm-field-bg);
-  border: none;
+  gap: 1px;
+  flex: 1 1 260px;
+  min-width: 150px;
+  max-width: 520px;
+  height: var(--gm-control-h);
+  padding-right: 2px;
   border-radius: var(--gm-control-radius);
+  background: var(--gm-field-bg);
   box-shadow: var(--gm-field-shadow);
-  padding: 0 8px;
-  width: 320px;
-  max-width: 420px;
-  flex: 0 1 320px;
-  min-width: 120px;
+  transition: box-shadow var(--gm-dur-fast) ease-out, background-color var(--gm-dur-fast) ease-out;
 }
 
-/* 搜索前缀图标 */
-.gm-commit-search-icon {
-  color: var(--gm-muted);
-  font-size: var(--gm-text-sm);
-  margin-right: 4px;
+.gm-commit-search-cluster:focus-within {
+  background: var(--gm-bg);
+  box-shadow: inset 0 0 0 1px var(--gm-focus), var(--gm-focus-ring);
 }
 
-/* 搜索输入 */
-.gm-commit-search-input {
-  flex: 1;
-  padding: 3px 0;
+.gm-commit-search-cluster .gm-commit-search-slot {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.gm-commit-search-cluster .gm-commit-search-slot .oc-sdk-input,
+.gm-commit-search-cluster .gm-commit-search-slot .oc-sdk-input:hover:not(:focus),
+.gm-commit-search-cluster .gm-commit-search-slot .oc-sdk-input:focus,
+.gm-commit-search-cluster .gm-commit-search-slot .oc-sdk-input:focus-visible {
+  height: 100%;
   background: transparent;
-  border: none;
-  color: var(--gm-fg);
-  font-size: var(--gm-text-sm);
-  outline: none;
-  min-width: 80px;
+  box-shadow: none;
+}
+
+.gm-commit-search-cluster .gm-commit-search-slot .oc-sdk-input {
+  padding-left: 30px;
+  padding-right: 28px;
+}
+
+.gm-commit-search-cluster .oc-sdk-search-icon {
+  left: 9px;
+}
+
+.gm-commit-search-cluster .oc-sdk-search-clear {
+  right: 2px;
 }
 
 /* 过滤按钮（未激活）—— 对齐 SDK UI Kit trigger 的设计语言（raised 表面、同圆角/高度/内边距/悬停） */
@@ -646,17 +830,18 @@ a:focus-visible,
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 32px;
-  padding: 0 12px;
-  background: var(--oc-sdk-raised-bg, var(--gm-elevated));
+  height: var(--gm-control-h);
+  padding: 0 10px;
+  background: var(--gm-elevated);
   border: none;
   border-radius: var(--gm-control-radius);
-  box-shadow: var(--gm-edge), var(--oc-sdk-lit, var(--gm-lit-line)), var(--oc-sdk-raised-lift, var(--gm-raised-lift));
+  box-shadow: var(--gm-edge), var(--gm-lit-line), var(--gm-raised-lift);
   color: var(--gm-elevated-fg);
-  cursor: pointer;
-  font-size: var(--gm-text-sm);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-label);
   white-space: nowrap;
-  transition: background 150ms ease-out;
+  cursor: pointer;
+  transition: background-color var(--gm-dur-fast) ease-out, color var(--gm-dur-fast) ease-out;
 }
 .gm-commit-filter-btn:hover {
   background-image: linear-gradient(var(--gm-hover), var(--gm-hover));
@@ -664,9 +849,9 @@ a:focus-visible,
 
 /* 过滤按钮 - 激活态 */
 .gm-commit-filter-btn-active {
-  background: var(--gm-selection);
+  background: var(--gm-accent-tint);
   box-shadow: none;
-  color: var(--gm-selection-fg);
+  color: var(--gm-primary-text);
 }
 
 /* 正则按钮（等宽字体） */
@@ -679,9 +864,55 @@ a:focus-visible,
   font-weight: bold;
 }
 
-/* 下拉过滤按钮（带 ▾ 文案，不换行） */
+/* 搜索簇内的紧凑模式开关：无独立底色，激活时只染主色 */
+.gm-commit-filter-toggle {
+  flex: 0 0 auto;
+  justify-content: center;
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  border-radius: var(--gm-small-radius);
+  background: transparent;
+  box-shadow: none;
+  color: var(--gm-muted);
+  font-size: var(--gm-text-2xs);
+  line-height: 1;
+}
+.gm-commit-filter-toggle:hover {
+  background-image: none;
+  background: var(--gm-hover);
+  color: var(--gm-fg);
+}
+.gm-commit-filter-toggle.gm-commit-filter-btn-active {
+  background: var(--gm-accent-tint);
+  color: var(--gm-primary-text);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--gm-primary) 26%, transparent);
+}
+
+/* 下拉过滤按钮：描边式次级控件，和搜索簇形成主次 */
 .gm-commit-filter-btn-menu {
-  white-space: nowrap;
+  flex: 0 0 auto;
+  gap: 4px;
+  background: transparent;
+  box-shadow: var(--gm-edge);
+  color: var(--gm-muted);
+  font-weight: 500;
+}
+.gm-commit-filter-btn-menu:hover {
+  background-image: none;
+  background: var(--gm-hover);
+  color: var(--gm-fg);
+}
+.gm-commit-filter-btn-menu.gm-commit-filter-btn-active {
+  background: var(--gm-accent-tint);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--gm-primary) 26%, transparent);
+  color: var(--gm-primary-text);
+}
+
+.gm-filter-caret {
+  font-size: 0.72em;
+  line-height: 1;
+  opacity: 0.75;
 }
 
 /* 下拉按钮里承载当前选中值的文案（分支/用户过滤） */
@@ -699,20 +930,34 @@ a:focus-visible,
   margin: 0 3px;
 }
 
-/* 工具栏图标按钮（ghost，无边框；高度对齐 Kit 控件统一 28px） */
+/* 工具栏右侧动作组：靠右，与筛选入口拉开距离 */
+.gm-commit-toolbar-spacer {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.gm-commit-toolbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  flex: 0 0 auto;
+  margin-left: 2px;
+}
+
+/* 工具栏图标按钮（ghost，无边框；与控件统一高度） */
 .gm-commit-toolbar-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: var(--gm-icon-btn);
+  height: var(--gm-icon-btn);
   padding: 0;
   background: transparent;
   border: none;
   border-radius: var(--gm-control-radius);
   color: var(--gm-muted);
   cursor: pointer;
-  transition: background-color 120ms ease-out, color 120ms ease-out;
+  transition: background-color var(--gm-dur-fast) ease-out, color var(--gm-dur-fast) ease-out;
 }
 .gm-commit-toolbar-btn:hover {
   background: var(--gm-hover);
@@ -725,6 +970,7 @@ a:focus-visible,
   align-items: center;
   gap: 4px;
   margin-left: 4px;
+  flex: 0 0 auto;
 }
 
 /* 排序标签胶囊 */
@@ -732,23 +978,30 @@ a:focus-visible,
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 1px 6px;
-  background: var(--gm-muted-surface);
+  height: 24px;
+  padding: 0 7px;
+  background: var(--gm-accent-tint);
   border: none;
-  border-radius: var(--gm-radius);
-  font-size: var(--gm-text-xs);
+  border-radius: 999px;
+  font-size: var(--gm-text-2xs);
+  white-space: nowrap;
 }
 
 /* 排序标签文案 */
 .gm-commit-sort-tag-text {
-  color: var(--gm-warning-text);
+  color: var(--gm-primary-text);
 }
 
 /* 排序标签清除按钮 */
 .gm-commit-sort-tag-close {
   color: var(--gm-muted);
   cursor: pointer;
-  font-size: 0.857rem;
+  font-size: var(--gm-text-2xs);
+  line-height: 1;
+  transition: color var(--gm-dur-fast) ease-out;
+}
+.gm-commit-sort-tag:hover .gm-commit-sort-tag-close {
+  color: var(--gm-fg);
 }
 
 /* 提交列表容器 */
@@ -758,16 +1011,33 @@ a:focus-visible,
   overflow-x: hidden;
   user-select: none;
   outline: none;
+  padding: 4px 0;
 }
 
 /* 空态提示 */
 .gm-commit-empty {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 10px;
   height: 100%;
+  min-height: 160px;
+  padding: 24px;
   color: var(--gm-muted);
-  font-size: var(--gm-text-sm);
+  font-size: var(--gm-text-label);
+  text-align: center;
+}
+
+.gm-commit-empty-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  background: var(--gm-surface-2);
+  color: var(--gm-subtle);
 }
 
 /* 提交列表底部分页入口 */
@@ -775,11 +1045,14 @@ a:focus-visible,
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 6px 8px;
+  height: 32px;
+  margin: 6px 10px;
+  border-radius: var(--gm-control-radius);
   color: var(--gm-muted);
-  font-size: var(--gm-text-sm);
+  font-size: var(--gm-text-2xs);
   cursor: pointer;
   user-select: none;
+  transition: background-color var(--gm-dur-fast) ease-out, color var(--gm-dur-fast) ease-out;
 }
 
 .gm-commit-load-more:hover {
@@ -787,17 +1060,18 @@ a:focus-visible,
   background: var(--gm-hover);
 }
 
-/* 提交行 */
+/* 提交行：左侧提交轨贯穿，选中行用 2px 主色条标记 */
 .gm-commit-row {
+  position: relative;
   display: flex;
   align-items: center;
-  padding: 4px 10px;
+  padding: 0 12px 0 8px;
   cursor: pointer;
   border-bottom: none;
   font-size: var(--gm-text-sm);
-  height: 34px;
+  height: 36px;
   background: transparent;
-  transition: background-color 120ms ease-out;
+  transition: background-color var(--gm-dur-fast) ease-out;
 }
 
 /* 提交行 - 悬停态 */
@@ -808,35 +1082,50 @@ a:focus-visible,
 /* 提交行 - 选中态 */
 .gm-commit-row-selected {
   background: var(--gm-selection);
+  box-shadow: inset 2px 0 0 var(--gm-primary);
 }
 
-/* 圆点指示器容器 */
+/* 提交轨：贯穿整行的细线 + 居中节点 */
 .gm-commit-dot {
-  width: 16px;
-  text-align: center;
+  align-self: stretch;
+  width: 20px;
+  margin-right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
+  background: linear-gradient(var(--gm-rail), var(--gm-rail)) center / 1px 100% no-repeat;
 }
 
-/* 圆点标记（主题强调色） */
+/* 节点：空心环；悬停/选中时填充主色 */
 .gm-commit-dot-mark {
+  fill: var(--gm-bg);
+  stroke: var(--gm-primary);
+  stroke-width: 1.5;
+  transition: fill var(--gm-dur-fast) ease-out;
+}
+.gm-commit-row-hover .gm-commit-dot-mark,
+.gm-commit-row-selected .gm-commit-dot-mark {
   fill: var(--gm-primary);
 }
 
 /* 哈希列 */
 .gm-commit-col-hash {
   font-family: var(--gm-mono);
-  color: var(--gm-muted);
-  font-size: var(--gm-text-xs);
+  color: var(--gm-subtle);
+  font-size: var(--gm-text-2xs);
+  font-variant-numeric: tabular-nums;
   flex-shrink: 0;
-  margin-right: 6px;
+  margin-right: 8px;
   white-space: nowrap;
 }
 
 /* 日期列 */
 .gm-commit-col-date {
   margin-left: auto;
-  color: var(--gm-muted);
-  font-size: var(--gm-text-xs);
+  color: var(--gm-subtle);
+  font-size: var(--gm-text-2xs);
+  font-variant-numeric: tabular-nums;
   flex-shrink: 0;
   white-space: nowrap;
 }
@@ -844,8 +1133,8 @@ a:focus-visible,
 /* 作者列 */
 .gm-commit-col-author {
   margin-left: 12px;
-  color: var(--gm-muted);
-  font-size: var(--gm-text-xs);
+  color: var(--gm-subtle);
+  font-size: var(--gm-text-2xs);
   flex-shrink: 0;
   white-space: nowrap;
 }
@@ -863,6 +1152,11 @@ a:focus-visible,
   text-overflow: ellipsis;
   white-space: nowrap;
   margin: 0 4px;
+  letter-spacing: -0.005em;
+}
+
+.gm-commit-row-selected .gm-commit-msg {
+  font-weight: 500;
 }
 
 /* 引用标签（基础） */
@@ -903,21 +1197,11 @@ a:focus-visible,
  * 主题色/字体/圆角统一走 --gm-* 语义变量
  */
 
-/* 标题栏 */
-.gm-detail-title {
-  padding: 6px 10px;
-  background: transparent;
-  box-shadow: inset 0 -0.5px 0 var(--gm-hairline);
-  font-size: var(--gm-text-sm);
-  color: var(--gm-fg);
-  flex-shrink: 0;
-}
-
 /* 内容区 */
 .gm-detail-content {
   flex: 1;
   overflow-y: auto;
-  padding: 8px;
+  padding: 14px 14px 18px;
   font-size: var(--gm-text-sm);
 }
 
@@ -927,9 +1211,29 @@ a:focus-visible,
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 8px;
+  min-height: 220px;
   height: 100%;
+  padding: 24px;
   color: var(--gm-muted);
+  text-align: center;
+}
+
+.gm-detail-empty-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 2px;
+  border-radius: 999px;
+  background: var(--gm-surface-2);
+  color: var(--gm-subtle);
+}
+
+.gm-detail-empty-title {
+  color: var(--gm-fg);
+  font-size: var(--gm-text-sm);
 }
 
 .gm-detail-empty-hint {
@@ -937,40 +1241,85 @@ a:focus-visible,
   font-size: var(--gm-text-xs);
 }
 
-/* 字段块 */
+/* 字段块：标签列固定宽度，值列自适应，像一张元信息表 */
 .gm-detail-field {
-  margin-bottom: 8px;
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 10px;
+  padding: 7px 0;
+}
+
+.gm-detail-field + .gm-detail-field {
+  border-top: 1px solid var(--gm-hairline);
 }
 
 /* 字段标签 */
 .gm-detail-label {
   color: var(--gm-muted);
-  font-size: var(--gm-text-xs);
-  margin-bottom: 2px;
+  font-size: var(--gm-text-2xs);
+  letter-spacing: 0.04em;
 }
 
 /* 字段值 */
 .gm-detail-value {
+  min-width: 0;
   color: var(--gm-fg);
-  word-break: break-all;
+  word-break: break-word;
 }
 
 /* 字段值（等宽字体，如哈希） */
 .gm-detail-value-mono {
   font-family: var(--gm-mono);
+  font-size: var(--gm-text-xs);
 }
 
-/* 提交消息块 */
+/* 作者：首字母头像 + 姓名 + 弱化邮箱 */
+.gm-detail-author {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  font-size: var(--gm-text-label);
+}
+
+.gm-detail-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-right: 2px;
+  border-radius: 999px;
+  background: var(--gm-accent-tint);
+  color: var(--gm-primary-text);
+  font-size: var(--gm-text-2xs);
+  font-weight: 600;
+  line-height: 1;
+}
+
+.gm-detail-author-email {
+  color: var(--gm-subtle);
+  font-family: var(--gm-mono);
+  font-size: var(--gm-text-2xs);
+}
+
+/* 提交消息块：独立卡片，是详情页的主角 */
 .gm-detail-message-block {
-  margin-top: 12px;
-  padding-top: 8px;
-  border-top: 1px solid var(--gm-hairline);
+  margin-top: 16px;
+  padding: 10px 12px 12px;
+  border-radius: var(--gm-control-radius);
+  background: var(--gm-surface-2);
+  box-shadow: inset 0 0 0 0.5px var(--gm-hairline);
 }
 
 /* 提交消息文本 */
 .gm-detail-message {
   color: var(--gm-fg);
+  font-size: var(--gm-text-base);
+  line-height: 1.65;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* ============ commit-graph ============ */
@@ -1009,15 +1358,16 @@ a:focus-visible,
  * 主题色/字体/圆角统一走 --gm-* 语义变量
  */
 
-/* 标题栏 */
+/* 标题栏：紧凑的检查器摘要条（计数 + 增删统计 + 视图/展开工具） */
 .gm-file-diff-title {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 10px;
+  height: 38px;
+  padding: 0 10px 0 12px;
   background: transparent;
   box-shadow: inset 0 -0.5px 0 var(--gm-hairline);
-  font-size: var(--gm-text-sm);
+  font-size: var(--gm-text-label);
   color: var(--gm-fg);
   flex-shrink: 0;
 }
@@ -1025,8 +1375,10 @@ a:focus-visible,
 .gm-file-diff-title-stats {
   margin-left: auto;
   display: inline-flex;
+  align-items: center;
   gap: 6px;
-  font-size: var(--gm-text-xs);
+  font-size: var(--gm-text-2xs);
+  font-variant-numeric: tabular-nums;
 }
 
 .gm-file-diff-title-stats .gm-file-diff-additions,
@@ -1035,9 +1387,21 @@ a:focus-visible,
   font-size: inherit;
 }
 
-/* 标题计数 */
+/* 标题计数：小胶囊，弱化存在感但保留可读性 */
 .gm-file-diff-title-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--gm-surface-2);
   color: var(--gm-muted);
+  font-size: var(--gm-text-2xs);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 
 /* 文件列表 + 预览 (上下分割) */
@@ -1050,12 +1414,13 @@ a:focus-visible,
 
 /* 文件列表 */
 .gm-file-diff-list {
-  flex: 0 0 34%;
+  flex: 0 0 32%;
   min-height: 64px;
-  max-height: 70%;
+  max-height: 58%;
   overflow-y: auto;
   overflow-x: hidden;
   border-bottom: none;
+  padding: 3px 0;
 }
 
 /* 列表 / 差异分隔条：可拖动、可键盘调整 */
@@ -1088,11 +1453,12 @@ body.gm-resizing-v {
 .gm-file-diff-item {
   display: flex;
   align-items: center;
-  padding: 5px 10px;
+  min-height: 28px;
+  padding: 4px 12px;
   cursor: pointer;
   border-bottom: none;
-  font-size: var(--gm-text-sm);
-  transition: background-color 120ms ease-out;
+  font-size: var(--gm-text-label);
+  transition: background-color var(--gm-dur-fast) ease-out;
 }
 
 /* 文件条目悬停 */
@@ -1108,9 +1474,10 @@ body.gm-resizing-v {
 /* 状态标记：单字母对齐用等宽底宽，本地化多字文案（未跟踪/冲突）必须单行不换行 */
 .gm-file-diff-status {
   flex-shrink: 0;
-  min-width: 14px;
+  min-width: 16px;
   margin-right: 6px;
   text-align: center;
+  font-family: var(--gm-mono);
   font-size: 0.857rem;
   font-weight: bold;
   line-height: 1.4;
@@ -1149,14 +1516,18 @@ body.gm-resizing-v {
 /* 新增计数 */
 .gm-file-diff-additions {
   margin-left: 8px;
-  font-size: 0.857rem;
+  font-family: var(--gm-mono);
+  font-size: var(--gm-text-2xs);
+  font-variant-numeric: tabular-nums;
   color: var(--gm-success-text);
 }
 
 /* 删除计数 */
 .gm-file-diff-deletions {
   margin-left: 4px;
-  font-size: 0.857rem;
+  font-family: var(--gm-mono);
+  font-size: var(--gm-text-2xs);
+  font-variant-numeric: tabular-nums;
   color: var(--gm-error-text);
 }
 
@@ -1178,17 +1549,26 @@ body.gm-resizing-v {
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 8px;
-  min-height: 32px;
-  padding: 4px 10px;
-  background: transparent;
+  min-height: 36px;
+  padding: 6px 10px 6px 12px;
+  background: var(--gm-panel-bg);
   box-shadow: inset 0 -0.5px 0 var(--gm-hairline);
-  font-size: var(--gm-text-xs);
+  font-size: var(--gm-text-2xs);
   color: var(--gm-fg);
   flex-shrink: 0;
 }
 
+/* 预览标题里的状态做成色块徽标：比裸字母更容易扫读 */
 .gm-file-diff-preview-title .gm-file-diff-status {
   margin-right: 0;
+  min-width: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-2xs);
+  font-weight: 600;
+  line-height: 1.5;
 }
 
 .gm-file-diff-preview-path {
@@ -1271,7 +1651,8 @@ body.gm-resizing-v {
   flex: 1;
   overflow: auto;
   font-family: var(--gm-mono);
-  font-size: var(--gm-text-sm);
+  font-size: var(--gm-text-xs);
+  line-height: 1.55;
 }
 
 /* 差异行 */
@@ -1279,8 +1660,8 @@ body.gm-resizing-v {
   display: flex;
   width: max-content;
   min-width: 100%;
-  font-size: var(--gm-text-sm);
-  line-height: 1.5;
+  font-size: var(--gm-text-xs);
+  line-height: 1.55;
 }
 
 /* 上下文行 */
@@ -1289,19 +1670,28 @@ body.gm-resizing-v {
   color: var(--gm-fg);
 }
 
-/* 新增行 */
+/* 新增/删除行：只铺淡底色 + 前缀着色，正文保持语法高亮可读（不再整行染绿/染红） */
 .gm-diff-line-add {
-  background: color-mix(in srgb, var(--gm-success) 12%, var(--gm-bg));
-  color: var(--gm-success-text);
+  background: var(--gm-add-bg);
+  color: var(--gm-fg);
 }
 
-/* 删除行 */
 .gm-diff-line-delete {
-  background: color-mix(in srgb, var(--gm-error) 12%, var(--gm-bg));
-  color: var(--gm-error-text);
+  background: var(--gm-del-bg);
+  color: var(--gm-fg);
 }
 
-/* 行号 */
+.gm-diff-line-add .gm-diff-line-prefix {
+  color: var(--gm-success-text);
+  font-weight: 700;
+}
+
+.gm-diff-line-delete .gm-diff-line-prefix {
+  color: var(--gm-error-text);
+  font-weight: 700;
+}
+
+/* 行号：弱化、等宽数字，不随横向滚动漂移 */
 .gm-diff-line-num {
   position: sticky;
   left: 0;
@@ -1310,7 +1700,8 @@ body.gm-resizing-v {
   text-align: right;
   padding: 0 6px;
   background: inherit;
-  color: var(--gm-subtle);
+  color: var(--gm-faint);
+  font-variant-numeric: tabular-nums;
   user-select: none;
   flex-shrink: 0;
 }
@@ -1369,7 +1760,7 @@ body.gm-resizing-v {
   align-items: stretch;
   min-width: 100%;
   font-family: var(--gm-mono);
-  font-size: var(--gm-text-sm);
+  font-size: var(--gm-text-xs);
   line-height: 1.55;
 }
 
@@ -1465,11 +1856,11 @@ body.gm-resizing-v {
 }
 
 .gm-split-cell-add {
-  background: color-mix(in srgb, var(--gm-success) 12%, var(--gm-bg));
+  background: var(--gm-add-bg);
 }
 
 .gm-split-cell-delete {
-  background: color-mix(in srgb, var(--gm-error) 12%, var(--gm-bg));
+  background: var(--gm-del-bg);
 }
 
 /* 单侧缺失：用低对比底色表示该侧没有对应行 */
@@ -1501,16 +1892,28 @@ body.gm-resizing-v {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 8px;
   height: 100%;
+  min-height: 200px;
+  padding: 24px;
   color: var(--gm-muted);
   font-size: var(--gm-text-sm);
+  text-align: center;
 }
 
 .gm-file-diff-empty-mark {
-  font-size: 1.5rem;
-  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 2px;
+  border-radius: 999px;
+  background: var(--gm-surface-2);
   color: var(--gm-subtle);
+  font-family: var(--gm-mono);
+  font-size: 1.286rem;
+  line-height: 1;
 }
 
 .gm-file-diff-empty-hint {
@@ -2558,10 +2961,12 @@ body.gm-resizing-v {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 8px;
+  height: 36px;
+  padding: 0 12px;
   box-shadow: inset 0 -0.5px 0 var(--gm-hairline);
   flex-shrink: 0;
-  font-size: var(--gm-text-xs);
+  background: var(--gm-panel-bg);
+  font-size: var(--gm-text-2xs);
   color: var(--gm-muted);
 }
 
@@ -2579,42 +2984,53 @@ body.gm-resizing-v {
   display: flex;
   overflow: hidden;
   min-height: 0;
+  background: var(--gm-bg);
 }
 
 .gm-console-list {
-  width: 320px;
+  width: 300px;
   min-width: 220px;
   overflow-y: auto;
+  padding: 4px 0;
+  background: var(--gm-panel-bg);
   box-shadow: inset -0.5px 0 0 var(--gm-hairline);
 }
 
 .gm-console-output {
   flex: 1;
   overflow: auto;
-  padding: 6px 8px;
+  padding: 10px 12px;
+  background: var(--gm-bg);
   font-family: var(--gm-mono);
   font-size: var(--gm-text-xs);
+  line-height: 1.55;
   color: var(--gm-fg);
   white-space: pre-wrap;
   word-break: break-all;
 }
 
 .gm-console-empty {
-  padding: 12px 8px;
-  color: var(--gm-subtle);
+  padding: 20px 12px;
+  color: var(--gm-muted);
   font-size: var(--gm-text-xs);
+  text-align: center;
 }
 
 .gm-console-row {
-  padding: 6px 10px;
+  padding: 7px 12px;
   cursor: pointer;
   border-bottom: none;
   font-size: var(--gm-text-xs);
-  transition: background-color 120ms ease-out;
+  transition: background-color var(--gm-dur-fast) ease-out;
+}
+
+.gm-console-row:hover {
+  background: var(--gm-hover);
 }
 
 .gm-console-row-selected {
   background: var(--gm-selection);
+  box-shadow: inset 2px 0 0 var(--gm-primary);
 }
 
 .gm-console-row-fail .gm-console-cmd {
@@ -2626,11 +3042,13 @@ body.gm-resizing-v {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--gm-fg);
+  font-family: var(--gm-mono);
 }
 
 .gm-console-meta {
   color: var(--gm-subtle);
   margin-top: 2px;
+  font-size: var(--gm-text-2xs);
 }
 
 /* ============ worktrees-group ============ */
@@ -2785,7 +3203,7 @@ body.gm-resizing-v {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--gm-muted-surface);
+  background: var(--gm-panel-bg);
 }
 
 /* 收起分支树：只隐藏分支面板宿主，保留视图导航（本地更改 / 所有提交）可切换 */
@@ -2807,7 +3225,7 @@ body.gm-resizing-v {
   flex-direction: column;
   overflow: hidden;
   min-width: 0;
-  box-shadow: inset -0.5px 0 0 var(--gm-hairline);
+  background: var(--gm-bg);
 }
 
 /* C 区域：右侧详情面板（自适应宽度，可拖动） */
@@ -2818,7 +3236,13 @@ body.gm-resizing-v {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--gm-muted-surface);
+  background: var(--gm-panel-bg);
+}
+
+/* 工作区干净态隐藏整个详情栏与拖动条（display:flex 会覆盖 UA 的 [hidden]） */
+.gm-pane-detail[hidden],
+.gm-detail-resizer[hidden] {
+  display: none;
 }
 
 /* 详情栏与提交列表之间的拖动条 */
@@ -2864,6 +3288,7 @@ body.gm-resizing-v {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  background: var(--gm-bg);
 }
 
 /* 底部可折叠面板容器 */
@@ -3102,35 +3527,46 @@ body.gm-resizing-v {
 
 /* ============ 右侧检查器页签 ============ */
 
+/* 分段控件：两个页签共用一条轨道，选中项以抬起的画布色标记 */
 .gm-detail-tabs {
   display: flex;
   gap: 2px;
   flex-shrink: 0;
-  padding: 6px 8px;
-  box-shadow: inset 0 -0.5px 0 var(--gm-hairline);
+  margin: 8px 10px 0;
+  padding: 2px;
+  border-radius: var(--gm-control-radius);
+  background: var(--gm-surface-2);
+  box-shadow: inset 0 0 0 0.5px var(--gm-hairline);
 }
 
 .gm-detail-tab {
-  height: 28px;
-  padding: 0 12px;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 26px;
+  padding: 0 10px;
   border: none;
-  border-radius: var(--gm-control-radius);
+  border-radius: calc(var(--gm-control-radius) - 2px);
   background: transparent;
   color: var(--gm-muted);
   font-family: var(--gm-font);
   font-size: var(--gm-text-label);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
-  transition: background-color 120ms ease-out, color 120ms ease-out;
+  transition: background-color var(--gm-dur-fast) ease-out, color var(--gm-dur-fast) ease-out;
 }
 
 .gm-detail-tab:hover {
-  background: var(--gm-hover);
   color: var(--gm-fg);
 }
 
 .gm-detail-tab.gm-detail-tab-active {
-  background: var(--gm-selection);
-  color: var(--gm-selection-fg);
+  background: var(--gm-bg);
+  color: var(--gm-fg);
+  font-weight: 600;
+  box-shadow: var(--gm-edge), var(--gm-lit-line), var(--gm-raised-lift);
 }
 
 .gm-pane-filediff[hidden],
@@ -3144,24 +3580,26 @@ body.gm-resizing-v {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
 }
 
 .gm-detail-hash {
-  margin-right: auto;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .gm-detail-copy {
-  height: 24px;
+  flex-shrink: 0;
+  height: 22px;
   padding: 0 8px;
   border: none;
-  border-radius: var(--gm-control-radius);
+  border-radius: var(--gm-small-radius);
   background: transparent;
   color: var(--gm-muted);
   font-family: var(--gm-font);
-  font-size: var(--gm-text-xs);
+  font-size: var(--gm-text-2xs);
   cursor: pointer;
-  transition: background-color 120ms ease-out, color 120ms ease-out;
+  transition: background-color var(--gm-dur-fast) ease-out, color var(--gm-dur-fast) ease-out;
 }
 
 .gm-detail-copy:hover {
@@ -3217,7 +3655,7 @@ body.gm-resizing-v {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  gap: 6px;
   height: 100%;
   padding: 32px;
   text-align: center;
@@ -3226,10 +3664,11 @@ body.gm-resizing-v {
 }
 
 .gm-boot-spinner {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
+  margin-bottom: 8px;
   border-radius: 50%;
-  border: 2px solid var(--gm-border);
+  border: 2px solid color-mix(in srgb, var(--gm-fg) 12%, transparent);
   border-top-color: var(--gm-primary);
   animation: gm-boot-spin 800ms linear infinite;
 }
@@ -3246,17 +3685,21 @@ body.gm-resizing-v {
 
 .gm-boot-title {
   font-size: var(--gm-text-lg);
+  font-weight: 600;
+  letter-spacing: -0.01em;
   color: var(--gm-fg);
 }
 
 .gm-boot-step {
-  font-size: var(--gm-text-sm);
+  font-size: var(--gm-text-label);
   color: var(--gm-muted);
 }
 
 .gm-boot-hint {
-  max-width: 380px;
-  font-size: var(--gm-text-xs);
+  max-width: 360px;
+  margin-top: 2px;
+  font-size: var(--gm-text-2xs);
+  line-height: 1.6;
   color: var(--gm-subtle);
 }
 
@@ -3265,7 +3708,7 @@ body.gm-resizing-v {
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  margin-top: 6px;
+  margin-top: 8px;
 }
 
 .gm-boot-actions[hidden] {
@@ -3278,16 +3721,18 @@ body.gm-resizing-v {
 }
 
 .gm-boot-retry {
-  height: 32px;
+  height: var(--gm-control-h);
   padding: 0 14px;
   border: none;
   border-radius: var(--gm-control-radius);
-  background: var(--oc-sdk-raised-bg, var(--gm-elevated));
-  box-shadow: var(--gm-edge), var(--oc-sdk-lit, var(--gm-lit-line)), var(--oc-sdk-raised-lift, var(--gm-raised-lift));
+  background: var(--gm-elevated);
+  box-shadow: var(--gm-edge), var(--gm-lit-line), var(--gm-raised-lift);
   color: var(--gm-fg);
   font-family: var(--gm-font);
-  font-size: var(--gm-text-sm);
+  font-size: var(--gm-text-label);
+  font-weight: 500;
   cursor: pointer;
+  transition: background-color var(--gm-dur-fast) ease-out;
 }
 
 .gm-boot-retry:hover {
@@ -3310,6 +3755,11 @@ body.gm-resizing-v {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--gm-muted);
+  font-size: var(--gm-text-2xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 .gm-file-diff-title-stats {
@@ -3317,34 +3767,44 @@ body.gm-resizing-v {
 }
 
 .gm-file-diff-title-actions {
-  margin-left: auto;
+  margin-left: 2px;
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  padding: 2px;
   flex-shrink: 0;
+  border-radius: var(--gm-control-radius);
+  background: var(--gm-surface-2);
+  box-shadow: inset 0 0 0 0.5px var(--gm-hairline);
 }
 
 .gm-file-diff-viewbtn {
   height: 22px;
   padding: 0 8px;
   border: none;
-  border-radius: var(--gm-control-radius);
+  border-radius: calc(var(--gm-control-radius) - 2px);
   background: transparent;
   color: var(--gm-muted);
   font-family: var(--gm-font);
-  font-size: var(--gm-text-xs);
+  font-size: var(--gm-text-2xs);
+  font-weight: 500;
   cursor: pointer;
-  transition: background-color 120ms ease-out, color 120ms ease-out;
+  transition: background-color var(--gm-dur-fast) ease-out, color var(--gm-dur-fast) ease-out;
 }
 
 .gm-file-diff-viewbtn:hover {
-  background: var(--gm-hover);
   color: var(--gm-fg);
 }
 
 .gm-file-diff-viewbtn[aria-pressed="true"] {
-  background: var(--gm-selection);
-  color: var(--gm-selection-fg);
+  background: var(--gm-bg);
+  color: var(--gm-fg);
+  box-shadow: var(--gm-edge), var(--gm-lit-line), var(--gm-raised-lift);
+}
+
+.gm-file-diff-title-actions .gm-file-diff-viewbtn[aria-pressed="true"] {
+  background: var(--gm-bg);
+  color: var(--gm-fg);
 }
 
 .gm-file-diff-expand {
@@ -3360,7 +3820,7 @@ body.gm-resizing-v {
   font-size: 1rem;
   line-height: 1;
   cursor: pointer;
-  transition: background-color 120ms ease-out, color 120ms ease-out;
+  transition: background-color var(--gm-dur-fast) ease-out, color var(--gm-dur-fast) ease-out;
 }
 
 .gm-file-diff-expand:hover {
@@ -3794,6 +4254,11 @@ body.gm-resizing-h {
   box-shadow: inset -0.5px 0 0 var(--gm-hairline);
 }
 
+/* 干净态收起了右栏，中栏独占整块区域，不再画右侧分隔线 */
+.gm-workspace-pane--clean {
+  box-shadow: none;
+}
+
 /* 右侧详情栏：工作区差异预览（与提交详情/文件差异平级，撑满高度） */
 .gm-workspace-preview {
   flex: 1 1 0;
@@ -3802,6 +4267,7 @@ body.gm-resizing-h {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  background: var(--gm-bg);
 }
 
 /* 视图切换时隐藏不再显示的栏/页签：.gm-* 的 display:flex 会覆盖 UA 的 [hidden] */
@@ -3812,22 +4278,25 @@ body.gm-resizing-h {
   display: none;
 }
 
-/* 左侧视图导航 */
+/* 左侧视图导航：目的地入口，图标 + 文案 + 变更计数 */
 .gm-view-nav {
   display: flex;
   flex-direction: column;
-  padding: 4px 0;
+  gap: 2px;
+  padding: 8px 8px 7px;
   border-bottom: 1px solid var(--gm-hairline);
 }
 
 .gm-view-nav-item {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
+  gap: 8px;
+  height: 32px;
+  padding: 0 8px;
   background: none;
   border: 0;
-  color: var(--gm-fg);
+  border-radius: var(--gm-control-radius);
+  color: var(--gm-muted);
   font-family: var(--gm-font);
   /* 与详情页签、分组标题同一刻度（--gm-text-label），不再比周围文字大一档 */
   font-size: var(--gm-text-label);
@@ -3835,17 +4304,35 @@ body.gm-resizing-h {
   line-height: 1.4;
   cursor: pointer;
   text-align: left;
-  transition: background-color 120ms ease-out, color 120ms ease-out;
+  transition: background-color var(--gm-dur-fast) ease-out, color var(--gm-dur-fast) ease-out;
 }
 
 .gm-view-nav-item:hover {
   background: var(--gm-hover);
+  color: var(--gm-fg);
 }
 
 .gm-view-nav-active {
-  background: var(--gm-selection);
-  color: var(--gm-selection-fg);
+  background: var(--gm-accent-tint);
+  color: var(--gm-fg);
   font-weight: 600;
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--gm-primary) 22%, transparent);
+}
+
+.gm-view-nav-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: currentColor;
+  opacity: 0.85;
+}
+
+.gm-view-nav-active .gm-view-nav-icon {
+  color: var(--gm-primary-text);
+  opacity: 1;
 }
 
 .gm-view-nav-label {
@@ -3861,13 +4348,15 @@ body.gm-resizing-h {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 18px;
+  min-width: 19px;
   height: 18px;
-  padding: 0 5px;
+  padding: 0 6px;
   border-radius: 999px;
   background: var(--gm-primary);
   color: var(--gm-primary-fg);
-  font-size: 0.857rem;
+  font-size: var(--gm-text-2xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
   line-height: 1;
   text-align: center;
 }
@@ -3917,8 +4406,9 @@ body.gm-resizing-h {
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
-  padding: 6px 10px;
-  font-size: var(--gm-text-xs);
+  height: 34px;
+  padding: 0 12px;
+  font-size: var(--gm-text-2xs);
   color: var(--gm-muted);
   position: sticky;
   top: 0;
@@ -3931,17 +4421,32 @@ body.gm-resizing-h {
   align-items: center;
   gap: 6px;
   font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 .gm-workspace-section-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--gm-surface-2);
   color: var(--gm-muted);
-  font-weight: normal;
+  font-size: var(--gm-text-2xs);
+  font-weight: 500;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 
 .gm-workspace-section-list {
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
+  padding: 2px 0 4px;
 }
 
 .gm-workspace-section-list:focus-visible {
@@ -3958,13 +4463,17 @@ body.gm-resizing-h {
 
 .gm-workspace-all {
   margin-left: auto;
-  padding: 0;
-  background: none;
+  height: 24px;
+  padding: 0 8px;
+  background: transparent;
   border: 0;
-  color: var(--gm-primary-text);
+  border-radius: var(--gm-small-radius);
+  color: var(--gm-muted);
   font-family: var(--gm-font);
-  font-size: var(--gm-text-xs);
+  font-size: var(--gm-text-2xs);
+  font-weight: 500;
   cursor: pointer;
+  transition: background-color var(--gm-dur-fast) ease-out, color var(--gm-dur-fast) ease-out;
 }
 
 .gm-workspace-viewgroup + .gm-workspace-all {
@@ -3973,11 +4482,12 @@ body.gm-resizing-h {
 }
 
 .gm-workspace-all:hover:not(:disabled) {
-  text-decoration: underline;
+  background: var(--gm-hover);
+  color: var(--gm-fg);
 }
 
 .gm-workspace-all:disabled {
-  opacity: 0.5;
+  opacity: 0.4;
   cursor: default;
 }
 
@@ -3985,11 +4495,15 @@ body.gm-resizing-h {
 .gm-workspace-dir {
   display: flex;
   align-items: center;
+  height: 28px;
+  margin: 1px 6px;
   padding: 5px 10px;
-  font-size: var(--gm-text-sm);
+  border-radius: var(--gm-small-radius);
+  font-size: var(--gm-text-label);
   color: var(--gm-fg);
   cursor: pointer;
   user-select: none;
+  transition: background-color var(--gm-dur-fast) ease-out;
 }
 
 .gm-workspace-dir:hover {
@@ -4014,6 +4528,8 @@ body.gm-resizing-h {
 
 .gm-workspace-file {
   position: relative;
+  margin: 1px 6px;
+  border-radius: var(--gm-small-radius);
 }
 
 .gm-workspace-file:hover {
@@ -4022,20 +4538,25 @@ body.gm-resizing-h {
 
 .gm-workspace-file[aria-selected="true"] {
   background: var(--gm-selection);
+  box-shadow: inset 2px 0 0 var(--gm-primary);
 }
 
 .gm-workspace-file-action {
   margin-left: 6px;
-  padding: 0 4px;
-  background: none;
+  height: 20px;
+  padding: 0 6px;
+  background: var(--gm-surface-2);
   border: 0;
-  border-radius: var(--gm-control-radius);
+  border-radius: var(--gm-small-radius);
+  box-shadow: var(--gm-edge);
   color: var(--gm-muted);
-  font-family: var(--gm-font);
-  font-size: var(--gm-text-xs);
-  line-height: 1.4;
+  font-family: var(--gm-mono);
+  font-size: var(--gm-text-2xs);
+  font-weight: 600;
+  line-height: 1;
   cursor: pointer;
   visibility: hidden;
+  transition: background-color var(--gm-dur-fast) ease-out, color var(--gm-dur-fast) ease-out;
 }
 
 .gm-workspace-file-action:hover:not(:disabled) {
@@ -4058,12 +4579,62 @@ body.gm-resizing-h {
   color: var(--gm-primary-text);
   font-size: var(--gm-text-sm);
   line-height: 1;
+  margin-left: 4px;
 }
 
 .gm-workspace-empty {
   padding: 16px;
   color: var(--gm-muted);
   text-align: center;
+}
+
+/* 工作区整体干净：隐藏空分区与表单，改为居中的干净态 */
+.gm-workspace--clean .gm-workspace-lists,
+.gm-workspace--clean .gm-workspace-form-host {
+  display: none;
+}
+
+.gm-workspace-clean {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 32px;
+  text-align: center;
+}
+
+.gm-workspace-clean[hidden] {
+  display: none;
+}
+
+.gm-workspace-clean-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 2px;
+  border-radius: 999px;
+  background: var(--gm-accent-tint);
+  color: var(--gm-primary-text);
+}
+
+.gm-workspace-clean-icon svg {
+  width: 22px;
+  height: 22px;
+}
+
+.gm-workspace-clean-title {
+  color: var(--gm-fg);
+  font-size: var(--gm-text-base);
+  font-weight: 600;
+}
+
+.gm-workspace-clean-body {
+  color: var(--gm-muted);
+  font-size: var(--gm-text-xs);
 }
 
 .gm-workspace-refresh-error {
@@ -4191,24 +4762,25 @@ body.gm-resizing-h {
   cursor: default;
 }
 
-/* 提交表单 */
+/* 提交表单：底部固定编辑区，输入下沉、主操作明确 */
 .gm-workspace-form-host {
   flex-shrink: 0;
   border-top: 1px solid var(--gm-hairline);
-  padding: 8px 10px;
+  padding: 10px 12px 12px;
+  background: var(--gm-panel-bg);
 }
 
 .gm-commit-form {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 7px;
 }
 
 .gm-commit-form input[type="text"],
 .gm-commit-form textarea {
   width: 100%;
   box-sizing: border-box;
-  padding: 6px 8px;
+  padding: 6px 10px;
   border: none;
   border-radius: var(--gm-control-radius);
   background: var(--gm-field-bg);
@@ -4216,15 +4788,17 @@ body.gm-resizing-h {
   color: var(--gm-fg);
   font-family: var(--gm-font);
   font-size: var(--gm-text-sm);
+  transition: box-shadow var(--gm-dur-fast) ease-out, background-color var(--gm-dur-fast) ease-out;
 }
 
 .gm-commit-form input[type="text"] {
   height: 32px;
+  font-weight: 500;
 }
 
 .gm-commit-form textarea {
   min-height: 64px;
-  line-height: 1.5;
+  line-height: 1.55;
   resize: vertical;
 }
 
@@ -4236,44 +4810,52 @@ body.gm-resizing-h {
 
 .gm-commit-form input[type="text"]:focus,
 .gm-commit-form textarea:focus {
-  box-shadow: var(--gm-field-shadow), inset 0 0 0 0.5px var(--gm-focus);
+  background: var(--gm-bg);
+  box-shadow: inset 0 0 0 1px var(--gm-focus), var(--gm-focus-ring);
 }
 
 .gm-commit-actions {
   display: flex;
   gap: 8px;
   justify-content: flex-end;
+  margin-top: 2px;
 }
 
 /* 提交按钮：比预览工具栏按钮更大更明确；主操作「提交并推送」用主色填充 */
 .gm-commit-actions .gm-commit-btn {
   height: 30px;
   padding: 0 12px;
+  border: none;
   border-radius: var(--gm-control-radius);
+  font-family: var(--gm-font);
   font-size: var(--gm-text-label);
   font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--gm-dur-fast) ease-out, box-shadow var(--gm-dur-fast) ease-out,
+    color var(--gm-dur-fast) ease-out;
 }
 
 .gm-commit-actions .gm-commit-btn:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: default;
   pointer-events: none;
 }
 
 .gm-commit-actions [data-action="commit"] {
   background: var(--gm-elevated);
-  color: var(--gm-fg);
-  box-shadow: var(--gm-raised-shadow);
+  color: var(--gm-elevated-fg);
+  box-shadow: var(--gm-edge), var(--gm-lit-line), var(--gm-raised-lift);
 }
 
 .gm-commit-actions [data-action="commit"]:hover:not(:disabled) {
-  background: var(--gm-hover);
+  background-image: linear-gradient(var(--gm-hover), var(--gm-hover));
   color: var(--gm-fg);
 }
 
 .gm-commit-actions [data-action="commit-push"] {
   background: var(--gm-primary);
   color: var(--gm-primary-fg);
+  box-shadow: inset 0 1px 0 0 rgb(255 255 255 / 0.16);
 }
 
 .gm-commit-actions [data-action="commit-push"]:hover:not(:disabled) {
@@ -4285,8 +4867,14 @@ body.gm-resizing-h {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: var(--gm-text-xs);
+  font-size: var(--gm-text-2xs);
   color: var(--gm-muted);
+  cursor: pointer;
+}
+
+.gm-commit-amend input[type="checkbox"] {
+  accent-color: var(--gm-primary);
+  margin: 0;
 }
 
 .gm-commit-amend-warning {

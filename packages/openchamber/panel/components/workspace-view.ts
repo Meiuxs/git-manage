@@ -9,6 +9,7 @@
  */
 
 import { html } from '../html';
+import { getIcon } from '../icons';
 import { getState, setState } from '../state';
 import type {
   FileDiff,
@@ -46,6 +47,8 @@ export interface WorkspaceViewOptions {
   toast: (kind: 'error' | 'info', message: string) => void;
   /** 提交成功后的历史刷新 */
   onCommitted: () => Promise<void>;
+  /** 工作区整体干净状态变化（用于收起右栏差异预览，只保留一处居中提示） */
+  onCleanChange?: (clean: boolean) => void;
 }
 
 /** 句柄 */
@@ -128,6 +131,8 @@ export function createWorkspaceView(
   let failureCount = 0;
   let pollTimer: number | null = null;
   let focusTimer: number | null = null;
+  /** 上一次通知给外层的干净状态（初始为非干净，避免构造期回调外层尚未初始化的 setView） */
+  let lastClean = false;
 
   const formHost = html`<div class="gm-workspace-form-host"></div>`;
   const refreshError = html`
@@ -141,8 +146,15 @@ export function createWorkspaceView(
   const listsHost = html`<div class="gm-workspace-lists"></div>`;
   listsHost.append(unstagedHost, stagedHost);
 
+  const cleanState = html`
+    <div class="gm-workspace-clean" hidden>
+      <span class="gm-workspace-clean-icon" aria-hidden="true">${getIcon('checkCircle')}</span>
+      <div class="gm-workspace-clean-title">${t('workspace.cleanTitle')}</div>
+      <div class="gm-workspace-clean-body">${t('workspace.cleanBody')}</div>
+    </div>
+  `;
   const root = html`<div class="gm-workspace"></div>`;
-  root.append(refreshError, listsHost, formHost);
+  root.append(refreshError, listsHost, cleanState, formHost);
   center.appendChild(root);
 
   refreshError.querySelector('[data-action="retry"]')?.addEventListener('click', () => {
@@ -194,6 +206,15 @@ export function createWorkspaceView(
     // 空分区只占自然高度，非空分区在空间不足时才有最小可视高度并可内部滚动
     unstagedHost.classList.toggle('gm-workspace-section--empty', unstaged.length === 0);
     stagedHost.classList.toggle('gm-workspace-section--empty', staged.length === 0);
+    // 整体干净：隐藏空分区与提交表单，换成居中的干净态指引
+    root.classList.toggle('gm-workspace--clean', workspaceClean);
+    // 干净态铺满整个工作区：去掉中栏与已收起右栏之间的分隔线
+    center.classList.toggle('gm-workspace-pane--clean', workspaceClean);
+    cleanState.hidden = !workspaceClean;
+    if (workspaceClean !== lastClean) {
+      lastClean = workspaceClean;
+      options.onCleanChange?.(workspaceClean);
+    }
 
     unstagedList.update({
       entries: unstaged,

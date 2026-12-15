@@ -497,6 +497,9 @@ async function render(): Promise<void> {
     `;
     detailPanel.appendChild(workspacePreview);
 
+    // 工作区是否整体干净：干净时收起右侧差异预览与拖动条，只保留中栏一处居中提示
+    let workspaceClean = false;
+
     const workspaceComp = createWorkspaceView(workspacePanel, workspacePreview, {
       service,
       directory: getDir(),
@@ -513,18 +516,25 @@ async function render(): Promise<void> {
         void host.toast({ kind, message }).catch(() => {});
       },
       onCommitted: async () => { await loadData(); },
+      onCleanChange: (clean) => {
+        workspaceClean = clean;
+        if (getState().view === 'workspace') setView('workspace');
+      },
     });
     disposables.push(workspaceComp);
 
     /** 在历史视图与工作区之间切换（互斥显示，组件常驻避免丢失滚动与选中） */
     const setView = (view: 'history' | 'workspace'): void => {
       setState(s => { s.view = view; });
+      const cleanWorkspace = view === 'workspace' && workspaceClean;
       commitListPanel.hidden = view !== 'history';
       workspacePanel.hidden = view !== 'workspace';
       detailTabs.hidden = view !== 'history';
       fileDiffPanel.hidden = view !== 'history' || activeDetailTab !== 'changes';
       commitDetailPanel.hidden = view !== 'history' || activeDetailTab !== 'details';
-      workspacePreview.hidden = view !== 'workspace';
+      workspacePreview.hidden = view !== 'workspace' || cleanWorkspace;
+      detailPanel.hidden = cleanWorkspace;
+      detailResizer.hidden = cleanWorkspace;
       workspaceComp.setActive(view === 'workspace');
     };
 

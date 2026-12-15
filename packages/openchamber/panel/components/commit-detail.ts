@@ -1,8 +1,12 @@
 /**
- * 提交详情组件 - IntelliJ 风格
+ * 提交详情组件
+ *
+ * 右侧检查器「提交详情」页签的内容：元信息（哈希 / 作者 / 日期）与提交信息。
+ * 页签本身已经给出标题，面板内不再重复渲染「提交详情」字样。
  */
 
 import { html } from '../html';
+import { getIcon } from '../icons';
 import { t, getLang } from '../i18n';
 import { getState, subscribeFields, CommitInfo } from '../state';
 import { ServiceClient } from '../service';
@@ -41,13 +45,6 @@ export function createCommitDetailPanel(
 
     const state = getState();
 
-    // 标题
-    container.appendChild(html`
-      <div class="gm-detail-title">
-        ${t('detail.title')}
-      </div>
-    `);
-
     // 内容
     const content = html`
       <div class="gm-detail-content"></div>
@@ -56,7 +53,8 @@ export function createCommitDetailPanel(
     if (!state.commitDetail) {
       content.innerHTML = `
         <div class="gm-detail-empty">
-          <span>${t('commit.noSelection')}</span>
+          <span class="gm-detail-empty-icon" aria-hidden="true">${getIcon('history').value}</span>
+          <span class="gm-detail-empty-title">${t('commit.noSelection')}</span>
           <span class="gm-detail-empty-hint">${t('commit.noSelectionHint')}</span>
         </div>`;
     } else {
@@ -73,8 +71,8 @@ export function createCommitDetailPanel(
     });
   };
 
-  const renderCommitDetail = (container: HTMLElement, commit: CommitInfo) => {
-    container.innerHTML = '';
+  const renderCommitDetail = (content: HTMLElement, commit: CommitInfo) => {
+    content.innerHTML = '';
 
     const fields = [
       { label: t('detail.hash'), value: commit.hash, mono: true },
@@ -86,7 +84,7 @@ export function createCommitDetailPanel(
       <div class="gm-detail-field">
         <div class="gm-detail-label">${fields[0].label}</div>
         <div class="gm-detail-value gm-detail-value-mono">
-          <span class="gm-detail-hash">${fields[0].value}</span>
+          <span class="gm-detail-hash" title="${commit.hash}">${fields[0].value}</span>
           <button type="button" class="gm-detail-copy" data-copy="hash"
             title="${t('detail.copy')}">${t('detail.copy')}</button>
         </div>
@@ -95,18 +93,30 @@ export function createCommitDetailPanel(
     hashField.querySelector('[data-copy="hash"]')?.addEventListener('click', (event) => {
       void copyText(commit.hash, event.currentTarget as HTMLElement);
     });
-    container.appendChild(hashField);
+    content.appendChild(hashField);
 
-    for (const field of fields.slice(1)) {
-      container.appendChild(html`
-        <div class="gm-detail-field">
-          <div class="gm-detail-label">${field.label}</div>
-          <div class="${field.mono ? 'gm-detail-value gm-detail-value-mono' : 'gm-detail-value'}">${field.value}</div>
+    // 作者：首字母头像 + 姓名 / 邮箱分色显示，邮箱沿用等宽体
+    const avatarInitial = commit.authorName.trim().charAt(0).toUpperCase() || '?';
+    const authorField = html`
+      <div class="gm-detail-field">
+        <div class="gm-detail-label">${fields[1].label}</div>
+        <div class="gm-detail-value gm-detail-author">
+          <span class="gm-detail-avatar" aria-hidden="true">${avatarInitial}</span>
+          <span class="gm-detail-author-text">${commit.authorName}</span><span class="gm-detail-author-email"> &lt;${commit.authorEmail}&gt;</span>
         </div>
-      `);
-    }
+      </div>
+    `;
+    content.appendChild(authorField);
 
-    // 提交消息
+    const dateField = html`
+      <div class="gm-detail-field">
+        <div class="gm-detail-label">${fields[2].label}</div>
+        <div class="gm-detail-value">${fields[2].value}</div>
+      </div>
+    `;
+    content.appendChild(dateField);
+
+    // 提交信息：主体内容，独立成块
     const messageBlock = html`
       <div class="gm-detail-message-block">
         <div class="gm-detail-message-head">
@@ -119,7 +129,7 @@ export function createCommitDetailPanel(
     messageBlock.querySelector('[data-copy="message"]')?.addEventListener('click', (event) => {
       void copyText(commit.message, event.currentTarget as HTMLElement);
     });
-    container.appendChild(messageBlock);
+    content.appendChild(messageBlock);
   };
 
   const dispose = () => {

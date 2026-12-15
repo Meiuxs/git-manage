@@ -6,6 +6,7 @@
  */
 
 import { html } from '../html';
+import { getIcon } from '../icons';
 import { getState, subscribeFields } from '../state';
 import { t } from '../i18n';
 
@@ -41,11 +42,13 @@ export function createViewNav(
       <div class="gm-view-nav" role="tablist">
         <button type="button" class="gm-view-nav-item${state.view === 'workspace' ? ' gm-view-nav-active' : ''}"
           role="tab" aria-selected="${state.view === 'workspace' ? 'true' : 'false'}" data-view="workspace">
+          <span class="gm-view-nav-icon" aria-hidden="true">${getIcon('changes')}</span>
           <span class="gm-view-nav-label">${t('workspace.localChanges')}</span>
           <span class="gm-view-nav-badge" data-badge>${count}</span>
         </button>
         <button type="button" class="gm-view-nav-item${state.view === 'history' ? ' gm-view-nav-active' : ''}"
           role="tab" aria-selected="${state.view === 'history' ? 'true' : 'false'}" data-view="history">
+          <span class="gm-view-nav-icon" aria-hidden="true">${getIcon('history')}</span>
           <span class="gm-view-nav-label">${t('workspace.allCommits')}</span>
         </button>
       </div>

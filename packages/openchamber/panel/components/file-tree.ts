@@ -188,8 +188,12 @@ function renderNode(
       >
         <span class="gm-file-diff-status ${statusClass}">${statusLabel}</span>
         <span class="gm-file-diff-path">${node.name}</span>
-        <span class="gm-file-diff-additions">+${node.diff.additions}</span>
-        <span class="gm-file-diff-deletions">-${node.diff.deletions}</span>
+        ${node.diff.additions > 0
+          ? html`<span class="gm-file-diff-additions">+${node.diff.additions}</span>`
+          : ''}
+        ${node.diff.deletions > 0
+          ? html`<span class="gm-file-diff-deletions">-${node.diff.deletions}</span>`
+          : ''}
       </div>
     `;
 
@@ -227,8 +231,8 @@ function renderNode(
       </svg>
       <span class="gm-file-tree-name">${node.name}</span>
       <span class="gm-file-tree-stats" aria-hidden="true">
-        <span class="gm-file-diff-additions">+${node.additions}</span>
-        <span class="gm-file-diff-deletions">-${node.deletions}</span>
+        ${node.additions > 0 ? html`<span class="gm-file-diff-additions">+${node.additions}</span>` : ''}
+        ${node.deletions > 0 ? html`<span class="gm-file-diff-deletions">-${node.deletions}</span>` : ''}
       </span>
     </div>
   `;
