@@ -515,6 +515,40 @@ describe('file-context-menu', () => {
       const history = document.getElementById('git-file-history-dialog');
       expect(history).toBeTruthy();
       expect(history!.textContent).toContain('feat: 演示');
+      expect(history!.querySelector('.gm-history-rev')?.textContent).toBe(COMMIT.slice(0, 7));
+      expect(history!.querySelector('.gm-history-count')?.textContent).toBe('1 条提交');
+      expect(history!.querySelector('.gm-history-author')?.textContent).toBe('测试者');
+      expect(history!.querySelector('.gm-history-date')?.getAttribute('title')).toBeTruthy();
+    });
+
+    it('文件历史：复制按钮复制完整哈希并给出反馈', async () => {
+      showWithContext(service);
+
+      findMenuItem(getMenu(), '此处为止的历史')!.click();
+      await flush();
+
+      const copyButton = document.querySelector('.gm-history-copy') as HTMLButtonElement;
+      expect(copyButton).toBeTruthy();
+      expect(copyButton.getAttribute('aria-label')).toContain('复制提交哈希');
+      copyButton.click();
+      await flush();
+
+      expect(host.writeClipboard).toHaveBeenCalledWith(COMMIT);
+      expect(host.toast).toHaveBeenCalledWith(expect.objectContaining({ kind: 'success', message: '已复制到剪贴板' }));
+      expect(copyButton.classList.contains('is-copied')).toBe(true);
+    });
+
+    it('文件历史：无提交时显示带说明的空态', async () => {
+      vi.mocked(service.getFileHistory).mockResolvedValueOnce([]);
+      showWithContext(service);
+
+      findMenuItem(getMenu(), '此处为止的历史')!.click();
+      await flush();
+
+      const history = document.getElementById('git-file-history-dialog')!;
+      expect(history.querySelector('.gm-file-diff-empty-mark')).toBeTruthy();
+      expect(history.textContent).toContain('暂无历史');
+      expect(history.textContent).toContain('截至该版本，还没有提交修改过这个文件');
     });
   });
 

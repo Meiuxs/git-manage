@@ -12,6 +12,7 @@ import { html } from '../html';
 import { t, getLang } from '../i18n';
 import type { CommitInfo } from '../state';
 import { host } from '../host';
+import { getIcon } from '../icons';
 import { detectLanguage, highlightLines, languageLabel, type LanguageId } from '../syntax';
 import { showOperationError } from './errors';
 import { isTopmostOverlay } from './overlay-stack';
@@ -259,10 +260,12 @@ export function showFileHistoryDialog(options: FileHistoryDialogOptions): void {
     <div id="${HISTORY_DIALOG_ID}" class="gm-textview-overlay">
       <div class="gm-textview-dialog gm-history-dialog" role="dialog" aria-modal="true"
         aria-label="${t('file.historyTitle')}">
-        <div class="gm-textview-toolbar">
+        <div class="gm-textview-toolbar gm-history-toolbar">
           <span class="gm-textview-title">${t('file.historyTitle')}</span>
-          <span class="gm-textview-subtitle" title="${options.path}">${options.path} @ ${options.revision.slice(0, 7)}</span>
+          <span class="gm-history-rev" title="${t('file.revisionLabel')}: ${options.revision}">${options.revision.slice(0, 7)}</span>
+          <span class="gm-textview-subtitle gm-history-path" title="${options.path}">${options.path}</span>
           <span class="gm-textview-spacer"></span>
+          <span class="gm-history-count">${t('file.historyCount', { n: options.commits.length })}</span>
           <button type="button" class="gm-filediff-close" data-action="close"
             aria-label="${t('sidebar.close')}" title="${t('sidebar.close')}">×</button>
         </div>
@@ -291,7 +294,12 @@ export function showFileHistoryDialog(options: FileHistoryDialogOptions): void {
 
   const list = overlay.querySelector('.gm-history-list') as HTMLElement;
   if (options.commits.length === 0) {
-    list.innerHTML = `<div class="gm-file-diff-empty">${t('file.historyEmpty')}</div>`;
+    list.innerHTML = `
+      <div class="gm-file-diff-empty">
+        <span class="gm-file-diff-empty-mark" aria-hidden="true">${getIcon('history').value}</span>
+        <span>${t('file.historyEmpty')}</span>
+        <span class="gm-file-diff-empty-hint">${t('file.historyEmptyHint')}</span>
+      </div>`;
   } else {
     for (const commit of options.commits) {
       const row = document.createElement('div');
@@ -301,22 +309,60 @@ export function showFileHistoryDialog(options: FileHistoryDialogOptions): void {
       const hash = document.createElement('span');
       hash.className = 'gm-history-hash';
       hash.textContent = commit.shortHash;
+      hash.title = commit.hash;
 
       const message = document.createElement('span');
       message.className = 'gm-history-message';
       message.textContent = commit.message;
       message.title = commit.message;
 
-      const meta = document.createElement('span');
-      meta.className = 'gm-history-meta';
-      meta.textContent = `${commit.authorName} · ${formatDate(commit.date)}`;
+      const author = document.createElement('span');
+      author.className = 'gm-history-author';
+      author.textContent = commit.authorName;
+      author.title = commit.authorEmail
+        ? `${commit.authorName} <${commit.authorEmail}>`
+        : commit.authorName;
 
-      row.append(hash, message, meta);
+      const date = document.createElement('span');
+      date.className = 'gm-history-date';
+      date.textContent = formatDateShort(commit.date);
+      date.title = formatDate(commit.date);
+
+      const copy = document.createElement('button');
+      copy.type = 'button';
+      copy.className = 'gm-history-copy';
+      copy.innerHTML = getIcon('copy').value;
+      copy.setAttribute('aria-label', `${t('commit.copyRevision')}: ${commit.shortHash}`);
+      copy.title = `${t('commit.copyRevision')}: ${commit.shortHash}`;
+      copy.addEventListener('click', () => { void copyCommitHash(commit.hash, copy); });
+
+      row.append(hash, message, author, date, copy);
       list.appendChild(row);
     }
   }
 
   document.body.appendChild(overlay);
+}
+
+/**
+ * 复制提交完整哈希，按钮短暂切换为对勾反馈
+ * @param hash 完整提交哈希
+ * @param button 触发的复制按钮
+ */
+async function copyCommitHash(hash: string, button: HTMLButtonElement): Promise<void> {
+  try {
+    await host.writeClipboard(hash);
+    void host.toast({ kind: 'success', message: t('commit.copied') }).catch(() => {});
+    button.classList.add('is-copied');
+    button.innerHTML = getIcon('checkCircle').value;
+    window.setTimeout(() => {
+      if (!button.isConnected) return;
+      button.classList.remove('is-copied');
+      button.innerHTML = getIcon('copy').value;
+    }, 1200);
+  } catch (error) {
+    showOperationError(error, 'commit.copyFailed', '[file-dialogs]', 'copy_file_history_hash_error');
+  }
 }
 
 /**
@@ -327,4 +373,14 @@ export function showFileHistoryDialog(options: FileHistoryDialogOptions): void {
 function formatDate(date: string): string {
   const parsed = new Date(date);
   return Number.isNaN(parsed.getTime()) ? date : parsed.toLocaleString(getLang());
+}
+
+/**
+ * 格式化列表中的紧凑日期（完整时间放在 title 中）
+ * @param date ISO 时间字符串
+ * @returns 本地化日期（不含时间）
+ */
+function formatDateShort(date: string): string {
+  const parsed = new Date(date);
+  return Number.isNaN(parsed.getTime()) ? date : parsed.toLocaleDateString(getLang());
 }

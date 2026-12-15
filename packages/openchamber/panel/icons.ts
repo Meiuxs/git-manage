@@ -162,6 +162,10 @@ export const ICONS: Record<string, Icon> = {
   checkCircle: {
     svg: `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.4"/><path d="M5.2 8.2L7.1 10.1L10.8 6.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   },
+  // 复制（双层圆角方框）
+  copy: {
+    svg: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.3"/><path d="M10.5 3.5V3.2C10.5 2.53726 9.96274 2 9.3 2H3.2C2.53726 2 2 2.53726 2 3.2V9.3C2 9.96274 2.53726 10.5 3.2 10.5H3.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>`,
+  },
   // 本地更改（文档 + 改动行）
   changes: {
     svg: `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M4.5 2.5H9.5L12.5 5.5V12.5C12.5 13.0523 12.0523 13.5 11.5 13.5H4.5C3.94772 13.5 3.5 13.0523 3.5 12.5V3.5C3.5 2.94772 3.94772 2.5 4.5 2.5Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9.5 2.5V5.5H12.5" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M6 8.5H10M6 11H8.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>`,
