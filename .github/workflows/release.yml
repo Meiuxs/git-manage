@@ -109,6 +109,38 @@ jobs:
           git commit -q -m "chore: 发布构建产物 ${GITHUB_SHA::7}"
           git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" release
 
+      # Release 说明从 CHANGELOG.md 对应版本段落提取，避免只生成 "Full Changelog" 一条链接
+      - name: 生成 Release 说明
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          VERSION="$VERSION" node -e '
+            const fs = require("fs");
+            const version = process.env.VERSION;
+            const changelog = fs.readFileSync("CHANGELOG.md", "utf8");
+            const heading = `## [${version}]`;
+            const start = changelog.indexOf(heading);
+            if (start < 0) {
+              console.error(`CHANGELOG.md 中找不到版本 ${version} 的条目`);
+              process.exit(1);
+            }
+            const rest = changelog.slice(start);
+            const next = rest.slice(heading.length).search(/\n## \[/);
+            const section = (next < 0 ? rest : rest.slice(0, heading.length + next)).trim();
+            const body = section.slice(section.indexOf("\n") + 1).trim();
+            if (!body) {
+              console.error(`CHANGELOG.md 中版本 ${version} 的条目为空`);
+              process.exit(1);
+            }
+            fs.writeFileSync("release-notes.md", `${body}\n`);
+          '
+          PREV_TAG=$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+          if [ -n "$PREV_TAG" ]; then
+            printf '\n**Full Changelog**: https://github.com/%s/compare/%s...%s\n' \
+              "$GITHUB_REPOSITORY" "$PREV_TAG" "$GITHUB_REF_NAME" >> release-notes.md
+          fi
+
       - name: 附加到 Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v3
@@ -116,4 +148,5 @@ jobs:
           files: |
             packages/openchamber/release/*.zip
             packages/vscode/*.vsix
-          generate_release_notes: true
+          body_path: release-notes.md
+          generate_release_notes: false
