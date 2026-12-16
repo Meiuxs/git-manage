@@ -9,7 +9,7 @@
 import { html } from '../html';
 import { t } from '../i18n';
 import type { FileDiff, WorkspaceEntryRef } from '../state';
-import { renderDiffLines, type DiffLayout } from './diff-lines';
+import { renderDiffLines, syncSplitScroll, type DiffLayout } from './diff-lines';
 import {
   createDiffLayoutToggle,
   defaultDiffLayout,
@@ -256,6 +256,7 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
         if (contentEl) {
           contentEl.scrollTop = scrollTop;
           contentEl.scrollLeft = scrollLeft;
+          syncSplitScroll(contentEl);
         }
       });
       layoutToggleHandle = layoutToggle;
@@ -270,6 +271,7 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
       wrap.addEventListener('click', () => {
         wrapLines = !wrapLines;
         contentEl?.classList.toggle('gm-wrap-lines', wrapLines);
+        if (contentEl) syncSplitScroll(contentEl);
         wrapButton?.setAttribute('aria-pressed', wrapLines ? 'true' : 'false');
       });
       wrapButton = wrap instanceof HTMLButtonElement ? wrap : null;
@@ -305,6 +307,7 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
     if (contentEl) {
       contentEl.scrollTop = scrollTop;
       contentEl.scrollLeft = scrollLeft;
+      syncSplitScroll(contentEl);
     }
   };
 
@@ -330,6 +333,7 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
       if (contentEl && sameSelection(previousSelection, state.selection)) {
         contentEl.scrollTop = scrollTop;
         contentEl.scrollLeft = scrollLeft;
+        syncSplitScroll(contentEl);
       }
       // 首次拿到真实内容时，容器可能刚变成可见：按当前宽度校正一次默认布局
       if (container.clientWidth > 0) onContainerResize();

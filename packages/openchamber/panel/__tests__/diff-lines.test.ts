@@ -6,6 +6,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import {
   buildSplitRows,
   renderDiffLines,
+  syncSplitScroll,
   type SplitDiffRow,
 } from '../components/diff-lines';
 import type { DiffLine } from '../state';
@@ -85,6 +86,8 @@ describe('renderDiffLines（并排）', () => {
       { type: 'add', content: 'new', newLine: 2 },
     ]);
 
+    const stage = target.querySelector('.gm-split-stage');
+    expect(stage).not.toBeNull();
     const rows = Array.from(target.querySelectorAll('.gm-split-row')) as HTMLElement[];
     expect(rows).toHaveLength(2);
 
@@ -271,6 +274,31 @@ describe('并排列宽', () => {
     expect(cell(row, 'content-left').textContent).toContain('old');
     expect(cell(row, 'content-right').textContent).toContain('xxxx');
     expect(target.querySelectorAll('.gm-split-head-side')).toHaveLength(2);
+  });
+
+  it('并排代码内容包在可横向平移的内层容器中，不改变两栏等分网格', () => {
+    const target = render([
+      { type: 'delete', content: 'old content', oldLine: 1 },
+      { type: 'add', content: 'new content', newLine: 1 },
+    ]);
+
+    const inner = target.querySelector('.gm-split-content-right .gm-split-code-inner');
+    expect(inner?.textContent).toBe('new content');
+    expect(target.style.getPropertyValue('--gm-split-scroll-x')).toBe('');
+  });
+
+  it('滚动并排容器时把横向偏移写入 CSS 变量', () => {
+    const target = render([{ type: 'add', content: 'x'.repeat(120), newLine: 1 }]);
+    target.scrollLeft = 96;
+    target.dispatchEvent(new Event('scroll'));
+
+    expect(target.style.getPropertyValue('--gm-split-scroll-x')).toBe('96px');
+  });
+
+  it('syncSplitScroll 在没有横向偏移时写入 0px', () => {
+    const target = document.createElement('div');
+    syncSplitScroll(target);
+    expect(target.style.getPropertyValue('--gm-split-scroll-x')).toBe('0px');
   });
 
   it('统一视图与重新渲染时清除并排最长行变量', () => {

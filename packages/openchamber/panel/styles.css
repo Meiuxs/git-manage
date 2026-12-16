@@ -1789,47 +1789,70 @@ body.gm-resizing-v {
  * 不折行时长行不省略，由差异区横向滚动查看（见下方 .gm-file-diff-content 规则）。
  */
 .gm-split-diff {
+  font-family: var(--gm-mono);
+  font-size: var(--gm-text-xs);
+  line-height: 1.55;
+}
+
+/*
+ * 网格舞台使用 sticky left:0：外层内容区横向滚动时，两栏宽度与位置保持不动，
+ * 只通过 --gm-split-scroll-x 平移代码文本（见下方 .gm-split-code-inner）。
+ */
+.gm-split-stage {
+  position: sticky;
+  left: 0;
   display: grid;
   grid-template-columns: 44px minmax(0, 1fr) 44px minmax(0, 1fr);
   width: 100%;
   align-content: start;
   align-items: stretch;
   min-width: 100%;
-  font-family: var(--gm-mono);
-  font-size: var(--gm-text-xs);
-  line-height: 1.55;
 }
 
 /* 纯新增 / 纯删除：另一侧没有内容，单侧铺满宽度 */
-.gm-split-diff-single {
+.gm-split-diff-single .gm-split-stage {
   grid-template-columns: 44px minmax(0, 1fr);
 }
 
 /*
- * 不折行（默认）：两侧等宽取「容器一半」与「最长行宽」的较大值，
- * 行内容完整展示；超出视口的宽度由 .gm-file-diff-content 的横向滚动到达。
+ * 不折行（默认）：左右两栏始终等分容器宽度，长行不省略；
+ * 超出栏宽的部分通过内容区横向滚动查看，滚动只平移代码文本（见 .gm-split-code-inner），
+ * 行号、前缀、行底色与表头保持不动。::after 仅用于撑出可滚动宽度，
  * 容器自身保持 100% 宽，否则 scrollWidth == clientWidth 没有可滚动区间。
  */
 .gm-file-diff-content:not(.gm-wrap-lines).gm-split-diff {
-  --gm-split-code-min: max(calc(50% - 44px), calc(var(--gm-split-longest-line, 0ch) + 32px));
-  grid-template-columns:
-    44px minmax(var(--gm-split-code-min), 1fr)
-    44px minmax(var(--gm-split-code-min), 1fr);
+  position: relative;
+  --gm-split-code-width: calc(var(--gm-split-longest-line, 0ch) + 32px);
+  --gm-split-code-base: calc(50% - 44px);
 }
 
 .gm-file-diff-content:not(.gm-wrap-lines).gm-split-diff-single {
-  --gm-split-code-min: max(calc(100% - 44px), calc(var(--gm-split-longest-line, 0ch) + 32px));
-  grid-template-columns: 44px minmax(var(--gm-split-code-min), 1fr);
+  --gm-split-code-base: calc(100% - 44px);
 }
 
-.gm-file-diff-content:not(.gm-wrap-lines) .gm-split-content {
-  overflow: visible;
+.gm-file-diff-content.gm-split-diff::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 1px;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.gm-file-diff-content:not(.gm-wrap-lines).gm-split-diff::after {
+  width: calc(100% + max(0px, calc(var(--gm-split-code-width) - var(--gm-split-code-base))));
 }
 
 .gm-file-diff-content:not(.gm-wrap-lines) .gm-split-code {
-  flex: 0 0 auto;
-  overflow: visible;
   text-overflow: clip;
+}
+
+.gm-file-diff-content:not(.gm-wrap-lines) .gm-split-code-inner {
+  display: block;
+  width: max-content;
+  transform: translateX(calc(-1 * var(--gm-split-scroll-x, 0px)));
 }
 
 .gm-split-diff-single .gm-split-num-right {
@@ -2443,12 +2466,10 @@ body.gm-resizing-v {
   display: block;
 }
 
-/* 并排布局时展开区使用四列网格（覆盖上面的 block） */
+/* 并排布局时展开区仍为块级容器，四列网格由内部 .gm-split-stage 承担 */
 .gm-compare-file-content-active.gm-split-diff {
-  display: grid;
+  display: block;
   font-size: var(--gm-text-xs);
-  /* 覆盖 .gm-split-diff 的 min-width: 100%：展开区有 14px 左缩进，
-     否则会撑出父容器导致详情区出现水平滚动条 */
   min-width: 0;
 }
 

@@ -15,7 +15,7 @@ import { ServiceClient } from '../service';
 import { showFileContextMenu } from './file-context-menu';
 import { showFileDiffWindow } from './file-diff-window';
 import { t } from '../i18n';
-import { renderDiffLines, type DiffLayout } from './diff-lines';
+import { renderDiffLines, syncSplitScroll, type DiffLayout } from './diff-lines';
 import {
   createDiffLayoutToggle,
   defaultDiffLayout,
@@ -162,6 +162,7 @@ export function createFileDiffPanel(
         renderDiffLines(diffContent, diff.lines, { layout: diffLayout });
         diffContent.scrollTop = scrollTop;
         diffContent.scrollLeft = scrollLeft;
+        syncSplitScroll(diffContent);
       }
     });
     layoutToggleHandle = layoutToggle;
@@ -192,6 +193,7 @@ export function createFileDiffPanel(
       event.stopPropagation();
       wrapLines = !wrapLines;
       diffContent.classList.toggle('gm-wrap-lines', wrapLines);
+      syncSplitScroll(diffContent);
       title.querySelector('[data-action="wrap"]')?.setAttribute('aria-pressed', wrapLines ? 'true' : 'false');
       console.debug(JSON.stringify({ prefix: '[file-diff]', event: 'wrap_toggle', wrapLines }));
     });
@@ -224,6 +226,7 @@ export function createFileDiffPanel(
     }
     content.scrollTop = scrollTop;
     content.scrollLeft = scrollLeft;
+    syncSplitScroll(content);
   };
 
   /** 打开文件右键菜单（传入当前提交上下文与内联选中回调） */

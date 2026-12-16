@@ -247,12 +247,16 @@ function createSplitContent(
 
   const code = document.createElement('span');
   code.className = 'gm-split-code';
+  // 内层负责横向平移；外层固定宽度并裁切，避免长行滑动时盖住行前缀
+  const codeInner = document.createElement('span');
+  codeInner.className = 'gm-split-code-inner';
   appendHighlighted(
-    code,
+    codeInner,
     line.content,
     counterpart?.content,
     line.type === 'add' ? 'gm-split-word-add' : 'gm-split-word-delete',
   );
+  code.appendChild(codeInner);
   el.appendChild(code);
   return el;
 }
@@ -421,23 +425,21 @@ function renderUnifiedLines(target: HTMLElement, lines: DiffLine[]): void {
  * 另一侧没有任何变更行时，保留空白的原始/修改后栏只会浪费一半宽度，
  * 这里只渲染实际有内容的一侧并铺满整个区域。
  *
- * @param target 目标容器
+ * @param stage 并排网格舞台
  * @param lines 差异行
  * @param side 保留的一侧
  */
-function renderSingleSideSplit(target: HTMLElement, lines: DiffLine[], side: 'left' | 'right'): void {
-  target.classList.add('gm-split-diff', 'gm-split-diff-single');
-
+function renderSingleSideSplit(stage: HTMLElement, lines: DiffLine[], side: 'left' | 'right'): void {
   const head = document.createElement('div');
   head.className = 'gm-split-head';
   const label = document.createElement('span');
   label.className = `gm-split-head-side gm-split-head-single gm-split-head-${side}`;
   label.textContent = t(side === 'left' ? 'file.oldVersion' : 'file.newVersion');
   head.appendChild(label);
-  target.appendChild(head);
+  stage.appendChild(head);
 
   renderCollapsed(
-    target,
+    stage,
     lines,
     line => line.type === 'context',
     (line) => {
@@ -487,8 +489,8 @@ function isWideCodePoint(code: number): boolean {
 /**
  * 估算一行文本在等宽字体中的显示列数
  *
- * 用于给并排差异的列宽提供最小宽度：不折行时由内容区横向滚动查看长行，
- * 避免按 DOM 实测带来的异步布局与挂载时机问题。
+ * 用于计算并排差异横向滚动所需的最大内容宽度：不折行时两栏保持等分，
+ * 长行由内容区横向滚动平移查看，避免按 DOM 实测带来的异步布局问题。
  *
  * @param content 行文本
  * @returns 显示列数（ch）
@@ -507,7 +509,7 @@ function lineDisplayColumns(content: string): number {
 }
 
 /**
- * 并排视图把所有差异行交给 CSS 变量，供列宽取「一半容器」与「最长行」的较大值
+ * 并排视图把最长行宽度交给 CSS 变量，供横向滚动范围计算
  * @param target 并排容器
  * @param lines 差异行
  */
@@ -520,6 +522,28 @@ function applySplitLongestLine(target: HTMLElement, lines: DiffLine[]): void {
 }
 
 /**
+ * 把并排差异的横向滚动偏移同步到 CSS 变量
+ *
+ * 行号、前缀与行底色保持不动，只平移代码文本，左右两栏始终同屏可见。
+ * @param target 差异内容容器
+ */
+export function syncSplitScroll(target: HTMLElement): void {
+  target.style.setProperty('--gm-split-scroll-x', `${Math.max(0, target.scrollLeft)}px`);
+}
+
+/** 已绑定滚动监听的差异容器（重复渲染不重复绑定） */
+const splitScrollBound = new WeakSet<HTMLElement>();
+
+/** 确保容器滚动时同步横向偏移（仅并排布局需要） */
+function ensureSplitScrollSync(target: HTMLElement): void {
+  if (splitScrollBound.has(target)) return;
+  splitScrollBound.add(target);
+  target.addEventListener('scroll', () => {
+    if (target.classList.contains('gm-split-diff')) syncSplitScroll(target);
+  });
+}
+
+/**
  * 渲染并排视图
  * @param target 目标容器
  * @param lines 差异行
@@ -528,20 +552,27 @@ function renderSplitLines(target: HTMLElement, lines: DiffLine[]): void {
   target.classList.add('gm-split-diff');
   applySplitLongestLine(target, lines);
 
+  // 网格放在 sticky 舞台里：横向滚动时两栏保持贴在视口内，只平移代码文本
+  const stage = document.createElement('div');
+  stage.className = 'gm-split-stage';
+  target.appendChild(stage);
+
   const hasDeletions = lines.some(line => line.type === 'delete');
   const hasAdditions = lines.some(line => line.type === 'add');
   if (!hasDeletions && hasAdditions) {
-    renderSingleSideSplit(target, lines, 'right');
+    target.classList.add('gm-split-diff-single');
+    renderSingleSideSplit(stage, lines, 'right');
     return;
   }
   if (!hasAdditions && hasDeletions) {
-    renderSingleSideSplit(target, lines, 'left');
+    target.classList.add('gm-split-diff-single');
+    renderSingleSideSplit(stage, lines, 'left');
     return;
   }
 
-  target.appendChild(createSplitHead());
+  stage.appendChild(createSplitHead());
   renderCollapsed(
-    target,
+    stage,
     buildSplitRows(lines),
     row => row.kind === 'context',
     row => createSplitRow(row),
@@ -579,6 +610,8 @@ export function renderDiffLines(
   target.innerHTML = '';
   target.classList.remove('gm-split-diff', 'gm-split-diff-single');
   target.style.removeProperty('--gm-split-longest-line');
+  target.style.removeProperty('--gm-split-scroll-x');
+  ensureSplitScrollSync(target);
   if (lines.length === 0) return;
 
   if (options.layout === 'split') {

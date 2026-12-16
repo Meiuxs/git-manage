@@ -441,10 +441,12 @@ describe('file-diff', () => {
       expect(gap).not.toBeNull();
       expect(gap.textContent).toContain('14');
 
-      const before = content.children.length;
+      const stage = content.querySelector('.gm-split-stage') as HTMLElement;
+      expect(stage).not.toBeNull();
+      const before = stage.children.length;
       gap.click();
       expect(content.querySelector('.gm-diff-gap')).toBeNull();
-      expect(content.children.length).toBe(before - 1 + 14);
+      expect(stage.children.length).toBe(before - 1 + 14);
     });
 
     it('文件列表支持 ↑/↓/Home/End 键盘选择并同步预览', () => {
