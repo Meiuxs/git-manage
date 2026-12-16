@@ -463,12 +463,70 @@ function renderSingleSideSplit(target: HTMLElement, lines: DiffLine[], side: 'le
 }
 
 /**
+ * 判断码点是否为等宽字体下占两列的全角字符（CJK、全角标点、emoji 等）
+ * @param code Unicode 码点
+ * @returns 是否占两列
+ */
+function isWideCodePoint(code: number): boolean {
+  return code >= 0x1100 && (
+    code <= 0x115f
+    || code === 0x2329
+    || code === 0x232a
+    || (code >= 0x2e80 && code <= 0xa4cf && code !== 0x303f)
+    || (code >= 0xac00 && code <= 0xd7a3)
+    || (code >= 0xf900 && code <= 0xfaff)
+    || (code >= 0xfe10 && code <= 0xfe19)
+    || (code >= 0xfe30 && code <= 0xfe6f)
+    || (code >= 0xff00 && code <= 0xff60)
+    || (code >= 0xffe0 && code <= 0xffe6)
+    || (code >= 0x1f300 && code <= 0x1faff)
+    || (code >= 0x20000 && code <= 0x3fffd)
+  );
+}
+
+/**
+ * 估算一行文本在等宽字体中的显示列数
+ *
+ * 用于给并排差异的列宽提供最小宽度：不折行时由内容区横向滚动查看长行，
+ * 避免按 DOM 实测带来的异步布局与挂载时机问题。
+ *
+ * @param content 行文本
+ * @returns 显示列数（ch）
+ */
+function lineDisplayColumns(content: string): number {
+  let column = 0;
+  for (const char of content) {
+    if (char === '\t') {
+      column += 8 - (column % 8);
+      continue;
+    }
+    const code = char.codePointAt(0) ?? 0;
+    column += isWideCodePoint(code) ? 2 : 1;
+  }
+  return column;
+}
+
+/**
+ * 并排视图把所有差异行交给 CSS 变量，供列宽取「一半容器」与「最长行」的较大值
+ * @param target 并排容器
+ * @param lines 差异行
+ */
+function applySplitLongestLine(target: HTMLElement, lines: DiffLine[]): void {
+  let longest = 0;
+  for (const line of lines) {
+    longest = Math.max(longest, lineDisplayColumns(line.content));
+  }
+  target.style.setProperty('--gm-split-longest-line', `${longest}ch`);
+}
+
+/**
  * 渲染并排视图
  * @param target 目标容器
  * @param lines 差异行
  */
 function renderSplitLines(target: HTMLElement, lines: DiffLine[]): void {
   target.classList.add('gm-split-diff');
+  applySplitLongestLine(target, lines);
 
   const hasDeletions = lines.some(line => line.type === 'delete');
   const hasAdditions = lines.some(line => line.type === 'add');
@@ -520,6 +578,7 @@ export function renderDiffLines(
 ): void {
   target.innerHTML = '';
   target.classList.remove('gm-split-diff', 'gm-split-diff-single');
+  target.style.removeProperty('--gm-split-longest-line');
   if (lines.length === 0) return;
 
   if (options.layout === 'split') {
