@@ -231,18 +231,34 @@ describe('renderDiffLines（统一视图）', () => {
 });
 
 describe('并排列宽', () => {
-  it('并排视图固定等分两栏，不再写入内联列宽变量', async () => {
+  it('并排视图写入最长行显示列数，供不折行时横向滚动撑开列宽', () => {
     const target = render([
       { type: 'delete', content: 'short', oldLine: 1 },
       { type: 'add', content: 'a much longer new line', newLine: 1 },
     ]);
 
-    await Promise.resolve();
-    await Promise.resolve();
-
     expect(target.classList.contains('gm-split-diff')).toBe(true);
+    expect(target.style.getPropertyValue('--gm-split-longest-line')).toBe('22ch');
+    // 不再写入已废弃的左右列宽变量
     expect(target.style.getPropertyValue('--gm-split-col-left')).toBe('');
     expect(target.style.getPropertyValue('--gm-split-col-right')).toBe('');
+  });
+
+  it('最长行宽度按等宽列估算：中文/emoji 占两列，制表符按 8 列制表位', () => {
+    const target = render([
+      { type: 'add', content: '中文😀', newLine: 1 },
+      { type: 'add', content: 'a\tb', newLine: 2 },
+    ]);
+
+    // '中文😀' = 2 + 2 + 2 = 6 列；'a\tb' 的制表符补到第 8 列后加 b = 9 列
+    expect(target.style.getPropertyValue('--gm-split-longest-line')).toBe('9ch');
+  });
+
+  it('单侧并排同样写入最长行显示列数', () => {
+    const target = render([{ type: 'add', content: 'x'.repeat(120), newLine: 1 }]);
+
+    expect(target.classList.contains('gm-split-diff-single')).toBe(true);
+    expect(target.style.getPropertyValue('--gm-split-longest-line')).toBe('120ch');
   });
 
   it('一侧超长行不会让另一侧在 DOM 中缺失', () => {
@@ -257,12 +273,14 @@ describe('并排列宽', () => {
     expect(target.querySelectorAll('.gm-split-head-side')).toHaveLength(2);
   });
 
-  it('统一视图不设置并排列宽变量', async () => {
-    const target = render([{ type: 'add', content: 'x', newLine: 1 }], 'unified');
+  it('统一视图与重新渲染时清除并排最长行变量', () => {
+    const target = render([{ type: 'add', content: 'x'.repeat(80), newLine: 1 }]);
+    expect(target.style.getPropertyValue('--gm-split-longest-line')).toBe('80ch');
 
-    await Promise.resolve();
+    renderDiffLines(target, [{ type: 'add', content: 'short', newLine: 1 }], { layout: 'unified' });
+    expect(target.style.getPropertyValue('--gm-split-longest-line')).toBe('');
 
-    expect(target.style.getPropertyValue('--gm-split-col-left')).toBe('');
-    expect(target.style.getPropertyValue('--gm-split-col-right')).toBe('');
+    const unified = render([{ type: 'add', content: 'x'.repeat(80), newLine: 1 }], 'unified');
+    expect(unified.style.getPropertyValue('--gm-split-longest-line')).toBe('');
   });
 });

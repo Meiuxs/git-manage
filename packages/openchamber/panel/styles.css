@@ -1785,8 +1785,8 @@ body.gm-resizing-v {
 /**
  * 四列网格：左行号 / 旧内容 / 右行号 / 新内容。
  * 行使用 display: contents 参与网格，单元格天然按行对齐。
- * 左右两栏始终固定等分容器宽度：长行在栏内省略，不会再把另一栏挤出视口；
- * 开启「自动换行」后长行在各自栏内折行。
+ * 折行模式下左右两栏固定等分容器宽度，长行在各自栏内折行；
+ * 不折行时长行不省略，由差异区横向滚动查看（见下方 .gm-file-diff-content 规则）。
  */
 .gm-split-diff {
   display: grid;
@@ -1803,6 +1803,33 @@ body.gm-resizing-v {
 /* 纯新增 / 纯删除：另一侧没有内容，单侧铺满宽度 */
 .gm-split-diff-single {
   grid-template-columns: 44px minmax(0, 1fr);
+}
+
+/*
+ * 不折行（默认）：两侧等宽取「容器一半」与「最长行宽」的较大值，
+ * 行内容完整展示；超出视口的宽度由 .gm-file-diff-content 的横向滚动到达。
+ * 容器自身保持 100% 宽，否则 scrollWidth == clientWidth 没有可滚动区间。
+ */
+.gm-file-diff-content:not(.gm-wrap-lines).gm-split-diff {
+  --gm-split-code-min: max(calc(50% - 44px), calc(var(--gm-split-longest-line, 0ch) + 32px));
+  grid-template-columns:
+    44px minmax(var(--gm-split-code-min), 1fr)
+    44px minmax(var(--gm-split-code-min), 1fr);
+}
+
+.gm-file-diff-content:not(.gm-wrap-lines).gm-split-diff-single {
+  --gm-split-code-min: max(calc(100% - 44px), calc(var(--gm-split-longest-line, 0ch) + 32px));
+  grid-template-columns: 44px minmax(var(--gm-split-code-min), 1fr);
+}
+
+.gm-file-diff-content:not(.gm-wrap-lines) .gm-split-content {
+  overflow: visible;
+}
+
+.gm-file-diff-content:not(.gm-wrap-lines) .gm-split-code {
+  flex: 0 0 auto;
+  overflow: visible;
+  text-overflow: clip;
 }
 
 .gm-split-diff-single .gm-split-num-right {
@@ -4396,8 +4423,9 @@ body.gm-resizing-v {
 }
 
 .gm-filediff-dialog {
-  width: min(1400px, 94vw);
-  height: min(900px, 90vh);
+  /* 大窗口层：尽量贴近视口边缘，给并排差异留足宽度 */
+  width: min(1920px, 96vw);
+  height: min(1180px, 94vh);
   display: flex;
   flex-direction: column;
   overflow: hidden;
