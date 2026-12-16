@@ -4,8 +4,40 @@
  * 所有 git 操作都经 core 执行（core 已有完整测试覆盖），插件只负责界面与交互。
  */
 
+import * as path from 'node:path';
+import { realpathSync } from 'node:fs';
 import * as vscode from 'vscode';
 import { isRepository, getRepositoryRoot } from '@git-manage/core';
+
+/**
+ * 规范化路径用于跨平台等值比较
+ * Windows 下路径分隔符与大小写差异（git 返回正斜杠，VS Code 返回反斜杠）不应触发误判
+ * @param input 路径
+ * @returns 规范化后的比较键
+ */
+function canonicalPathForCompare(input: string): string {
+  let resolved = input;
+  try {
+    resolved = realpathSync.native(input);
+  } catch {
+    resolved = path.resolve(input);
+  }
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+/**
+ * 判断两个仓库根目录是否指向同一位置（处理分隔符、大小写与符号链接）
+ * @param a 路径 A
+ * @param b 路径 B
+ * @returns 是否相同
+ */
+export function sameRepositoryPath(
+  a: string | null | undefined,
+  b: string | null | undefined,
+): boolean {
+  if (!a || !b) return !a && !b;
+  return canonicalPathForCompare(a) === canonicalPathForCompare(b);
+}
 
 /**
  * 取当前工作区的仓库根目录

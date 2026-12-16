@@ -23,6 +23,9 @@ const PANEL_TITLE = 'Git Manager for VS Code';
 /** 当前绑定的仓库根目录，供 provider 读取 */
 let currentRoot: string | null = null;
 
+/** webview 尚未解析时暂存的定位提交哈希 */
+let pendingFocusHash: string | null = null;
+
 /** 面板本地存储，由扩展激活时注入 */
 let store: WebviewStore = {
   getFavorites: () => [],
@@ -74,8 +77,10 @@ export class GitPanelView implements vscode.WebviewViewProvider {
     this.ready = true;
     info('panel', 'resolve_view');
 
+    const initialHash = pendingFocusHash;
+    pendingFocusHash = null;
     webviewView.webview.options = { enableScripts: true };
-    webviewView.webview.html = buildHtml();
+    webviewView.webview.html = buildHtml(initialHash ?? undefined);
 
     webviewView.webview.onDidReceiveMessage(
       (message: WebviewRequest) => { void this.onMessage(message); },
@@ -97,6 +102,19 @@ export class GitPanelView implements vscode.WebviewViewProvider {
     // 视图尚未显示时无需推送，显示时会自行加载
     if (!this.view.visible) return;
     void this.view.webview.postMessage({ type: 'event', name: 'repositoryChanged', payload: root });
+  }
+
+  /**
+   * 请求 webview 定位到指定提交
+   * @param commitHash 提交哈希
+   */
+  focusCommit(commitHash: string): void {
+    if (!commitHash) return;
+    if (!this.ready || !this.view) {
+      pendingFocusHash = commitHash;
+      return;
+    }
+    void this.view.webview.postMessage({ type: 'event', name: 'focusCommit', payload: commitHash });
   }
 
   /**
@@ -143,15 +161,23 @@ export async function focusPanel(commitHash?: string): Promise<void> {
   try {
     // 先让面板区显示该视图，再聚焦
     await vscode.commands.executeCommand('gitManager.panelView.focus');
-    const view = GitPanelView.instance;
-    if (view && commitHash) {
-      await vscode.commands.executeCommand('gitManager.focusCommit', commitHash);
-    }
+    if (commitHash) focusCommitInPanel(commitHash);
   } catch (err) {
     void vscode.window.showErrorMessage(
       `无法打开 Git Manager for VS Code 面板：${err instanceof Error ? err.message : String(err)}`,
     );
   }
+}
+
+/**
+ * 请求面板定位到指定提交（视图尚未解析时暂存，解析后通过初始哈希注入）
+ * @param commitHash 提交哈希
+ */
+export function focusCommitInPanel(commitHash: string): void {
+  if (!commitHash) return;
+  const view = GitPanelView.instance;
+  if (view) view.focusCommit(commitHash);
+  else pendingFocusHash = commitHash;
 }
 
 /**
@@ -161,7 +187,12 @@ export async function focusPanel(commitHash?: string): Promise<void> {
  */
 function buildHtml(initialHash?: string): string {
   const nonce = createNonce();
-  const initial = JSON.stringify(initialHash ?? null);
+  const initial = JSON.stringify(initialHash ?? null)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(new RegExp(String.fromCharCode(0x2028), 'g'), '\\u2028')
+    .replace(new RegExp(String.fromCharCode(0x2029), 'g'), '\\u2029')
   // 图标以 JSON 注入，避免在脚本里重复拼接 SVG 字符串
   const iconsJson = JSON.stringify(PANEL_ICONS).replace(/</g, '\\u003c');
   // 内容安全策略：脚本仅允许带 nonce 的内联脚本

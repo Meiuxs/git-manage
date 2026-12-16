@@ -9,8 +9,8 @@
 import * as vscode from 'vscode';
 import { BranchesProvider } from './views/branches-view';
 import { CommitsProvider } from './views/commits-view';
-import { requireRepository, resolveRepository } from './repository';
-import { GitPanelView, setPanelRoot, setPanelStore, focusPanel } from './webview/panel';
+import { requireRepository, resolveRepository, sameRepositoryPath } from './repository';
+import { GitPanelView, setPanelRoot, setPanelStore, focusPanel, focusCommitInPanel } from './webview/panel';
 import { handleRequest as handlePanelRequest } from './webview/handler';
 import { initLogger, info, warn, getLogChannel } from './logger';
 import { ensureGitAvailable } from './git-locator';
@@ -24,6 +24,9 @@ import {
 
 /** 当前仓库根目录缓存，随工作区变化失效 */
 let currentRoot: string | null = null;
+
+/** 当前激活编辑器所在工作区文件夹（用于过滤同一文件夹内的标签切换） */
+let activeFolderPath: string | null = null;
 
 /**
  * 插件激活
@@ -103,13 +106,19 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
     commitsView,
   );
 
-  /** 刷新两个视图（保留提交列表的分支筛选） */
+  /** 刷新两个视图（同一仓库内保留提交列表的分支筛选，根目录变化时重置） */
   const refresh = async (): Promise<void> => {
+    const previousRoot = currentRoot;
     currentRoot = await resolveRepository();
     info('extension', 'refresh', { root: currentRoot });
     setPanelRoot(currentRoot);
     branchesProvider.refresh();
-    commitsProvider.refresh();
+    if (!sameRepositoryPath(previousRoot, currentRoot)) {
+      commitsProvider.setBranch(undefined);
+      commitsView.description = undefined;
+    } else {
+      commitsProvider.refresh();
+    }
   };
 
   context.subscriptions.push(
@@ -138,18 +147,46 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
       await focusPanel(typeof commitHash === 'string' ? commitHash : undefined);
     }),
     // 供焦点命令转发的提交定位请求
-    vscode.commands.registerCommand('gitManager.focusCommit', async (commitHash?: unknown) => {
-      void commitHash;
+    vscode.commands.registerCommand('gitManager.focusCommit', (commitHash?: unknown) => {
+      if (typeof commitHash === 'string' && commitHash) focusCommitInPanel(commitHash);
     }),
   );
 
-  // 工作区切换或文件变化时刷新，保证视图与仓库状态一致
+  // 记录激活时的活动文件夹，避免启动后首次编辑器事件造成无谓刷新
+  const activeEditor = vscode.window.activeTextEditor;
+  if (activeEditor) {
+    const folder = vscode.workspace.getWorkspaceFolder(activeEditor.document.uri);
+    if (folder) activeFolderPath = folder.uri.fsPath;
+  }
+
+  // 工作区切换或活动编辑器切换仓库时刷新，保证视图与仓库状态一致
+  let activeEditorSeq = 0;
   context.subscriptions.push(
-    vscode.workspace.onDidChangeWorkspaceFolders(() => { void refresh(); }),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => {
+      activeFolderPath = null;
+      void refresh();
+    }),
     vscode.window.onDidChangeActiveTextEditor((editor) => {
       if (!editor) return;
       const folder = vscode.workspace.getWorkspaceFolder(editor.document.uri);
-      if (folder && folder.uri.fsPath !== currentRoot) void refresh();
+      if (!folder) return;
+      const folderPath = folder.uri.fsPath;
+      // 同一工作区文件夹内的标签切换无需重新解析仓库
+      if (activeFolderPath && sameRepositoryPath(folderPath, activeFolderPath)) return;
+      activeFolderPath = folderPath;
+      const seq = ++activeEditorSeq;
+      void (async () => {
+        const root = await resolveRepository();
+        if (seq !== activeEditorSeq) return;
+        // 规范化比较路径：Windows 下 git 返回正斜杠，fsPath 是反斜杠
+        if (sameRepositoryPath(root, currentRoot)) return;
+        currentRoot = root;
+        info('extension', 'active_editor_repository_changed', { root });
+        setPanelRoot(root);
+        branchesProvider.refresh();
+        commitsProvider.setBranch(undefined);
+        commitsView.description = undefined;
+      })();
     }),
   );
 
@@ -174,6 +211,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
 export function deactivate(): void {
   info('extension', 'deactivate');
   currentRoot = null;
+  activeFolderPath = null;
 }
 
 /**

@@ -11,6 +11,7 @@ import {
   clearGitCommandLogs,
   createBranch,
   deleteBranch,
+  deleteRemoteBranch,
   fetch,
   findMyBranches,
   getBranches,
@@ -91,6 +92,13 @@ export async function handleRequest(
 
     case 'deleteBranch':
       return deleteBranch(required(params.name, 'name'), { cwd }, params.force === true);
+
+    case 'deleteRemoteBranch':
+      return deleteRemoteBranch(
+        required(params.remote, 'remote'),
+        required(params.name, 'name'),
+        { cwd },
+      );
 
     case 'renameBranch':
       return renameBranch(
