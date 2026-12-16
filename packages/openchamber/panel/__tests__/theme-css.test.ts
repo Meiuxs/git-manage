@@ -75,10 +75,13 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
     expect(css).toMatch(/\.gm-workspace-file\[aria-selected="true"\]\s+\.gm-workspace-file-action/);
   });
 
-  it('差异大窗口放大至接近视口，并排长行不折行时由内容区横向滚动', () => {
+  it('差异大窗口放大至接近视口，并排长行不折行时保持两栏等分并横向滚动代码', () => {
     expect(css).toMatch(/\.gm-filediff-dialog\s*\{[^}]*width:\s*min\(1920px,\s*96vw\)/);
     expect(css).toMatch(/\.gm-filediff-dialog\s*\{[^}]*height:\s*min\(1180px,\s*94vh\)/);
-    expect(css).toMatch(/\.gm-file-diff-content:not\(\.gm-wrap-lines\)\.gm-split-diff\s*\{[^}]*grid-template-columns/);
+    expect(css).toMatch(/\.gm-split-stage\s*\{[^}]*position:\s*sticky[^}]*left:\s*0/);
+    expect(css).toMatch(/\.gm-file-diff-content:not\(\.gm-wrap-lines\)\.gm-split-diff\s*\{[^}]*--gm-split-code-width/);
+    expect(css).toMatch(/\.gm-file-diff-content:not\(\.gm-wrap-lines\)\.gm-split-diff::after\s*\{[^}]*width:/);
+    expect(css).toMatch(/\.gm-file-diff-content:not\(\.gm-wrap-lines\) \.gm-split-code-inner\s*\{[^}]*transform:\s*translateX/);
   });
 
   it('空态与待命态：未选提交时隐藏文件差异标题与列表，空态图标统一主色着色', () => {

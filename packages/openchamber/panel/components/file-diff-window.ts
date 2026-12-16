@@ -10,7 +10,7 @@ import { html } from '../html';
 import type { FileDiff } from '../state';
 import type { ServiceClient } from '../service';
 import { t } from '../i18n';
-import { renderDiffLines, type DiffLayout } from './diff-lines';
+import { renderDiffLines, syncSplitScroll, type DiffLayout } from './diff-lines';
 import { createDiffLayoutToggle, defaultDiffLayout } from './diff-layout-toggle';
 import { createFileDiffRow } from './file-row';
 import { renderFileTree } from './file-tree';
@@ -237,6 +237,7 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
     renderDiffLines(contentEl, diff.lines, { layout: windowLayout });
     contentEl.scrollTop = scrollTop;
     contentEl.scrollLeft = scrollLeft;
+    syncSplitScroll(contentEl);
   };
 
   const renderPreview = (): void => {
@@ -349,6 +350,7 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
     const button = event.currentTarget as HTMLElement;
     button.setAttribute('aria-pressed', windowWrapLines ? 'true' : 'false');
     contentEl.classList.toggle('gm-wrap-lines', windowWrapLines);
+    syncSplitScroll(contentEl);
   });
 
   filterEl.addEventListener('input', () => {
