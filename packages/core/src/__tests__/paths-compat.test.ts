@@ -107,6 +107,17 @@ describe('文件名含空格/中文/引号', () => {
     expect(diff.lines.some((line) => line.type === 'add')).toBe(true);
   });
 
+  it('差异内容以 --/++ 开头时不应被当成文件头跳过', async () => {
+    writeFileSync(join(repo, 'dash.txt'), '-- old\nkeep\n');
+    git(['add', '--', 'dash.txt'], repo);
+    git(['commit', '-q', '-m', 'dash init'], repo);
+    writeFileSync(join(repo, 'dash.txt'), '++ new\nkeep\n');
+
+    const diff = await getFileDiff('dash.txt', { cwd: repo });
+    expect(diff.lines.some((line) => line.type === 'delete' && line.content === '-- old')).toBe(true);
+    expect(diff.lines.some((line) => line.type === 'add' && line.content === '++ new')).toBe(true);
+  });
+
   it('工作区/暂存区差异的文件名保持原样', async () => {
     writeFileSync(join(repo, SPACE_FILE), 'changed\n');
     writeFileSync(join(repo, CJK_FILE), 'changed\n');
@@ -218,5 +229,13 @@ describe('交互式 rebase 对抗用户 git 配置', () => {
     const subjects = git(['log', '--format=%s'], repo).trim().split('\n');
     expect(subjects).not.toContain('c2');
     expect(subjects.length).toBe(2);
+  });
+
+  it('drop 根提交应使用 rebase --root 并保留后续提交', async () => {
+    const root = git(['rev-list', '--max-parents=0', 'HEAD'], repo).trim();
+    await dropCommit(root, { cwd: repo });
+    const subjects = git(['log', '--format=%s'], repo).trim().split('\n');
+    expect(subjects).not.toContain('c1');
+    expect(subjects).toEqual(['c3', 'c2']);
   });
 });

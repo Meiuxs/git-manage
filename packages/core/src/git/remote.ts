@@ -19,12 +19,13 @@ export async function listRemotes(options: GitCommandOptions): Promise<Remote[]>
   for (const line of result.stdout.split('\n')) {
     if (!line.trim()) continue;
 
-    const parts = line.split(/\s+/);
-    if (parts.length < 2) continue;
+    // URL 可能是含空格的本地路径，不能按空白切分；只有末尾的 (fetch)/(push) 是固定格式
+    const matched = /^(\S+)\s+(.+?)\s+\((fetch|push)\)$/.exec(line);
+    if (!matched) continue;
 
-    const name = parts[0];
-    const url = parts[1];
-    const isPush = parts[2] === '(push)';
+    const name = matched[1]!;
+    const url = matched[2]!;
+    const isPush = matched[3] === 'push';
 
     if (!remoteMap.has(name)) {
       remoteMap.set(name, { name, url });
@@ -113,10 +114,10 @@ export async function getRemoteInfo(
   // 不再解析 `remote show` 的英文输出（"Fetch URL:"/"Push URL:"）：
   // 该输出随 LOCALE 本地化，zh_CN 环境下解析不到 URL。
   // `remote get-url` 自 git 2.7 起可用，2.20.1 已支持。
-  const urlResult = await gitExec(['remote', 'get-url', name], options);
+  const urlResult = await gitExecStrict(['remote', 'get-url', name], options);
   const url = urlResult.stdout.trim();
 
-  const pushResult = await gitExec(['remote', 'get-url', '--push', name], options);
+  const pushResult = await gitExecStrict(['remote', 'get-url', '--push', name], options);
   const pushUrl = pushResult.stdout.trim();
 
   return { url, pushUrl: pushUrl && pushUrl !== url ? pushUrl : undefined };
@@ -135,10 +136,13 @@ export async function fetch(
   branch?: string,
   prune: boolean = false
 ): Promise<void> {
-  const args = branch 
-    ? `fetch ${remote} ${branch}`
-    : `fetch ${remote}`;
-  await gitExecStrict(prune ? `${args} --prune` : args, options);
+  const args = [
+    'fetch',
+    ...(prune ? ['--prune'] : []),
+    remote,
+    ...(branch ? [branch] : []),
+  ];
+  await gitExecStrict(args, options);
 }
 
 /**
@@ -152,9 +156,7 @@ export async function pull(
   remote: string = 'origin',
   branch?: string
 ): Promise<void> {
-  const args = branch 
-    ? `pull ${remote} ${branch}`
-    : `pull ${remote}`;
+  const args = ['pull', remote, ...(branch ? [branch] : [])];
   await gitExecStrict(args, options);
 }
 
@@ -188,9 +190,7 @@ export async function forcePush(
   remote: string = 'origin',
   branch?: string
 ): Promise<void> {
-  const args = branch 
-    ? `push --force ${remote} ${branch}`
-    : `push --force ${remote}`;
+  const args = ['push', '--force', remote, ...(branch ? [branch] : [])];
   await gitExecStrict(args, options);
 }
 

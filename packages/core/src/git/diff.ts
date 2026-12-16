@@ -34,34 +34,52 @@ function parseUnifiedDiff(diffOutput: string): DiffLine[] {
   const lines: DiffLine[] = [];
   let newLineNum = 0;
   let oldLineNum = 0;
+  let inHunk = false;
+  let oldRemaining = 0;
+  let newRemaining = 0;
 
   for (const line of diffOutput.split('\n')) {
     // 解析 hunk 头部
     if (line.startsWith('@@')) {
-      const match = line.match(/@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+      const match = line.match(/@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
       if (match) {
         oldLineNum = parseInt(match[1], 10) - 1;
-        newLineNum = parseInt(match[2], 10) - 1;
+        newLineNum = parseInt(match[3], 10) - 1;
+        oldRemaining = match[2] === undefined ? 1 : parseInt(match[2], 10);
+        newRemaining = match[4] === undefined ? 1 : parseInt(match[4], 10);
+        inHunk = oldRemaining > 0 || newRemaining > 0;
       }
       continue;
     }
 
-    // 跳过文件名信息
-    if (line.startsWith('diff --git') || line.startsWith('index ') || 
-        line.startsWith('---') || line.startsWith('+++')) {
-      continue;
-    }
+    // 文件头只在 hunk 外出现：hunk 内的 `---` / `+++` 是内容行
+    // （删除以 `--` 开头的行、新增以 `++` 开头的行），不能当文件头跳过
+    if (!inHunk) continue;
+
+    // `\ No newline at end of file` 不属于文件内容
+    if (line.startsWith('\\')) continue;
 
     if (line.startsWith('+')) {
       newLineNum++;
       lines.push(parseDiffLine(line, 'add', newLineNum, oldLineNum));
+      newRemaining -= 1;
     } else if (line.startsWith('-')) {
       oldLineNum++;
       lines.push(parseDiffLine(line, 'delete', newLineNum, oldLineNum));
-    } else if (line.startsWith(' ') || line === '') {
+      oldRemaining -= 1;
+    } else if (line.startsWith(' ')) {
       newLineNum++;
       oldLineNum++;
       lines.push(parseDiffLine(line, 'context', newLineNum, oldLineNum));
+      oldRemaining -= 1;
+      newRemaining -= 1;
+    } else {
+      // 空串来自输出末尾换行，不能构造出多余上下文行
+      continue;
+    }
+
+    if (oldRemaining <= 0 && newRemaining <= 0) {
+      inHunk = false;
     }
   }
 
@@ -209,7 +227,7 @@ async function getDiffFileStats(
   args: string[],
   options: GitCommandOptions
 ): Promise<NumstatEntry[]> {
-  const result = await gitExec([...args, '--numstat', '-z'], options);
+  const result = await gitExec([...args, '--numstat', '-z'], { ...options, rawOutput: true });
   return result.stdout ? parseNumstat(result.stdout) : [];
 }
 
@@ -230,7 +248,7 @@ async function diffFiles(
   options: GitCommandOptions
 ): Promise<FileDiff[]> {
   const [patch, stats] = await Promise.all([
-    gitExec(patchArgs, options),
+    gitExec(patchArgs, { ...options, rawOutput: true }),
     getDiffFileStats(statsArgs, options),
   ]);
 
@@ -246,7 +264,7 @@ async function diffFiles(
  */
 export async function getFileDiff(path: string, options: GitCommandOptions): Promise<FileDiff> {
   // 用数组传参：路径含空格时字符串形式会被 gitExec 按空白拆成多个 pathspec
-  const result = await gitExec(['diff', '--', path], options);
+  const result = await gitExec(['diff', '--', path], { ...options, rawOutput: true });
   return parseFilePatch(path, result.stdout);
 }
 
@@ -295,13 +313,13 @@ async function findStagedRenameSource(
  */
 export async function getStagedFileDiff(path: string, options: GitCommandOptions): Promise<FileDiff> {
   assertRepoRelativePath(path);
-  const result = await gitExec(['diff', '--cached', '--', path], options);
+  const result = await gitExec(['diff', '--cached', '--', path], { ...options, rawOutput: true });
   const diff = parseFilePatch(path, result.stdout);
   if (diff.status !== 'added') return diff;
   const oldPath = await findStagedRenameSource(path, options);
   if (!oldPath) return diff;
   // 旧路径来自 git status 输出（放在 `--` 之后），合法文件名可能以 `-` 开头，不再做相对路径校验
-  const renameResult = await gitExec(['diff', '--cached', '--', oldPath, path], options);
+  const renameResult = await gitExec(['diff', '--cached', '--', oldPath, path], { ...options, rawOutput: true });
   return parseFilePatch(path, renameResult.stdout);
 }
 
@@ -362,7 +380,7 @@ export async function getFileDiffAtCommit(
   commit: string = 'HEAD',
   options: GitCommandOptions
 ): Promise<FileDiff> {
-  const result = await gitExec(['diff', commit, '--', path], options);
+  const result = await gitExec(['diff', commit, '--', path], { ...options, rawOutput: true });
   return parseFilePatch(path, result.stdout);
 }
 
@@ -393,7 +411,7 @@ export async function getFileDiffBetween(
 
   if (!from) {
     if (!to) return { path, additions: 0, deletions: 0, lines: [] };
-    const result = await gitExec(['show', '--format=', to, '--', ...(oldPath ? [oldPath] : []), path], options);
+    const result = await gitExec(['show', '--format=', to, '--', ...(oldPath ? [oldPath] : []), path], { ...options, rawOutput: true });
     return parseFilePatch(path, result.stdout);
   }
 
@@ -403,7 +421,7 @@ export async function getFileDiffBetween(
   const args = to
     ? ['diff', from, to, '--', ...pathArgs]
     : ['diff', from, '--', ...pathArgs];
-  const result = await gitExec(args, options);
+  const result = await gitExec(args, { ...options, rawOutput: true });
   return parseFilePatch(path, result.stdout);
 }
 

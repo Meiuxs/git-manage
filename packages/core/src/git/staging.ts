@@ -11,21 +11,29 @@ import type { GitCommandOptions, FileChange, FileStatus, StatusResult } from './
  * @returns 文件状态
  */
 function parseFileStatus(indexStatus: string, worktreeStatus: string): FileStatus {
+  // 冲突必须最先判定：AA/DD/AU/UA/DU/UD 等组合同时含 A/D/U，
+  // 若先按新增/删除分支处理会被误判成普通增删
+  const unmerged =
+    indexStatus === 'U' ||
+    worktreeStatus === 'U' ||
+    (indexStatus === 'A' && worktreeStatus === 'A') ||
+    (indexStatus === 'D' && worktreeStatus === 'D');
+  if (unmerged) return 'conflicted';
+
   // 重命名或复制
-  if (indexStatus === 'R' || indexStatus === 'C') return 'renamed';
-  
+  if (indexStatus === 'R' || indexStatus === 'C' || worktreeStatus === 'R' || worktreeStatus === 'C') {
+    return 'renamed';
+  }
+
   // 已删除
   if (indexStatus === 'D' || worktreeStatus === 'D') return 'deleted';
-  
+
   // 新添加
   if (indexStatus === 'A' || worktreeStatus === '?') return 'added';
-  
+
   // 已修改
   if (indexStatus === 'M' || worktreeStatus === 'M') return 'modified';
-  
-  // 冲突
-  if (indexStatus === 'U' || worktreeStatus === 'U') return 'conflicted';
-  
+
   return 'modified';
 }
 
@@ -66,8 +74,13 @@ export async function getStatus(options: GitCommandOptions): Promise<StatusResul
     // 跳过空行
     if (!path) continue;
 
-    // 重命名/复制：`R  <新路径>` 之后紧跟一项 `<旧路径>`，跳过它避免被当成独立文件
-    if (indexStatus === 'R' || indexStatus === 'C') {
+    // 重命名/复制：`R  <新路径>` 之后紧跟一项 `<旧路径>`，读取后跳过它避免被当成独立文件
+    let oldPath: string | undefined;
+    if (
+      indexStatus === 'R' || indexStatus === 'C' ||
+      worktreeStatus === 'R' || worktreeStatus === 'C'
+    ) {
+      oldPath = entries[i + 1] || undefined;
       i += 1;
     }
 
@@ -81,6 +94,7 @@ export async function getStatus(options: GitCommandOptions): Promise<StatusResul
       path,
       status,
       staged,
+      ...(oldPath ? { oldPath } : {}),
     });
   }
 
@@ -102,6 +116,11 @@ async function getCurrentBranchName(options: GitCommandOptions): Promise<string>
   return resolveCurrentBranch(options);
 }
 
+/** 把路径转换为字面量 pathspec，避免 `[ ] * ?` 被 git 当成通配符 */
+function literalPathspecs(paths: string[]): string[] {
+  return paths.map((path) => `:(literal)${path}`);
+}
+
 /**
  * 暂存文件
  * @param paths - 文件路径列表
@@ -109,8 +128,8 @@ async function getCurrentBranchName(options: GitCommandOptions): Promise<string>
  */
 export async function add(paths: string[], options: GitCommandOptions): Promise<void> {
   if (paths.length === 0) return;
-  // 数组传参保留路径边界：含空格的路径不会被拆成多个 pathspec
-  await gitExecStrict(['add', '--', ...paths], options);
+  // 数组传参保留路径边界 + 字面量 pathspec：含空格/通配符的路径按原样匹配
+  await gitExecStrict(['add', '--', ...literalPathspecs(paths)], options);
 }
 
 /**
@@ -142,9 +161,9 @@ async function hasHead(options: GitCommandOptions): Promise<boolean> {
 export async function unstage(paths: string[], options: GitCommandOptions): Promise<void> {
   if (paths.length === 0) return;
   if (await hasHead(options)) {
-    await gitExecStrict(['reset', 'HEAD', '--', ...paths], options);
+    await gitExecStrict(['reset', 'HEAD', '--', ...literalPathspecs(paths)], options);
   } else {
-    await gitExecStrict(['rm', '--cached', '-r', '--', ...paths], options);
+    await gitExecStrict(['rm', '--cached', '-r', '--', ...literalPathspecs(paths)], options);
   }
 }
 
@@ -168,7 +187,7 @@ export async function unstageAll(options: GitCommandOptions): Promise<void> {
  * @param options - Git 命令选项
  */
 export async function discard(path: string, options: GitCommandOptions): Promise<void> {
-  await gitExecStrict(['checkout', '--', path], options);
+  await gitExecStrict(['checkout', '--', `:(literal)${path}`], options);
 }
 
 /**

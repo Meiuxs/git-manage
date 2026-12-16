@@ -61,10 +61,10 @@ export async function getLog(
     args.push(`--skip=${options.skip}`);
   }
   if (options.since) {
-    args.push(`--since="${options.since}"`);
+    args.push(`--since=${options.since}`);
   }
   if (options.until) {
-    args.push(`--until="${options.until}"`);
+    args.push(`--until=${options.until}`);
   }
   // 分支必须在 `--` 之前 push：`--` 之后的参数一律按路径处理
   if (options.branch) {
@@ -216,7 +216,7 @@ export async function getBlame(
 
   for (const raw of result.stdout.split('\n')) {
     // 头部形如 `<sha> <原始行号> <当前行号> [<重复行数>]`
-    const header = /^([0-9a-f]{40}) (\d+) (\d+)(?: \d+)?$/.exec(raw);
+    const header = /^([0-9a-f]{40,64}) (\d+) (\d+)(?: \d+)?$/.exec(raw);
     if (header) {
       current = {
         hash: header[1]!,
