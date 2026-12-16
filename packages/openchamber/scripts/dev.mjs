@@ -10,11 +10,19 @@
 
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const PKG_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = path.join(PKG_ROOT, 'dist');
+const requireFromPkg = createRequire(path.join(PKG_ROOT, 'package.json'));
+/** esbuild 的 JS 入口脚本，用 node 直接执行以兼容 Windows（.bin 下是无扩展名脚本） */
+const ESBUILD_BIN = path.join(
+  path.dirname(requireFromPkg.resolve('esbuild/package.json')),
+  'bin',
+  'esbuild',
+);
 
 /**
  * 打印带时间戳的日志
@@ -57,9 +65,8 @@ function watch(entry, outfile, extraArgs) {
     '--log-level=warning',
     ...extraArgs,
   ];
-  // 直接调用本地 esbuild 可执行文件：shell:false 下 npx 无法解析命令
-  const esbuildBin = path.join(PKG_ROOT, 'node_modules/.bin/esbuild');
-  const child = spawn(esbuildBin, args, { cwd: PKG_ROOT, stdio: 'inherit' });
+  // 用 node 执行 esbuild 的 JS 入口：跨平台且不依赖 shell 解析 .bin
+  const child = spawn(process.execPath, [ESBUILD_BIN, ...args], { cwd: PKG_ROOT, stdio: 'inherit' });
   child.on('error', (e) => {
     log(`启动 ${entry} 监听失败：${e.message}`);
   });

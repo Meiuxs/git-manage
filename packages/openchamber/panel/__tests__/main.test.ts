@@ -110,6 +110,7 @@ vi.mock('../components/dialogs', () => ({
   showCreateBranchDialog: vi.fn(),
   showConfirmDialog: vi.fn(),
   showAlertDialog: vi.fn(),
+  closeAllDialogs: vi.fn(),
 }));
 vi.mock('../components/settings-menu', () => ({ showSettingsMenu: vi.fn() }));
 vi.mock('../components/errors', () => ({ showOperationError: vi.fn() }));

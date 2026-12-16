@@ -68,6 +68,18 @@ export function bindMenuKeyboard({
       return;
     }
 
+    // 焦点在输入控件内时不要劫持 Home/End/方向键/空格/Enter
+    const target = event.target as HTMLElement | null;
+    const tagName = target?.tagName?.toLowerCase();
+    if (
+      tagName === 'input'
+      || tagName === 'textarea'
+      || tagName === 'select'
+      || target?.isContentEditable === true
+    ) {
+      return;
+    }
+
     const isDown = event.key === 'ArrowDown' || (event.ctrlKey && event.key.toLowerCase() === 'n');
     const isUp = event.key === 'ArrowUp' || (event.ctrlKey && event.key.toLowerCase() === 'p');
 

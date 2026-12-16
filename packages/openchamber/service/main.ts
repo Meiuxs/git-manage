@@ -52,6 +52,9 @@ import {
   rewordCommit,
   dropCommit,
   pushUpToCommit,
+  resetToCommit,
+  cherryPickCommit,
+  revertCommit,
   listWorktrees,
   addWorktree,
   removeWorktree,
@@ -85,6 +88,8 @@ const JOB_RETENTION_MS = 10 * 60 * 1000;
 const JOB_MAX_ENTRIES = 32;
 /** 批量仓库探测的目录上限，避免一次请求拉起过多 git 进程 */
 const MAX_CHECK_REPOS = 200;
+/** 单次请求体上限，防止异常请求耗尽内存 */
+const MAX_REQUEST_BODY_BYTES = 1024 * 1024;
 
 /** 后台任务状态 */
 interface JobRecord {
@@ -107,9 +112,16 @@ function pruneJobs(): void {
     }
   }
   while (jobs.size > JOB_MAX_ENTRIES) {
-    const oldest = jobs.keys().next().value;
-    if (oldest === undefined) break;
-    jobs.delete(oldest);
+    // 只淘汰已结束的旧任务：仍在运行的任务被删会导致面板轮询时误报 Job not found
+    let evicted = false;
+    for (const [id, job] of jobs) {
+      if (job.state !== "running") {
+        jobs.delete(id);
+        evicted = true;
+        break;
+      }
+    }
+    if (!evicted) break;
   }
 }
 
@@ -270,6 +282,11 @@ export async function handleRequest(request: Request): Promise<Response> {
     return new Response("ok", { status: 200 });
   }
 
+  const contentLength = Number(request.headers.get("Content-Length") ?? "");
+  if (Number.isFinite(contentLength) && contentLength > MAX_REQUEST_BODY_BYTES) {
+    return new Response("Payload Too Large", { status: 413 });
+  }
+
   try {
     const body = await request.json();
     const directory = body.directory as string;
@@ -391,16 +408,17 @@ export async function handleRequest(request: Request): Promise<Response> {
             return Response.json({ success: true, kind: "local", ...restore });
           }
 
-          // 2) 本地分支不存在：首段命中远程名则走远程删除，否则本地与远程均不存在
+          // 2) 本地分支不存在：按最长远程名前缀匹配远程分支，否则本地与远程均不存在
           if (!(await localBranchExists(branch, options))) {
-            const segments = branch.split("/");
-            const remoteName = segments[0];
-            const remotePath = segments.slice(1).join("/");
-            const remoteNames = (await listRemotes(options)).map((r) => r.name);
+            const remoteNames = (await listRemotes(options))
+              .map((r) => r.name)
+              .sort((a, b) => b.length - a.length);
+            const remoteName = remoteNames.find((name) => branch.startsWith(`${name}/`));
+            const remotePath = remoteName ? branch.slice(remoteName.length + 1) : "";
 
-            if (remotePath && remoteNames.includes(remoteName)) {
+            if (remoteName && remotePath) {
               // 删除前捕获远程分支 tip（<remote>/<name> 跟踪引用），失败保守不删
-              const tip = await getBranchTip(`${remoteName}/${remotePath}`, options);
+              const tip = await getBranchTip(branch, options);
               await deleteRemoteBranch(remoteName, remotePath, options);
               return Response.json({
                 success: true,
@@ -537,10 +555,7 @@ export async function handleRequest(request: Request): Promise<Response> {
         return Response.json({ success: true });
       }
       case "/git-cherry-pick": {
-        const { execFile } = await import("child_process");
-        const { promisify } = await import("util");
-        const execFileAsync = promisify(execFile);
-        await execFileAsync("git", ["cherry-pick", body.hash as string], { cwd: directory });
+        await cherryPickCommit(body.hash as string, { cwd: directory });
         return Response.json({ success: true });
       }
       case "/git-branch-diff": {
@@ -674,10 +689,18 @@ export async function handleRequest(request: Request): Promise<Response> {
         return Response.json({ jobId }, { status: 202 });
       }
       case "/git-push": {
-        const remote = typeof body.remote === "string" ? body.remote : undefined;
-        const branch = typeof body.branch === "string" ? body.branch : undefined;
+        const remote = typeof body.remote === "string" && body.remote ? body.remote : undefined;
+        const branch = typeof body.branch === "string" && body.branch ? body.branch : undefined;
+        const localBranch = typeof body.localBranch === "string" && body.localBranch ? body.localBranch : undefined;
         const setUpstream = body.setUpstream === true;
-        const jobId = startJob(() => push({ cwd: directory, timeout: LONG_OP_TIMEOUT_MS }, remote, branch, setUpstream));
+        if (remote) assertSafeRevision(remote);
+        if (branch) assertSafeRevision(branch);
+        if (localBranch) assertSafeRevision(localBranch);
+        // 本地分支名与远端目标分支名不同时用 refspec，避免 git push 按本地同名分支解析
+        const target = branch && localBranch && localBranch !== branch
+          ? `${localBranch}:${branch}`
+          : branch;
+        const jobId = startJob(() => push({ cwd: directory, timeout: LONG_OP_TIMEOUT_MS }, remote, target, setUpstream));
         return Response.json({ jobId }, { status: 202 });
       }
       case "/git-force-push": {
@@ -705,12 +728,8 @@ export async function handleRequest(request: Request): Promise<Response> {
         return Response.json({ jobId }, { status: 202 });
       }
       case "/git-reset": {
-        const { execFile } = await import("child_process");
-        const { promisify } = await import("util");
-        const execFileAsync = promisify(execFile);
-        const mode = body.mode as string;
-        const hash = body.hash as string;
-        await execFileAsync("git", ["reset", `--${mode}`, hash], { cwd: directory });
+        const mode = body.mode as "soft" | "mixed" | "hard";
+        await resetToCommit(body.hash as string, mode, { cwd: directory });
         return Response.json({ success: true });
       }
       case "/git-commit-edit-info": {
@@ -771,10 +790,7 @@ export async function handleRequest(request: Request): Promise<Response> {
         return Response.json({ success: true });
       }
       case "/git-revert": {
-        const { execFile } = await import("child_process");
-        const { promisify } = await import("util");
-        const execFileAsync = promisify(execFile);
-        await execFileAsync("git", ["revert", "--no-edit", body.hash as string], { cwd: directory });
+        await revertCommit(body.hash as string, { cwd: directory });
         return Response.json({ success: true });
       }
       case "/git-undo-commit": {
@@ -783,15 +799,8 @@ export async function handleRequest(request: Request): Promise<Response> {
         return Response.json({ success: true });
       }
       case "/git-is-repo": {
-        const { execFile } = await import("child_process");
-        const { promisify } = await import("util");
-        const execFileAsync = promisify(execFile);
-        try {
-          await execFileAsync("git", ["rev-parse", "--git-dir"], { cwd: directory });
-          return Response.json(true);
-        } catch {
-          return Response.json(false);
-        }
+        // 与 /git-check-repos 保持一致：bare 仓库没有工作树，不能作为面板仓库
+        return Response.json(await isRepository(directory));
       }
       case "/git-check-repos": {
         // 项目切换只展示可操作的工作树：bare 仓库没有工作区，不能进入面板
@@ -835,15 +844,32 @@ if (isMainModule) {
   });
 
   if (typeof Bun !== 'undefined') {
-    Bun.serve({ port: PORT, fetch: handleRequest });
+    // 仅监听回环地址，避免服务暴露到局域网；部分 Bun 类型声明未包含 hostname，用 Object.assign 绕过新鲜对象检查
+    Bun.serve(Object.assign({ hostname: '127.0.0.1', port: PORT, fetch: handleRequest }));
     console.log(`Service running on port ${PORT}`);
   } else {
     // Node 运行时：用 http 模块适配 handleRequest，便于脱离 Bun 做黑盒测试
     void import('node:http').then(({ createServer }) => {
       createServer((req, res) => {
         const chunks: Buffer[] = [];
-        req.on('data', (c: Buffer) => chunks.push(c));
+        let totalBytes = 0;
+        let tooLarge = false;
+        req.on('data', (c: Buffer) => {
+          if (tooLarge) return;
+          totalBytes += c.length;
+          if (totalBytes > MAX_REQUEST_BODY_BYTES) {
+            tooLarge = true;
+            chunks.length = 0;
+            if (!res.headersSent) {
+              res.writeHead(413);
+              res.end('Payload Too Large');
+            }
+            return;
+          }
+          chunks.push(c);
+        });
         req.on('end', () => {
+          if (tooLarge) return;
           const body = Buffer.concat(chunks);
           const url = `http://127.0.0.1:${PORT}${req.url ?? '/'}`;
           const request = new Request(url, {
@@ -859,7 +885,7 @@ if (isMainModule) {
             res.end('internal error');
           });
         });
-      }).listen(PORT);
+      }).listen(PORT, '127.0.0.1');
       console.log(`Service running on port ${PORT} (node)`);
     });
   }

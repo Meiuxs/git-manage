@@ -22,7 +22,9 @@ export type DeleteTargetsResult =
   /** 未选中任何分支 */
   | { kind: 'none' }
   /** 选中项含当前分支，整体不可删除 */
-  | { kind: 'current' };
+  | { kind: 'current' }
+  /** 选中项含远程分支：远程分支需通过删除跟踪/远程流程显式确认，不参与批量本地删除 */
+  | { kind: 'remote' };
 
 /**
  * 解析删除目标
@@ -46,6 +48,7 @@ export function resolveDeleteTargets(
   if (targets.length === 0) return { kind: 'none' };
   // 当前分支不可删除；多选时整体中止，与 IDEA 动作置灰一致
   if (targets.some(b => b.isCurrent)) return { kind: 'current' };
+  if (targets.some(b => b.isRemote)) return { kind: 'remote' };
   return { kind: 'ok', targets };
 }
 
@@ -76,9 +79,9 @@ export async function deleteBranches(
 
   for (const branch of branches) {
     try {
-      // 复用单分支删除流程：内部处理未合并的强制删除对话框与各类错误提示
-      const ok = await performBranchDelete(service, directory, branch);
-      // 未合并时返回 false：强制删除交由对话框异步完成，这里记为未删除
+      // 复用单分支删除流程：内部处理各类错误提示；多分支批量场景不逐个弹未合并强制对话框
+      const ok = await performBranchDelete(service, directory, branch, { deferUnmergedDialog: total > 1 });
+      // 未合并的分支未删除，计入失败（用户可在右键菜单单独强制删除）
       if (!ok) failed.push(branch.name);
     } catch (err) {
       // performBranchDelete 正常不会抛错（内部已捕获并提示），这里兜底防中断

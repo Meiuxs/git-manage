@@ -325,7 +325,7 @@ export function createServiceClient(host: HostClient) {
   /** 推送到远程 */
   async function push(
     directory: string,
-    options: { remote?: string; branch?: string; setUpstream?: boolean } = {},
+    options: { remote?: string; branch?: string; localBranch?: string; setUpstream?: boolean } = {},
   ): Promise<void> {
     await runJob('git-push', { directory, ...options });
   }

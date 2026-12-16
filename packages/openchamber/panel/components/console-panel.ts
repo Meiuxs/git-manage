@@ -52,6 +52,12 @@ export function createConsolePanel(
   let entries: GitCommandLogEntry[] = [];
   /** 当前展开查看输出的日志 id */
   let selectedId: number | null = null;
+  /** 轮询请求是否在途，避免重叠请求重复追加日志 */
+  let refreshing = false;
+  /** 清空操作是否在途 */
+  let clearing = false;
+  /** 日志代次：清空后丢弃此前发出的刷新响应 */
+  let generation = 0;
 
   container.innerHTML = '';
   // 不覆盖容器尺寸：由调用方控制，面板自身占满下层
@@ -157,18 +163,20 @@ export function createConsolePanel(
    * 拉取增量日志
    */
   const refresh = async (): Promise<void> => {
-    if (disposed) return;
+    if (disposed || refreshing || clearing) return;
+    refreshing = true;
+    const gen = generation;
     try {
       const logs = await service.getCommandLogs(directory, lastId);
-      if (disposed) return;
+      if (disposed || gen !== generation) return;
       if (logs.length > 0) {
         lastId = Math.max(lastId, ...logs.map(l => l.id));
         entries = [...entries, ...logs];
         // 保持缓冲上限与 core 一致，避免长时间运行无限增长
         if (entries.length > 200) entries = entries.slice(-200);
-        renderList();
         // 未选中任何命令时自动选中最新一条，避免右侧空白
         if (selectedId === null) selectedId = entries[entries.length - 1]!.id;
+        renderList();
         renderOutput();
         console.debug(JSON.stringify({
           prefix: '[console]',
@@ -178,9 +186,11 @@ export function createConsolePanel(
         }));
       }
     } catch (err) {
-      if (disposed) return;
+      if (disposed || gen !== generation) return;
       console.error(JSON.stringify({ prefix: '[console]', event: 'load_error', error: String(err) }));
       outputEl.textContent = `${t('console.loadFailed')}: ${err instanceof Error ? err.message : String(err)}`;
+    } finally {
+      refreshing = false;
     }
   };
 
@@ -192,15 +202,21 @@ export function createConsolePanel(
     size: 'sm',
     onClick: () => {
       // 清空日志（同时清 service 端缓冲，否则下一轮又会拉回来）
+      generation += 1;
+      clearing = true;
       void (async () => {
         try {
           await service.clearCommandLogs(directory);
+          if (disposed) return;
           entries = [];
           selectedId = null;
           renderList();
           renderOutput();
         } catch (err) {
+          if (disposed) return;
           console.error(JSON.stringify({ prefix: '[console]', event: 'clear_error', error: String(err) }));
+        } finally {
+          clearing = false;
         }
       })();
     },

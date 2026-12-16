@@ -20,7 +20,7 @@ import type { TabsHandle } from "@openchamber/sdk/ui";
 
 import { html } from './html';
 import { host } from './host';
-import { createInitialState, getState, setState } from './state';
+import { createInitialState, getState, setState, WORKSPACE_REFRESH_EVENT } from './state';
 import { setLocale, t } from './i18n';
 import { createServiceClient } from './service';
 import { deleteBranches, resolveDeleteTargets } from './components/batch-delete';
@@ -43,7 +43,7 @@ import {
   sameDirectory,
 } from './components';
 import type { ProjectMenuOptions } from './components';
-import { showAlertDialog, showConfirmDialog, showCreateBranchDialog } from './components/dialogs';
+import { showAlertDialog, showConfirmDialog, showCreateBranchDialog, closeAllDialogs } from './components/dialogs';
 import { showSettingsMenu } from './components/settings-menu';
 import { bindResizer } from './components/resizer';
 import { filterCommits } from './components/commit-list';
@@ -106,6 +106,8 @@ function clearAll(): void {
   // 工作区菜单与项目菜单挂在 document.body，不随 root 清空，需要显式关闭
   hideWorkspaceContextMenu();
   hideProjectMenu();
+  // 旧目录的模态对话框同样挂在 body 上，切换目录时关闭以免回调污染新状态
+  closeAllDialogs();
 }
 
 /** 清理首屏加载提示的计时器 */
@@ -392,7 +394,22 @@ async function render(): Promise<void> {
           // 选中提交时基于该提交建分支（IDEA 语义），否则基于当前 HEAD
           const selected = getState().selectedCommit?.hash ?? null;
           void service.debugLog('new-branch-dialog-open', { selectedCommit: selected });
-          showCreateBranchDialog({ service, directory: getDir(), startPoint: selected ?? undefined, entry: 'sidebar' });
+          showCreateBranchDialog({
+            service,
+            directory: getDir(),
+            startPoint: selected ?? undefined,
+            entry: 'sidebar',
+            onCreated: async () => {
+              // 检出新分支后清掉旧分支过滤并刷新提交/工作区状态
+              setState(s => {
+                s.logBranch = null;
+                s.selectedBranch = s.branches.find(b => b.isCurrent) ?? null;
+                s.selectedCommits = new Set<string>();
+              });
+              window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
+              await loadData();
+            },
+          });
         } catch (e) {
           console.error(JSON.stringify({ prefix: '[sidebar]', event: 'new_branch_error', error: String(e) }));
         }
@@ -414,6 +431,14 @@ async function render(): Promise<void> {
         if (resolved.kind === 'current') {
           // 当前分支不可删除：多选场景下整体中止，与 IDEA 动作置灰语义一致
           void host.toast({ kind: 'error', message: t('branch.deleteCurrent') }).catch((toastErr) => {
+            console.error(JSON.stringify({ prefix: '[sidebar]', event: 'delete_branch_toast_error', error: String(toastErr) }));
+          });
+          return;
+        }
+
+        if (resolved.kind === 'remote') {
+          // 远程分支不参与批量本地删除（需单独走远程删除流程显式确认）
+          void host.toast({ kind: 'error', message: t('branch.deleteFailed') }).catch((toastErr) => {
             console.error(JSON.stringify({ prefix: '[sidebar]', event: 'delete_branch_toast_error', error: String(toastErr) }));
           });
           return;
@@ -1249,6 +1274,8 @@ function revealPanel(): void {
     clearTimeout(firstPaintTimer);
     firstPaintTimer = null;
   }
+  // 单测环境在模块销毁后可能仍有兜底定时器回调，避免访问已不存在的 document
+  if (typeof document === 'undefined') return;
   document.documentElement.style.visibility = 'visible';
 }
 

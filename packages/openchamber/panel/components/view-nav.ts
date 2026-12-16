@@ -32,11 +32,18 @@ export function createViewNav(
     return new Set([...status.staged, ...status.unstaged].map(entry => entry.path)).size;
   };
 
+  let renderedView: 'history' | 'workspace' | null = null;
+  let renderedCount = -1;
+
   const render = (): void => {
     if (disposed) return;
-    container.innerHTML = '';
     const state = getState();
     const count = changedFileCount();
+    // 仅影响按钮展示的值变化时才重建 DOM，避免状态轮询导致按钮失焦
+    if (state.view === renderedView && count === renderedCount) return;
+    renderedView = state.view;
+    renderedCount = count;
+    container.innerHTML = '';
 
     const nav = html`
       <div class="gm-view-nav" role="tablist">

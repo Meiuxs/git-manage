@@ -44,8 +44,8 @@ export interface FileContextMenuOptions {
   baseHash?: string | null;
   /** 当前右侧列表展示的差异（新窗口打开时使用） */
   diffs?: FileDiff[];
-  /** 侧栏内联「显示差异」回调 */
-  onShowDiff?: () => void;
+  /** 侧栏内联「显示差异」回调（参数为被操作文件路径） */
+  onShowDiff?: (path: string) => void;
   /**
    * 是否允许通过宿主 files 能力读写源文件
    * 手动切到其他项目时为 false：宿主 files 始终指向会话项目
@@ -55,10 +55,18 @@ export interface FileContextMenuOptions {
 
 /** 隐藏文件右键菜单 */
 let disposeKeyboard: (() => void) | null = null;
+let disposeOutsideClick: (() => void) | null = null;
+let outsideTimer: ReturnType<typeof setTimeout> | null = null;
 
 export function hideFileContextMenu(): void {
   disposeKeyboard?.();
   disposeKeyboard = null;
+  disposeOutsideClick?.();
+  disposeOutsideClick = null;
+  if (outsideTimer !== null) {
+    clearTimeout(outsideTimer);
+    outsideTimer = null;
+  }
   const existing = document.getElementById('git-file-context-menu');
   if (!existing) return;
   existing.remove();
@@ -119,7 +127,7 @@ export function showFileContextMenu(
     {
       label: t('file.showDiff'),
       action: () => {
-        options.onShowDiff?.();
+        options.onShowDiff?.(fileDiff.path);
       },
     },
     {
@@ -412,13 +420,14 @@ export function showFileContextMenu(
     onClose: hideFileContextMenu,
   });
 
-  const closeHandler = (ev: MouseEvent) => {
-    if (!menu.contains(ev.target as Node)) {
-      hideFileContextMenu();
-      document.removeEventListener('click', closeHandler);
-    }
-  };
-  setTimeout(() => document.addEventListener('click', closeHandler), 0);
+  outsideTimer = setTimeout(() => {
+    outsideTimer = null;
+    const closeHandler = (ev: MouseEvent) => {
+      if (!menu.contains(ev.target as Node)) hideFileContextMenu();
+    };
+    document.addEventListener('click', closeHandler);
+    disposeOutsideClick = () => document.removeEventListener('click', closeHandler);
+  }, 0);
 }
 
 /**

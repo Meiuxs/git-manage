@@ -15,6 +15,15 @@ import { t } from '../i18n';
 /** 折叠未变更区块时，变更点前后保留的上下文行数 */
 const CONTEXT_LINES = 3;
 
+/** 单行超过该长度时跳过高亮与行内差异计算，避免创建海量 DOM/字符数组 */
+const MAX_HIGHLIGHT_LINE_LENGTH = 2000;
+
+/** 单次渲染最多生成的差异行 DOM 数，超出后截断并提示 */
+const MAX_RENDERED_DIFF_LINES = 4000;
+
+/** 点击「展开 N 行」时单次最多渲染的隐藏行数 */
+const MAX_EXPANDED_GAP_LINES = 1000;
+
 /** 差异布局 */
 export type DiffLayout = 'unified' | 'split';
 
@@ -41,6 +50,13 @@ export interface RenderDiffOptions {
  */
 function highlightContent(content: string): DocumentFragment {
   const frag = document.createDocumentFragment();
+  if (content.length > MAX_HIGHLIGHT_LINE_LENGTH) {
+    const span = document.createElement('span');
+    span.className = 'gm-syntax-plain';
+    span.textContent = content;
+    frag.appendChild(span);
+    return frag;
+  }
   for (const token of tokenize(content)) {
     const span = document.createElement('span');
     span.className = token.kind === 'plain' ? 'gm-syntax-plain' : `gm-syntax-${token.kind}`;
@@ -57,6 +73,9 @@ function highlightContent(content: string): DocumentFragment {
  * @returns 前缀与后缀长度
  */
 function commonEdges(left: string, right: string): { prefix: number; suffix: number } {
+  if (left.length > MAX_HIGHLIGHT_LINE_LENGTH || right.length > MAX_HIGHLIGHT_LINE_LENGTH) {
+    return { prefix: 0, suffix: 0 };
+  }
   // 按码点比较，避免把 emoji 等代理对从中间切开
   const leftChars = Array.from(left);
   const rightChars = Array.from(right);
@@ -302,12 +321,29 @@ function renderCollapsed<T>(
   isContext: (item: T) => boolean,
   renderItem: (item: T) => HTMLElement,
   createGap: (hidden: number) => CollapsedGap,
+  createNotice: () => HTMLElement,
 ): void {
+  let remaining = MAX_RENDERED_DIFF_LINES;
+  let truncated = false;
+  const emit = (item: T): boolean => {
+    if (remaining <= 0) {
+      truncated = true;
+      return false;
+    }
+    target.appendChild(renderItem(item));
+    remaining -= 1;
+    return true;
+  };
+
   let index = 0;
   while (index < items.length) {
+    if (remaining <= 0) {
+      truncated = true;
+      break;
+    }
     const item = items[index]!;
     if (!isContext(item)) {
-      target.appendChild(renderItem(item));
+      if (!emit(item)) break;
       index += 1;
       continue;
     }
@@ -316,27 +352,46 @@ function renderCollapsed<T>(
     while (end < items.length && isContext(items[end]!)) end += 1;
     const run = end - index;
     if (run <= CONTEXT_LINES * 2 + 1) {
+      let complete = true;
       for (let k = index; k < end; k += 1) {
-        target.appendChild(renderItem(items[k]!));
+        if (!emit(items[k]!)) {
+          complete = false;
+          break;
+        }
       }
+      if (!complete) break;
     } else {
+      let complete = true;
       for (let k = index; k < index + CONTEXT_LINES; k += 1) {
-        target.appendChild(renderItem(items[k]!));
+        if (!emit(items[k]!)) {
+          complete = false;
+          break;
+        }
       }
+      if (!complete) break;
       const hiddenItems = items.slice(index + CONTEXT_LINES, end - CONTEXT_LINES);
       const gap = createGap(hiddenItems.length);
       gap.button.addEventListener('click', () => {
         const fragment = document.createDocumentFragment();
-        for (const hidden of hiddenItems) fragment.appendChild(renderItem(hidden));
+        const limit = Math.min(hiddenItems.length, MAX_EXPANDED_GAP_LINES);
+        for (let i = 0; i < limit; i += 1) {
+          fragment.appendChild(renderItem(hiddenItems[i]!));
+        }
+        if (hiddenItems.length > limit) fragment.appendChild(createNotice());
         gap.element.replaceWith(fragment);
       });
       target.appendChild(gap.element);
       for (let k = end - CONTEXT_LINES; k < end; k += 1) {
-        target.appendChild(renderItem(items[k]!));
+        if (!emit(items[k]!)) {
+          complete = false;
+          break;
+        }
       }
+      if (!complete) break;
     }
     index = end;
   }
+  if (truncated) target.appendChild(createNotice());
 }
 
 /**
@@ -356,6 +411,7 @@ function renderUnifiedLines(target: HTMLElement, lines: DiffLine[]): void {
       `;
       return { element: button, button };
     },
+    () => html`<div class="gm-diff-gap">${t('file.contentTruncated')}</div>`,
   );
 }
 
@@ -398,6 +454,11 @@ function renderSingleSideSplit(target: HTMLElement, lines: DiffLine[], side: 'le
       `;
       return { element, button: element.querySelector('button')! };
     },
+    () => html`
+      <div class="gm-split-gap-row">
+        <div class="gm-diff-gap">${t('file.contentTruncated')}</div>
+      </div>
+    `,
   );
 }
 
@@ -434,6 +495,11 @@ function renderSplitLines(target: HTMLElement, lines: DiffLine[]): void {
       `;
       return { element, button: element.querySelector('button')! };
     },
+    () => html`
+      <div class="gm-split-gap-row">
+        <div class="gm-diff-gap">${t('file.contentTruncated')}</div>
+      </div>
+    `,
   );
 }
 

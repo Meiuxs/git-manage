@@ -810,8 +810,9 @@ export function createWorkspaceView(
       return;
     }
 
+    const localBranch = status.currentBranch;
     let remote = status.remotes.includes('origin') ? 'origin' : status.remotes[0]!;
-    let branch = status.currentBranch;
+    let branch = localBranch;
     let setUpstream = false;
 
     if (status.upstream) {
@@ -841,7 +842,12 @@ export function createWorkspaceView(
 
     options.progress.start();
     try {
-      await options.service.push(options.directory, { remote, branch, setUpstream });
+      await options.service.push(options.directory, {
+        remote,
+        branch,
+        ...(localBranch !== branch ? { localBranch } : {}),
+        setUpstream,
+      });
       options.toast('info', t('workspace.pushSuccess', { upstream: `${remote}/${branch}` }));
     } catch (error) {
       const hint = errorText(error).toLowerCase().includes('rejected') ? `${t('workspace.pushRejected')}\n` : '';

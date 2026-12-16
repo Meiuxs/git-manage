@@ -228,6 +228,11 @@ export function createSidebar(
     const localBranches = state.branches.filter(b => !b.isRemote);
     const hasRemote = state.branches.some(b => b.isRemote);
     const selected = state.selectedBranch;
+    // 多选时 selectedBranch 会被置空，动作需同时参考 selectedBranches
+    const multiSelected = [...state.selectedBranches]
+      .map(name => state.branches.find(b => b.name === name))
+      .filter((b): b is NonNullable<typeof b> => b != null);
+    const targets = multiSelected.length > 0 ? multiSelected : selected ? [selected] : [];
     switch (key) {
       case 'newBranch':
         return localBranches.length === 0 ? t('sidebar.newBranchUnavailable') : null;
@@ -237,16 +242,18 @@ export function createSidebar(
         // 进行中禁用（防重入）；未配置远程时禁用
         if (state.fetching) return t('sidebar.fetchInProgress');
         return hasRemote ? null : t('sidebar.updateUnavailable');
-      case 'locate':
-        // 定位：需要选中分支
-        return selected ? null : t('branch.selectBranch');
+      case 'locate': {
+        // 定位：单选分支（含 Ctrl 单选只留一项）时可定位
+        const single = selected ?? (multiSelected.length === 1 ? multiSelected[0] : null);
+        return single ? null : t('branch.selectBranch');
+      }
       case 'collapseAll':
         // 折叠全部：没有任何分支时无需折叠
         return state.branches.length === 0 ? t('sidebar.expandAllUnavailable') : null;
       case 'delete':
-        if (!selected) return t('branch.selectBranch');
-        if (selected.isCurrent) return t('branch.deleteCurrent');
-        if (selected.isRemote) return t('sidebar.deleteRemoteUnavailable');
+        if (targets.length === 0) return t('branch.selectBranch');
+        if (targets.some(b => b.isCurrent)) return t('branch.deleteCurrent');
+        if (targets.some(b => b.isRemote)) return t('sidebar.deleteRemoteUnavailable');
         return null;
       case 'compare':
         if (state.selectedBranches.size === 2) return null;
@@ -254,7 +261,7 @@ export function createSidebar(
         if (selected.isCurrent) return t('compare.currentBranch');
         return null;
       case 'favorite':
-        return selected ? null : t('branch.selectBranch');
+        return targets.length > 0 ? null : t('branch.selectBranch');
       case 'expandAll':
         return state.branches.length === 0 ? t('sidebar.expandAllUnavailable') : null;
       default:
