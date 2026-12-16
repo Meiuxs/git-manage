@@ -12,7 +12,7 @@
  */
 
 import { html } from '../html';
-import { getState, setState, Branch } from '../state';
+import { getState, setState, Branch, WORKSPACE_REFRESH_EVENT } from '../state';
 import { ServiceClient } from '../service';
 import { t } from '../i18n';
 import {
@@ -28,11 +28,40 @@ import {
   type TextFieldHandle,
 } from '@openchamber/sdk/ui';
 import { classifyCreateBranchError, errorText, showOperationError } from './errors';
+import { host } from '../host';
+import { saveFavorites } from '../favorites';
+import { isTopmostOverlay } from './overlay-stack';
 
 /**
  * 对话框内 Kit 控件句柄收集器
  * 所有 mountXxx 返回的 handle 登记进来，close() 时统一 dispose，避免监听器泄漏
  */
+/** 当前打开中的模态对话框关闭函数 */
+const activeDialogClosers = new Set<() => void>();
+
+/**
+ * 关闭全部打开的模态对话框
+ * 目录切换/重新初始化时调用，避免旧对话框回调继续操作旧目录或污染新状态
+ */
+export function closeAllDialogs(): void {
+  for (const close of [...activeDialogClosers]) {
+    try {
+      close();
+    } catch {
+      // 单个对话框关闭失败不应阻断其它对话框清理
+    }
+  }
+  activeDialogClosers.clear();
+}
+
+/** 登记对话框关闭函数，返回注销函数 */
+function registerDialogClose(close: () => void): () => void {
+  activeDialogClosers.add(close);
+  return () => {
+    activeDialogClosers.delete(close);
+  };
+}
+
 class KitHandles {
   /** 已登记的 handle（按登记逆序 dispose） */
   private readonly items: Array<{ dispose: () => void }> = [];
@@ -184,29 +213,68 @@ export function showRenameDialog(branch: Branch, service: ServiceClient, directo
   input?.focus();
   if (input instanceof HTMLInputElement) input.select();
 
+  let untrack: (() => void) | null = null;
   const close = () => {
+    untrack?.();
+    untrack = null;
     kit.disposeAll();
     overlay.remove();
   };
+  untrack = registerDialogClose(close);
 
   mountBtn(kit, overlay.querySelector('[data-rename-cancel]') as HTMLElement, {
     label: t('dialog.cancel'),
     variant: 'secondary',
     onClick: close,
   });
-  mountBtn(kit, overlay.querySelector('[data-rename-ok]') as HTMLElement, {
+  let pending = false;
+  let okHandle: ButtonHandle | null = null;
+  okHandle = mountBtn(kit, overlay.querySelector('[data-rename-ok]') as HTMLElement, {
     label: t('dialog.ok'),
     onClick: async () => {
+      if (pending) return;
       const newName = value.trim();
       if (!newName || newName === branch.name) {
         close();
         return;
       }
+      pending = true;
+      okHandle?.update({ disabled: true, loading: true });
       try {
         await service.renameBranch(directory, branch.name, newName);
+        if (!overlay.isConnected) return;
         const branches = await service.getBranches(directory);
-        setState(s => { s.branches = branches; });
+        if (!overlay.isConnected) return;
+        let favoritesRenamed: string[] | null = null;
+        setState(s => {
+          s.branches = branches;
+          if (s.selectedBranch?.name === branch.name) {
+            s.selectedBranch = branches.find(b => b.name === newName) ?? s.selectedBranch;
+          }
+          if (s.selectedBranches.has(branch.name)) {
+            const next = new Set(s.selectedBranches);
+            next.delete(branch.name);
+            next.add(newName);
+            s.selectedBranches = next;
+          }
+          if (s.logBranch === branch.name) s.logBranch = newName;
+          if (s.favorites.has(branch.name)) {
+            const next = new Set(s.favorites);
+            next.delete(branch.name);
+            next.add(newName);
+            s.favorites = next;
+            favoritesRenamed = [...next];
+          }
+        });
+        if (favoritesRenamed) {
+          await saveFavorites(host, directory, favoritesRenamed).catch((err: unknown) => {
+            console.error(JSON.stringify({ prefix: '[dialog]', event: 'rename_favorite_save_error', error: String(err) }));
+          });
+        }
       } catch (e) {
+        pending = false;
+        if (!overlay.isConnected) return;
+        okHandle?.update({ disabled: false, loading: false });
         // 失败时保持对话框打开并提示，便于用户改名重试
         showOperationError(e, 'dialog.renameFailed', '[dialog]', 'rename_branch_error');
         return;
@@ -291,14 +359,23 @@ export function showCreateBranchDialog(options: CreateBranchDialogOptions): void
     },
   });
 
+  let untrack: (() => void) | null = null;
   const close = () => {
+    untrack?.();
+    untrack = null;
     kit.disposeAll();
     overlay.remove();
   };
+  untrack = registerDialogClose(close);
 
+  let pending = false;
+  let okHandle: ButtonHandle | null = null;
   const doCreate = async () => {
+    if (pending) return;
     const name = value.trim();
     if (!name) return;
+    pending = true;
+    okHandle?.update({ disabled: true, loading: true });
     void service.debugLog?.('create-branch-submit', { name, startPoint: startPoint ?? null, checkout, entry });
     try {
       // 勾选：创建并检出（git checkout -b）；不勾选：仅创建（git branch）
@@ -307,10 +384,18 @@ export function showCreateBranchDialog(options: CreateBranchDialogOptions): void
       } else {
         await service.createNewBranch(directory, name, startPoint);
       }
+      if (!overlay.isConnected) return;
       const branches = await service.getBranches(directory);
+      if (!overlay.isConnected) return;
       setState(s => { s.branches = branches; });
+      if (checkout) {
+        window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
+      }
       await onCreated?.();
     } catch (e) {
+      pending = false;
+      if (!overlay.isConnected) return;
+      okHandle?.update({ disabled: false, loading: false });
       // 失败时保持对话框打开并提示，便于用户改名重试。
       // 建分支失败最常见原因是工作区有改动或分支重名，按原因给出可读文案，
       // 原始错误由 showOperationError 保留在可复制的详情里
@@ -326,13 +411,13 @@ export function showCreateBranchDialog(options: CreateBranchDialogOptions): void
     variant: 'secondary',
     onClick: close,
   });
-  mountBtn(kit, overlay.querySelector('[data-create-ok]') as HTMLElement, {
+  okHandle = mountBtn(kit, overlay.querySelector('[data-create-ok]') as HTMLElement, {
     label: t('dialog.create'),
     onClick: () => { void doCreate(); },
   });
 
   kitInputOf(inputHost)?.addEventListener('keydown', (e) => {
-    if ((e as KeyboardEvent).key === 'Enter') void doCreate();
+    if ((e as KeyboardEvent).key === 'Enter' && !(e as KeyboardEvent).isComposing) void doCreate();
   });
 
   overlay.addEventListener('click', (e) => {
@@ -368,10 +453,14 @@ export function showDateFilterDialog(): void {
 
   document.body.appendChild(overlay);
 
+  let untrack: (() => void) | null = null;
   const close = () => {
+    untrack?.();
+    untrack = null;
     kit.disposeAll();
     overlay.remove();
   };
+  untrack = registerDialogClose(close);
 
   // date 类型输入 Kit 不支持（仅 text/password），保留自绘原生 input
   mountBtn(kit, overlay.querySelector('[data-date-cancel]') as HTMLElement, {
@@ -443,10 +532,14 @@ export function showResetDialog(hash: string, service: ServiceClient, directory:
 
   document.body.appendChild(overlay);
 
+  let untrack: (() => void) | null = null;
   const close = () => {
+    untrack?.();
+    untrack = null;
     kit.disposeAll();
     overlay.remove();
   };
+  untrack = registerDialogClose(close);
 
   // 模式选择为 radio（Kit 无 radio 原语），保留自绘
   overlay.querySelector('#reset-modes')?.addEventListener('click', (e) => {
@@ -469,7 +562,9 @@ export function showResetDialog(hash: string, service: ServiceClient, directory:
       void (async () => {
         try {
           await service.reset(directory, hash, selectedMode);
+          if (!overlay.isConnected) return;
           const branches = await service.getBranches(directory);
+          if (!overlay.isConnected) return;
           setState(s => { s.branches = branches; });
         } catch (e) {
           // 失败时保持对话框打开并提示，用户可换模式重试
@@ -547,10 +642,14 @@ export function showGotoDialog(onSubmit: (query: string) => boolean): void {
   const input = kitInputOf(inputHost);
   input?.focus();
 
+  let untrack: (() => void) | null = null;
   const close = () => {
+    untrack?.();
+    untrack = null;
     kit.disposeAll();
     overlay.remove();
   };
+  untrack = registerDialogClose(close);
 
   /** 确认跳转：空输入不提交，失败时显示提示且不关闭 */
   const submit = () => {
@@ -619,19 +718,26 @@ export function showDateRangeDialog(
   document.body.appendChild(overlay);
 
   let closed = false;
+  let untrack: (() => void) | null = null;
 
   /** 关闭对话框并注销 Escape 监听（幂等：重复调用无副作用） */
   const close = (): void => {
     if (closed) return;
     closed = true;
+    untrack?.();
+    untrack = null;
     document.removeEventListener('keydown', onKeydown);
     kit.disposeAll();
     overlay.remove();
   };
+  untrack = registerDialogClose(close);
 
   /** Escape 键关闭（不回调） */
   const onKeydown = (e: KeyboardEvent): void => {
-    if (e.key === 'Escape') close();
+    if (e.key !== 'Escape') return;
+    if (!isTopmostOverlay(overlay)) return;
+    e.stopPropagation();
+    close();
   };
   document.addEventListener('keydown', onKeydown);
 
@@ -724,19 +830,26 @@ export function showPathFilterDialog(
   document.body.appendChild(overlay);
 
   let closed = false;
+  let untrack: (() => void) | null = null;
 
   /** 关闭对话框并注销 Escape 监听（幂等：重复调用无副作用） */
   const close = (): void => {
     if (closed) return;
     closed = true;
+    untrack?.();
+    untrack = null;
     document.removeEventListener('keydown', onKeydown);
     kit.disposeAll();
     overlay.remove();
   };
+  untrack = registerDialogClose(close);
 
   /** Escape 键关闭（不回调） */
   const onKeydown = (e: KeyboardEvent): void => {
-    if (e.key === 'Escape') close();
+    if (e.key !== 'Escape') return;
+    if (!isTopmostOverlay(overlay)) return;
+    e.stopPropagation();
+    close();
   };
   document.addEventListener('keydown', onKeydown);
 
@@ -1045,18 +1158,26 @@ export function showPathTreeDialog(
     }
   };
 
+  let untrack: (() => void) | null = null;
+
   /** 关闭对话框并注销 Escape 监听（幂等：重复调用无副作用） */
   const close = (): void => {
     if (closed) return;
     closed = true;
+    untrack?.();
+    untrack = null;
     document.removeEventListener('keydown', onKeydown);
     kit.disposeAll();
     overlay.remove();
   };
+  untrack = registerDialogClose(close);
 
   /** Escape 键关闭（不回调） */
   const onKeydown = (e: KeyboardEvent): void => {
-    if (e.key === 'Escape') close();
+    if (e.key !== 'Escape') return;
+    if (!isTopmostOverlay(overlay)) return;
+    e.stopPropagation();
+    close();
   };
   document.addEventListener('keydown', onKeydown);
 
@@ -1337,18 +1458,26 @@ export function showDeleteBranchDialog(
     }
   };
 
+  let untrack: (() => void) | null = null;
+
   /** 关闭对话框并注销 Escape 监听（幂等：重复调用无副作用） */
   const close = (): void => {
     if (closed) return;
     closed = true;
+    untrack?.();
+    untrack = null;
     document.removeEventListener('keydown', onKeydown);
     kit.disposeAll();
     overlay.remove();
   };
+  untrack = registerDialogClose(close);
 
   /** Escape 键关闭（不回调） */
   const onKeydown = (e: KeyboardEvent): void => {
-    if (e.key === 'Escape') close();
+    if (e.key !== 'Escape') return;
+    if (!isTopmostOverlay(overlay)) return;
+    e.stopPropagation();
+    close();
   };
   document.addEventListener('keydown', onKeydown);
 
@@ -1478,18 +1607,26 @@ export function showRewordCommitDialog(
     input.setSelectionRange(input.value.length, input.value.length);
   }
 
+  let untrack: (() => void) | null = null;
+
   /** 关闭对话框并注销 Escape 监听（幂等） */
   const close = (): void => {
     if (closed) return;
     closed = true;
+    untrack?.();
+    untrack = null;
     document.removeEventListener('keydown', onKeydown);
     kit.disposeAll();
     overlay.remove();
   };
+  untrack = registerDialogClose(close);
 
   /** Escape 关闭 */
   const onKeydown = (e: KeyboardEvent): void => {
-    if (e.key === 'Escape') close();
+    if (e.key !== 'Escape') return;
+    if (!isTopmostOverlay(overlay)) return;
+    e.stopPropagation();
+    close();
   };
   document.addEventListener('keydown', onKeydown);
 
@@ -1577,11 +1714,18 @@ export function showConfirmDialog(
   (overlay.querySelector('#confirm-message') as HTMLElement).textContent = message;
   document.body.appendChild(overlay);
 
+  let closed = false;
+  let untrack: (() => void) | null = null;
   const close = (reason: 'confirm' | 'cancel'): void => {
+    if (closed) return;
+    closed = true;
+    untrack?.();
+    untrack = null;
     kit.disposeAll();
     overlay.remove();
     if (reason === 'cancel') onCancel?.();
   };
+  untrack = registerDialogClose(() => close('cancel'));
 
   mountBtn(kit, overlay.querySelector('[data-confirm-cancel]') as HTMLElement, {
     label: options?.cancelLabel ?? t('dialog.cancel'),
@@ -1623,10 +1767,17 @@ export function showAlertDialog(message: string, titleKey = 'dialog.error'): voi
   (overlay.querySelector('.gm-dialog-pre') as HTMLElement).textContent = message;
   document.body.appendChild(overlay);
 
+  let closed = false;
+  let untrack: (() => void) | null = null;
   const close = (): void => {
+    if (closed) return;
+    closed = true;
+    untrack?.();
+    untrack = null;
     kit.disposeAll();
     overlay.remove();
   };
+  untrack = registerDialogClose(close);
   mountBtn(kit, overlay.querySelector('[data-alert-ok]') as HTMLElement, {
     label: t('dialog.ok'),
     variant: 'default',
@@ -1698,10 +1849,17 @@ export function showPromptDialog(
   document.body.appendChild(overlay);
   kitInputOf(fieldsEl)?.focus();
 
+  let closed = false;
+  let untrack: (() => void) | null = null;
   const close = (): void => {
+    if (closed) return;
+    closed = true;
+    untrack?.();
+    untrack = null;
     kit.disposeAll();
     overlay.remove();
   };
+  untrack = registerDialogClose(close);
   const submit = (): void => {
     const next = values.map(v => v.trim());
     close();
@@ -1720,6 +1878,12 @@ export function showPromptDialog(
 
   overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
   overlay.addEventListener('keydown', (e) => {
-    if ((e as KeyboardEvent).key === 'Enter') submit();
+    const ev = e as KeyboardEvent;
+    if (ev.key !== 'Enter' || ev.isComposing || ev.defaultPrevented) return;
+    const target = ev.target;
+    // 仅输入框内回车提交；焦点在取消/确定按钮上时交给按钮自身处理
+    if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) return;
+    ev.preventDefault();
+    submit();
   });
 }

@@ -18,6 +18,8 @@ concurrency:
 
 jobs:
   deploy:
+    # 仅允许从 main 部署（workflow_dispatch 可手动选择其他分支，需显式拦截）
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment:

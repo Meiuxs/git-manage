@@ -40,6 +40,9 @@ import type {
 /** 按钮式触发选择下拉使用的空值选项标识（全部/不过滤） */
 const ALL_OPTION_ID = 'all';
 
+/** 提交列表请求代次：并发刷新/加载更多时仅最后一次请求可写入状态 */
+let commitRequestSeq = 0;
+
 /** 提交行引用徽标 handle 列表（renderList 重建前与组件 dispose 时统一释放） */
 const badgeHandles: BadgeHandle[] = [];
 
@@ -78,6 +81,8 @@ export function createCommitListPanel(
   let searchHandle: SearchFieldHandle | null = null;
   /** 「加载更多」进行中：防重入，并在底部按钮上显示加载文案 */
   let loadingMore = false;
+  /** 拖拽结束监听（renderList 每次重建时替换，dispose 时移除） */
+  let endDragListener: (() => void) | null = null;
 
   const findCommitFromEvent = (e: Event): CommitInfo | null => {
     const target = e.target as HTMLElement;
@@ -143,27 +148,52 @@ export function createCommitListPanel(
       return true;
     }
 
-    // 2. 分支名精确匹配
+    // 2. 分支名精确匹配：先按当前已加载提交定位分支 tip，再异步拉取目标分支第一页
     const hitBranch = state.branches.find(b => b.name === query);
     if (hitBranch) {
-      // 分支 commit 为短哈希，提交为完整哈希：用前缀匹配，避免永远匹配不上
-      const branchCommit =
-        (hitBranch.commit
-          ? state.allCommits.find(c => c.hash.startsWith(hitBranch.commit as string))
-          : undefined)
-        ?? state.filteredCommits[0]
-        ?? state.allCommits[0]
-        ?? null;
-      setState(s => {
-        s.logBranch = hitBranch.name; // 触发既有分支过滤（数据侧按分支加载，UI 状态由分支面板高亮承载）
-        if (branchCommit) {
-          s.selectedCommit = branchCommit;
-          s.selectedCommits = new Set([branchCommit.hash]);
-        }
-      });
-      if (branchCommit) onCommitSelect(branchCommit);
-      scrollToRow(branchCommit?.hash);
+      setState(s => { s.logBranch = hitBranch.name; });
+      const localBranchCommit = hitBranch.commit
+        ? state.allCommits.find(c => c.hash.startsWith(hitBranch.commit as string)) ?? null
+        : null;
+      if (localBranchCommit) {
+        setState(s => {
+          s.selectedCommit = localBranchCommit;
+          s.selectedCommits = new Set([localBranchCommit.hash]);
+        });
+        onCommitSelect(localBranchCommit);
+        scrollToRow(localBranchCommit.hash);
+      }
       console.debug(JSON.stringify({ prefix: '[commit-list]', event: 'goto_branch', branchName: hitBranch.name }));
+      const paths = getState().filterPaths.length ? [...getState().filterPaths] : undefined;
+      const requestId = ++commitRequestSeq;
+      void (async () => {
+        try {
+          const page = await fetchCommitPage(service, directory, { branch: hitBranch.name, paths });
+          if (disposed || requestId !== commitRequestSeq) return;
+          setState(s => {
+            s.allCommits = page.commits;
+            s.commitsHasMore = page.hasMore;
+          });
+          filterCommits();
+          if (!localBranchCommit) {
+            const branchCommit = (hitBranch.commit
+              ? page.commits.find(c => c.hash.startsWith(hitBranch.commit as string))
+              : undefined) ?? page.commits[0] ?? null;
+            if (branchCommit) {
+              setState(s => {
+                s.selectedCommit = branchCommit;
+                s.selectedCommits = new Set([branchCommit.hash]);
+              });
+              onCommitSelect(branchCommit);
+              scrollToRow(branchCommit.hash);
+            }
+          }
+        } catch (e) {
+          if (!disposed && requestId === commitRequestSeq) {
+            showOperationError(e, 'commit.loadListFailed', '[commit-list]', 'goto_branch_load_error');
+          }
+        }
+      })();
       return true;
     }
 
@@ -338,7 +368,7 @@ export function createCommitListPanel(
     const handleCherryPick = async (): Promise<void> => {
       const state = getState();
       const hashes = state.selectedCommits.size > 0
-        ? state.filteredCommits.filter(c => state.selectedCommits.has(c.hash)).map(c => c.hash).reverse()
+        ? selectedHashesChronological(state)
         : (state.selectedCommit ? [state.selectedCommit.hash] : []);
       if (hashes.length === 0) {
         console.error(JSON.stringify({ prefix: '[commit-list]', event: 'cherry_pick_no_selection' }));
@@ -535,6 +565,8 @@ export function createCommitListPanel(
     const endDrag = () => { dragging = false; dragStartIndex = -1; };
     listContainer.addEventListener('mouseup', endDrag);
     listContainer.addEventListener('mouseleave', endDrag);
+    if (endDragListener) window.removeEventListener('mouseup', endDragListener);
+    endDragListener = endDrag;
     window.addEventListener('mouseup', endDrag);
 
     listContainer.addEventListener('mouseenter', (e) => {
@@ -607,10 +639,7 @@ export function createCommitListPanel(
       // 右键目标在多选集合内且选中数 > 1 → 批量菜单（按列表旧→新顺序）
       let batch: string[] | undefined;
       if (state.selectedCommits.size > 1 && state.selectedCommits.has(commit.hash)) {
-        batch = state.filteredCommits
-          .filter(c => state.selectedCommits.has(c.hash))
-          .map(c => c.hash)
-          .reverse();
+        batch = selectedHashesChronological(state);
       }
 
       // 先查工作区是否干净，再弹菜单：不干净时编辑信息/删除提交等改写历史的项直接置灰
@@ -1037,13 +1066,15 @@ export function createCommitListPanel(
     const state = getState();
     if (loadingMore || !state.commitsHasMore) return;
     loadingMore = true;
+    const requestId = ++commitRequestSeq;
+    const branch = state.logBranch || undefined;
+    const paths = state.filterPaths.length ? [...state.filterPaths] : undefined;
+    const skip = state.allCommits.length;
     renderList();
     try {
-      const page = await fetchCommitPage(service, directory, {
-        branch: state.logBranch || undefined,
-        paths: state.filterPaths.length ? [...state.filterPaths] : undefined,
-        skip: state.allCommits.length,
-      });
+      const page = await fetchCommitPage(service, directory, { branch, paths, skip });
+      // 过滤条件已切换或有更新请求时丢弃旧分页，避免旧分支数据追加到新列表
+      if (requestId !== commitRequestSeq || (getState().logBranch || undefined) !== branch) return;
       setState(s => {
         s.allCommits = [...s.allCommits, ...page.commits];
         s.commitsHasMore = page.hasMore;
@@ -1056,7 +1087,9 @@ export function createCommitListPanel(
         hasMore: page.hasMore,
       }));
     } catch (e) {
-      showOperationError(e, 'commit.loadListFailed', '[commit-list]', 'load_more_error');
+      if (requestId === commitRequestSeq) {
+        showOperationError(e, 'commit.loadListFailed', '[commit-list]', 'load_more_error');
+      }
     } finally {
       loadingMore = false;
       renderList();
@@ -1119,6 +1152,10 @@ export function createCommitListPanel(
 
   const dispose = () => {
     disposed = true;
+    if (endDragListener) {
+      window.removeEventListener('mouseup', endDragListener);
+      endDragListener = null;
+    }
     // 释放「筛选」浮层的文档级监听
     closeFilterPopover();
     // 释放 SDK UI Kit handle（badge/search），避免监听与节点泄漏
@@ -1294,26 +1331,21 @@ function isSortedCommits(commits: CommitInfo[], mode: PanelState['sortMode']): b
 }
 
 /**
- * 判断单条文本是否匹配搜索关键字
- * 字面模式：大小写敏感时直接 includes，不敏感时双方 toLowerCase 后 includes
- * 正则模式：按大小写敏感与否构造不带/带 i 标志的 RegExp 做 test
- * 非法正则：输出 [commit-list] 前缀结构化错误日志后回退为字面匹配（不吞输入、不抛错）
- * @param text 待匹配文本（提交消息 / 短哈希 / 作者名）
- * @param pattern 搜索关键字（原始输入，不预先转换）
+ * 构造搜索匹配函数：每次过滤只编译一次正则，非法正则只记录一次错误并回退字面匹配
+ * @param pattern 搜索关键字（原始输入）
  * @param caseSensitive 是否大小写敏感
  * @param regex 是否正则模式
- * @returns 是否命中
+ * @returns 文本匹配函数
  */
-function matchesSearch(
-  text: string,
+function buildSearchMatcher(
   pattern: string,
   caseSensitive: boolean,
   regex: boolean,
-): boolean {
+): (text: string) => boolean {
   if (regex) {
     try {
       const re = new RegExp(pattern, caseSensitive ? '' : 'i');
-      return re.test(text);
+      return (text) => re.test(text);
     } catch (e) {
       console.error(JSON.stringify({
         prefix: '[commit-list]',
@@ -1321,10 +1353,10 @@ function matchesSearch(
         error: String(e),
       }));
       // 回退字面匹配：保留用户输入，不中断过滤管道
-      return caseSensitive ? text.includes(pattern) : text.toLowerCase().includes(pattern.toLowerCase());
     }
   }
-  return caseSensitive ? text.includes(pattern) : text.toLowerCase().includes(pattern.toLowerCase());
+  const needle = caseSensitive ? pattern : pattern.toLowerCase();
+  return (text) => (caseSensitive ? text : text.toLowerCase()).includes(needle);
 }
 
 /**
@@ -1391,10 +1423,9 @@ export function filterCommits(): void {
   let commits = [...state.allCommits];
 
   if (state.commitSearch) {
+    const matcher = buildSearchMatcher(state.commitSearch, state.searchCaseSensitive, state.searchRegex);
     commits = commits.filter(c =>
-      matchesSearch(c.message, state.commitSearch, state.searchCaseSensitive, state.searchRegex) ||
-      matchesSearch(c.shortHash, state.commitSearch, state.searchCaseSensitive, state.searchRegex) ||
-      matchesSearch(c.authorName, state.commitSearch, state.searchCaseSensitive, state.searchRegex)
+      matcher(c.message) || matcher(c.shortHash) || matcher(c.authorName)
     );
   }
 
@@ -1413,23 +1444,39 @@ export function filterCommits(): void {
   setState(s => { s.filteredCommits = sortCommits(commits, state.sortMode); });
 }
 
-async function refreshCommits(service: ServiceClient, directory: string): Promise<void> {
+export async function refreshCommits(service: ServiceClient, directory: string): Promise<void> {
   const state = getState();
   const branch = state.logBranch || undefined;
   // 路径过滤为服务端条件（git log -- path1 path2）：无路径时不传第 3 参，避免多余参数；
   // 传数组副本防止外部后续原地变异已发出的请求参数
   const paths = state.filterPaths.length ? [...state.filterPaths] : undefined;
+  const requestId = ++commitRequestSeq;
   try {
     const page = await fetchCommitPage(service, directory, { branch, paths });
+    if (requestId !== commitRequestSeq) return;
     setState(s => {
       s.allCommits = page.commits;
-      s.filteredCommits = page.commits;
       s.commitsHasMore = page.hasMore;
     });
     filterCommits();
   } catch (e) {
-    showOperationError(e, 'commit.loadListFailed', '[commit-list]', 'refresh_commits_error');
+    if (requestId === commitRequestSeq) {
+      showOperationError(e, 'commit.loadListFailed', '[commit-list]', 'refresh_commits_error');
+    }
   }
+}
+
+/**
+ * 按提交时间顺序（旧→新）返回当前多选提交哈希：
+ * 使用服务端返回的全量时间序 allCommits，不受当前展示排序影响
+ * @param state 面板状态
+ * @returns 旧→新排序的选中哈希
+ */
+function selectedHashesChronological(state: PanelState): string[] {
+  return state.allCommits
+    .filter(c => state.selectedCommits.has(c.hash))
+    .map(c => c.hash)
+    .reverse();
 }
 
 /**

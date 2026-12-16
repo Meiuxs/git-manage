@@ -8,6 +8,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gitExec, gitExecStrict } from './executor.js';
+import { assertSafeRevision } from './file-ops.js';
+import { getBranchUpstream } from './branches.js';
 import type { GitCommandOptions } from './types.js';
 
 /**
@@ -55,6 +57,10 @@ for (let i = 0; i < lines.length; i++) {
     done = true;
   }
 }
+if (!done) {
+  process.stderr.write('target commit not found in rebase todo list\\n');
+  process.exit(1);
+}
 writeFileSync(file, lines.join('\\n'));
 `;
 }
@@ -68,7 +74,7 @@ writeFileSync(file, lines.join('\\n'));
  * @param hash - 目标提交哈希
  * @returns git 参数数组
  */
-function rebaseArgs(hash: string): string[] {
+function rebaseArgs(hash: string, isRoot = false): string[] {
   return [
     '-c',
     'core.abbrev=40',
@@ -76,8 +82,78 @@ function rebaseArgs(hash: string): string[] {
     'rebase.abbreviateCommands=false',
     'rebase',
     '-i',
-    `${hash}^`,
+    ...(isRoot ? ['--root'] : [`${hash}^`]),
   ];
+}
+
+/**
+ * 把提交哈希解析为完整提交哈希；不存在时抛出可读错误
+ * @param hash 提交哈希或引用
+ * @param options Git 命令选项
+ * @returns 完整提交哈希
+ */
+async function resolveCommitHash(hash: string, options: GitCommandOptions): Promise<string> {
+  assertSafeRevision(hash);
+  const result = await gitExec(['rev-parse', '--verify', `${hash}^{commit}`], options);
+  const full = result.stdout.trim();
+  if (result.exitCode !== 0 || !full) {
+    throw new Error(`提交不存在: ${hash}`);
+  }
+  return full;
+}
+
+/**
+ * 读取提交的父提交数量
+ * @param fullHash 完整提交哈希
+ * @param options Git 命令选项
+ * @returns 父提交数量
+ */
+async function parentCount(fullHash: string, options: GitCommandOptions): Promise<number> {
+  const result = await gitExec(['rev-list', '--parents', '-n', '1', fullHash], options);
+  if (result.exitCode !== 0) return 0;
+  return Math.max(0, result.stdout.trim().split(/\s+/).filter(Boolean).length - 1);
+}
+
+/**
+ * 校验非 HEAD 提交可安全用于交互式 rebase 改写
+ * 必须位于当前分支历史内，且目标与其后提交都不包含合并提交
+ * @param fullHash 完整提交哈希
+ * @param options Git 命令选项
+ * @returns 是否为根提交
+ */
+async function assertSafeForRebase(fullHash: string, options: GitCommandOptions): Promise<boolean> {
+  const ancestor = await gitExec(['merge-base', '--is-ancestor', fullHash, 'HEAD'], options);
+  if (ancestor.exitCode !== 0) {
+    throw new Error('只能编辑当前分支历史中的提交；请先切换到包含该提交的分支');
+  }
+  const parents = await parentCount(fullHash, options);
+  if (parents > 1) {
+    throw new Error('无法改写或删除合并提交，请使用 Reset 指定父提交');
+  }
+  const isRoot = parents === 0;
+  const mergeRange = isRoot ? 'HEAD' : `${fullHash}^..HEAD`;
+  const merges = await gitExec(['rev-list', '--merges', mergeRange], options);
+  if (merges.exitCode !== 0) {
+    throw new Error('无法检查当前分支历史，操作已取消');
+  }
+  if (merges.stdout.trim()) {
+    throw new Error('该提交之后的历史包含合并提交，无法自动 rebase；请手动处理');
+  }
+  return isRoot;
+}
+
+/**
+ * 执行交互式 rebase，失败时自动 abort，避免仓库停留在 rebase 中间态
+ * @param args rebase 参数
+ * @param options Git 命令选项
+ */
+async function runInteractiveRebase(args: string[], options: GitCommandOptions): Promise<void> {
+  try {
+    await gitExecStrict(args, options);
+  } catch (error) {
+    await gitExec(['rebase', '--abort'], options);
+    throw error;
+  }
 }
 
 /**
@@ -108,7 +184,14 @@ async function assertWorkingTreeClean(options: GitCommandOptions): Promise<void>
  */
 export async function isHeadCommit(hash: string, options: GitCommandOptions): Promise<boolean> {
   const result = await gitExec('rev-parse HEAD', options);
-  return result.stdout.trim() === hash;
+  if (result.exitCode !== 0) return false;
+  const head = result.stdout.trim();
+  if (head === hash) return true;
+  try {
+    return (await resolveCommitHash(hash, options)) === head;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -118,9 +201,12 @@ export async function isHeadCommit(hash: string, options: GitCommandOptions): Pr
  * @returns 合并提交返回 true
  */
 export async function isMergeCommit(hash: string, options: GitCommandOptions): Promise<boolean> {
-  const result = await gitExec(['rev-list', '--parents', '-n', '1', hash], options);
-  // 输出形如 "<hash> <parent1> <parent2>"，字段数 > 2 即为合并提交
-  return result.stdout.trim().split(/\s+/).length > 2;
+  try {
+    const full = await resolveCommitHash(hash, options);
+    return (await parentCount(full, options)) > 1;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -172,16 +258,18 @@ export async function rewordCommit(
   options: GitCommandOptions
 ): Promise<void> {
   await assertWorkingTreeClean(options);
-  if (await isHeadCommit(hash, options)) {
+  const fullHash = await resolveCommitHash(hash, options);
+  if (await isHeadCommit(fullHash, options)) {
     await gitExecStrict(['commit', '--amend', '-m', message], options);
     return;
   }
+  const isRoot = await assertSafeForRebase(fullHash, options);
 
   await withTempDir(async (dir) => {
     // 序列编辑器：把目标提交的 pick 行改为 reword
     // 用 node 脚本而非 sed：BSD sed 不支持 `0,/re/` 地址形式，macOS 上会静默失败
     const sequenceScript = join(dir, 'sequence-editor.mjs');
-    await writeFile(sequenceScript, sequenceEditorScript(hash, 'reword'), { mode: 0o755 });
+    await writeFile(sequenceScript, sequenceEditorScript(fullHash, 'reword'), { mode: 0o755 });
 
     // 提交信息编辑器：用预设文本覆盖提交信息文件
     const messageFile = join(dir, 'message.txt');
@@ -196,7 +284,7 @@ writeFileSync(process.argv[2], readFileSync(${JSON.stringify(messageFile)}, 'utf
       { mode: 0o755 },
     );
 
-    await gitExecStrict(rebaseArgs(hash), {
+    await runInteractiveRebase(rebaseArgs(fullHash, isRoot), {
       ...options,
       env: {
         ...options.env,
@@ -216,16 +304,24 @@ writeFileSync(process.argv[2], readFileSync(${JSON.stringify(messageFile)}, 'utf
  */
 export async function dropCommit(hash: string, options: GitCommandOptions): Promise<void> {
   await assertWorkingTreeClean(options);
-  if (await isHeadCommit(hash, options)) {
+  const fullHash = await resolveCommitHash(hash, options);
+  if (await isHeadCommit(fullHash, options)) {
+    if (await parentCount(fullHash, options) === 0) {
+      throw new Error('无法删除仓库的根提交');
+    }
+    if (await isMergeCommit(fullHash, options)) {
+      throw new Error('无法删除合并提交，请使用 Reset 指定父提交');
+    }
     await gitExecStrict(['reset', '--soft', 'HEAD~1'], options);
     return;
   }
+  const isRoot = await assertSafeForRebase(fullHash, options);
 
   await withTempDir(async (dir) => {
     const sequenceScript = join(dir, 'sequence-editor.mjs');
-    await writeFile(sequenceScript, sequenceEditorScript(hash, 'drop'), { mode: 0o755 });
+    await writeFile(sequenceScript, sequenceEditorScript(fullHash, 'drop'), { mode: 0o755 });
 
-    await gitExecStrict(rebaseArgs(hash), {
+    await runInteractiveRebase(rebaseArgs(fullHash, isRoot), {
       ...options,
       env: {
         ...options.env,
@@ -248,15 +344,78 @@ export async function pushUpToCommit(
   branch: string,
   options: GitCommandOptions
 ): Promise<string> {
+  assertSafeRevision(hash);
+  assertSafeRevision(branch);
   // 校验目标提交确实是该分支的祖先，避免推送无关提交
   const ancestorCheck = await gitExec(
     ['merge-base', '--is-ancestor', hash, branch],
     options
-  ).catch(() => null);
-  if (!ancestorCheck || ancestorCheck.exitCode !== 0) {
+  );
+  if (ancestorCheck.exitCode !== 0) {
     throw new Error(`提交 ${hash.slice(0, 7)} 不在分支 ${branch} 的历史中`);
   }
 
-  await gitExecStrict(['push', 'origin', branch], options);
-  return `${branch} -> origin/${branch}`;
+  // 按真实 upstream 推送；本地分支名与远端分支名可能不同，必须用 refspec
+  let remote: string | undefined;
+  let remoteBranch = branch;
+  const upstream = await getBranchUpstream(branch, options);
+  if (upstream) {
+    remote = upstream.remote;
+    remoteBranch = upstream.branch;
+  } else {
+    const remotesResult = await gitExec(['remote'], options);
+    const remotes = remotesResult.stdout
+      .split('\n')
+      .map((name) => name.trim())
+      .filter(Boolean);
+    remote = remotes.includes('origin')
+      ? 'origin'
+      : remotes.length === 1
+        ? remotes[0]
+        : undefined;
+    if (!remote) {
+      throw new Error('当前分支未配置上游且无法确定推送的远程仓库，请先配置 upstream');
+    }
+  }
+
+  await gitExecStrict(['push', remote, `${branch}:${remoteBranch}`], options);
+  return `${branch} -> ${remote}/${remoteBranch}`;
+}
+
+/**
+ * 撤销提交 / 移动当前分支引用（git reset）
+ * @param hash 目标提交
+ * @param mode reset 模式（只允许 soft/mixed/hard）
+ * @param options Git 命令选项
+ */
+export async function resetToCommit(
+  hash: string,
+  mode: 'soft' | 'mixed' | 'hard',
+  options: GitCommandOptions
+): Promise<void> {
+  if (mode !== 'soft' && mode !== 'mixed' && mode !== 'hard') {
+    throw new Error(`不支持的 reset 模式: ${String(mode)}`);
+  }
+  const fullHash = await resolveCommitHash(hash, options);
+  await gitExecStrict(['reset', `--${mode}`, fullHash], options);
+}
+
+/**
+ * 摘取指定提交（git cherry-pick）
+ * @param hash 目标提交
+ * @param options Git 命令选项
+ */
+export async function cherryPickCommit(hash: string, options: GitCommandOptions): Promise<void> {
+  const fullHash = await resolveCommitHash(hash, options);
+  await gitExecStrict(['cherry-pick', fullHash], options);
+}
+
+/**
+ * 反向应用指定提交（git revert，自动使用原提交信息）
+ * @param hash 目标提交
+ * @param options Git 命令选项
+ */
+export async function revertCommit(hash: string, options: GitCommandOptions): Promise<void> {
+  const fullHash = await resolveCommitHash(hash, options);
+  await gitExecStrict(['revert', '--no-edit', fullHash], options);
 }

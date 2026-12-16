@@ -72,6 +72,9 @@ export {
   rewordCommit,
   dropCommit,
   pushUpToCommit,
+  resetToCommit,
+  cherryPickCommit,
+  revertCommit,
 } from './git/commit-edit.js';
 
 // 暂存区管理

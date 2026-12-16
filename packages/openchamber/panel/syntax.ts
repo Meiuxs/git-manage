@@ -1194,8 +1194,9 @@ function fenceLanguage(tag: string): LanguageId {
  * @param start 起始下标
  * @param tokens 输出数组
  */
-function scanMarkdownInline(line: string, start: number, tokens: SyntaxToken[]): void {
+function scanMarkdownInline(line: string, start: number, tokens: SyntaxToken[], depth = 0): void {
   let i = start;
+  let linksDisabled = false;
   while (i < line.length) {
     if (line.startsWith('<!--', i)) {
       const endIdx = line.indexOf('-->', i + 4);
@@ -1214,13 +1215,13 @@ function scanMarkdownInline(line: string, start: number, tokens: SyntaxToken[]):
       i = end;
       continue;
     }
-    if (line[i] === '[') {
-      const closeBracket = line.indexOf(']', i + 1);
-      if (closeBracket !== -1 && line[closeBracket + 1] === '(') {
+    if (line[i] === '[' && !linksDisabled && depth < 16) {
+      const closeBracket = line.indexOf('](', i + 1);
+      if (closeBracket !== -1) {
         const closeParen = line.indexOf(')', closeBracket + 2);
         if (closeParen !== -1) {
           pushToken(tokens, '[', 'operator');
-          scanMarkdownInline(line.slice(i + 1, closeBracket), 0, tokens);
+          scanMarkdownInline(line.slice(i + 1, closeBracket), 0, tokens, depth + 1);
           pushToken(tokens, '](', 'operator');
           pushToken(tokens, line.slice(closeBracket + 2, closeParen), 'string');
           pushToken(tokens, ')', 'operator');
@@ -1228,6 +1229,8 @@ function scanMarkdownInline(line: string, start: number, tokens: SyntaxToken[]):
           continue;
         }
       }
+      // 一旦后续不存在完整的 `](...)`，剩余 `[` 无需再重复向后搜索
+      linksDisabled = true;
     }
     if (line[i] === '*' || line[i] === '_') {
       pushToken(tokens, line[i]!, 'operator');
@@ -1248,7 +1251,9 @@ function scanMarkdownInline(line: string, start: number, tokens: SyntaxToken[]):
  * @param state 跨行状态
  * @returns token 列表
  */
-function scanMarkdownLine(line: string, state: ScanState): SyntaxToken[] {
+const MAX_MARKDOWN_FENCE_DEPTH = 16;
+
+function scanMarkdownLine(line: string, state: ScanState, depth = 0): SyntaxToken[] {
   const tokens: SyntaxToken[] = [];
 
   // 代码围栏内部
@@ -1267,12 +1272,16 @@ function scanMarkdownLine(line: string, state: ScanState): SyntaxToken[] {
       pushToken(tokens, line, 'plain');
       return tokens;
     }
+    if (state.fenceLanguage === 'markdown' && depth >= MAX_MARKDOWN_FENCE_DEPTH) {
+      pushToken(tokens, line, 'plain');
+      return tokens;
+    }
     const subState = state.fenceState ?? createScanState();
     let subTokens: SyntaxToken[];
     if (state.fenceLanguage === 'html') subTokens = scanHtmlLine(line, subState, true);
     else if (state.fenceLanguage === 'xml') subTokens = scanHtmlLine(line, subState, false);
     else if (state.fenceLanguage === 'diff') subTokens = scanDiffLine(line);
-    else if (state.fenceLanguage === 'markdown') subTokens = scanMarkdownLine(line, subState);
+    else if (state.fenceLanguage === 'markdown') subTokens = scanMarkdownLine(line, subState, depth + 1);
     else subTokens = scanGenericLine(line, getGenericConfig(state.fenceLanguage), subState);
     for (const token of subTokens) tokens.push(token);
     state.fenceState = subState;

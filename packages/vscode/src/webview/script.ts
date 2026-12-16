@@ -640,12 +640,15 @@ export const PANEL_SCRIPT = `
             return;
           }
 
-          // 普通点击：单选，清空多选
+          // 普通点击：单选，清空多选与旧提交详情，避免旧分支选中残留
           state.selectedBranches = new Set();
           state.selectedBranch = branch.name;
+          resetCommitSelection();
+          detailSeq += 1;
           // 图标列的可用态依赖选中分支，选中后需同步刷新
           renderSidebar();
           renderBranches();
+          renderDetail();
           void loadCommits(branch.name);
         };
         list.appendChild(row);
@@ -823,47 +826,116 @@ export const PANEL_SCRIPT = `
   }
 
   // ---- 数据加载 ----
+  let loadSeq = 0;
+  let commitSeq = 0;
+  let detailSeq = 0;
+
+  /** 清空当前提交选中态与详情 */
+  function resetCommitSelection() {
+    state.selectedCommit = null;
+    state.detail = null;
+    state.diffs = [];
+    state.expandedFiles = new Set();
+  }
+
+  /**
+   * 仓库切换时重置全部仓库相关状态并递增请求序号，丢弃旧仓库的在途响应
+   */
+  function resetRepositoryState() {
+    loadSeq += 1;
+    commitSeq += 1;
+    detailSeq += 1;
+    state.branches = [];
+    state.commits = [];
+    state.selectedBranch = null;
+    state.selectedBranches = new Set();
+    resetCommitSelection();
+    state.branchFilter = '';
+    state.search = '';
+    state.useRegex = false;
+    state.caseSensitive = false;
+    state.filterBranch = null;
+    state.filterUser = null;
+    state.filterDateFrom = null;
+    state.filterDateTo = null;
+    state.filterPath = null;
+    state.favorite = new Set();
+    state.myBranches = new Set();
+    state.onlyMyBranches = false;
+    state.commandLogs = [];
+    state.worktrees = [];
+    state.error = null;
+  }
+
+  /** 处理仓库切换事件 */
+  function handleRepositoryChanged() {
+    resetRepositoryState();
+    renderSidebar();
+    renderToolbar();
+    renderBranches();
+    renderCommits();
+    renderDetail();
+    renderBottom();
+    void loadAll();
+  }
+
   async function loadAll() {
+    const token = ++loadSeq;
     state.error = null;
     renderBranches();
     try {
-      state.branches = await call('getBranches');
+      const branches = await call('getBranches');
+      if (token !== loadSeq) return;
+      state.branches = branches || [];
       // 收藏为本地状态，与分支一起加载，失败不影响主流程
+      let favs = [];
       try {
-        const favs = await call('getFavorites');
-        state.favorite = new Set(favs || []);
+        favs = await call('getFavorites');
       } catch (err) {
-        state.favorite = new Set();
+        favs = [];
       }
+      if (token !== loadSeq) return;
+      state.favorite = new Set(favs || []);
       renderSidebar();
       renderBranches();
       await loadCommits(state.selectedBranch || undefined);
     } catch (err) {
+      if (token !== loadSeq) return;
       state.error = String(err.message || err);
       renderBranches();
     }
   }
 
   async function loadCommits(branch) {
+    const token = ++commitSeq;
     try {
       // 路径为单选，交给 git 的 pathspec
       const paths = state.filterPath ? [state.filterPath] : undefined;
       logDebug('panel', 'load_commits', { branch: branch, paths: paths });
       // 取全量历史；保留一个很高的安全上限，避免仓库异常大时一次性拉爆内存
       const loaded = await call('getCommitLog', { branch: branch, limit: 20000, paths: paths });
+      if (token !== commitSeq) return;
       state.commits = loaded || [];
       if (state.commits.length >= 20000) {
         log('warn', 'panel', 'commit_limit_reached', { count: state.commits.length });
       }
+      // 当前选中提交已不在新列表中时清空选中与详情
+      if (state.selectedCommit && !state.commits.some(function (c) { return c.hash === state.selectedCommit; })) {
+        resetCommitSelection();
+        detailSeq += 1;
+        renderDetail();
+      }
       logDebug('panel', 'load_commits_done', { count: state.commits.length });
       renderCommits();
     } catch (err) {
+      if (token !== commitSeq) return;
       logError('panel', 'load_commits_failed', { error: String(err && err.message ? err.message : err) });
       toast('读取提交失败：' + (err.message || err), true);
     }
   }
 
   async function loadDetail(hash) {
+    const token = ++detailSeq;
     state.detail = null;
     state.diffs = [];
     state.expandedFiles = new Set();
@@ -873,12 +945,36 @@ export const PANEL_SCRIPT = `
         call('getCommitDetail', { hash: hash }),
         call('getCommitDiffs', { hash: hash }),
       ]);
+      if (token !== detailSeq) return;
       state.detail = results[0];
       state.diffs = results[1] || [];
       renderDetail();
     } catch (err) {
+      if (token !== detailSeq) return;
       toast('读取提交详情失败：' + (err.message || err), true);
     }
+  }
+
+  /**
+   * 选中并定位到指定提交（供面板初始定位与 focusCommit 事件使用）
+   * @param hash 提交哈希
+   */
+  async function focusCommitByHash(hash) {
+    if (!hash) return;
+    const target = state.commits.find(function (c) {
+      return c.hash === hash || c.hash.indexOf(hash) === 0;
+    });
+    const resolved = target ? target.hash : hash;
+    state.selectedCommit = resolved;
+    highlightSelectedCommit();
+    const rows = document.querySelectorAll('.commit-item');
+    for (let i = 0; i < rows.length; i += 1) {
+      if (rows[i].dataset.hash === resolved && rows[i].scrollIntoView) {
+        rows[i].scrollIntoView({ block: 'nearest' });
+        break;
+      }
+    }
+    await loadDetail(resolved);
   }
 
   async function runCommitAction(action) {
@@ -971,6 +1067,32 @@ export const PANEL_SCRIPT = `
   /**
    * 删除所选分支
    */
+  /**
+   * 判断错误信息是否表示分支未合并（兼容中英文 git 输出）
+   * @param message 错误信息
+   * @returns 是否未合并
+   */
+  function isNotMergedError(message) {
+    return /not fully merged/i.test(message) || /未完全合并|尚未合并|未合并/.test(message);
+  }
+
+  /**
+   * 删除单个分支：远程分支走远程删除，本地分支走本地删除
+   * @param name 分支名
+   */
+  async function deleteSingleBranch(name) {
+    const info = state.branches.find(function (b) { return b.name === name; });
+    if (info && info.isRemote) {
+      const remote = info.remote || name.split('/')[0];
+      const branchName = remote && name.indexOf(remote + '/') === 0
+        ? name.slice(remote.length + 1)
+        : name;
+      await call('deleteRemoteBranch', { remote: remote, name: branchName });
+      return;
+    }
+    await call('deleteBranch', { name: name });
+  }
+
   async function deleteBranchFlow() {
     const targets = deleteTargets();
     if (!targets.length) { toast('请先选择分支', true); return; }
@@ -987,10 +1109,11 @@ export const PANEL_SCRIPT = `
     for (let i = 0; i < targets.length; i += 1) {
       const name = targets[i];
       try {
-        await call('deleteBranch', { name: name });
+        await deleteSingleBranch(name);
       } catch (err) {
         const message = String(err.message || err);
-        if (message.indexOf('not fully merged') >= 0) needForce.push(name);
+        const info = state.branches.find(function (b) { return b.name === name; });
+        if ((!info || !info.isRemote) && isNotMergedError(message)) needForce.push(name);
         else failed.push(name);
       }
     }
@@ -1991,8 +2114,10 @@ export const PANEL_SCRIPT = `
     }
 
     if (message.type === 'event') {
-      if (message.name === 'repositoryChanged') { void loadAll(); }
-      if (message.name === 'focusCommit' && message.payload) { void loadDetail(message.payload); }
+      if (message.name === 'repositoryChanged') handleRepositoryChanged();
+      if (message.name === 'focusCommit' && message.payload) {
+        void focusCommitByHash(String(message.payload));
+      }
       if (message.name === 'toast') { toast(String(message.payload), false); }
     }
   });
@@ -2004,6 +2129,10 @@ export const PANEL_SCRIPT = `
   renderBranches();
   renderCommits();
   renderDetail();
-  void loadAll();
+  const initialHash = typeof window.__INITIAL_HASH__ === 'string' ? window.__INITIAL_HASH__ : null;
+  void (async function () {
+    await loadAll();
+    if (initialHash) await focusCommitByHash(initialHash);
+  })();
 })();
 `;

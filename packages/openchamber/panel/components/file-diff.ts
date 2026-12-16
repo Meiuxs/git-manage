@@ -233,7 +233,7 @@ export function createFileDiffPanel(
       commitHash: commit?.hash ?? null,
       baseHash: commit?.parents[0] ?? null,
       diffs: getState().diffs,
-      onShowDiff: () => selectFile(diff.path),
+      onShowDiff: (path) => selectFile(path),
       allowHostFiles,
     });
   };

@@ -12,18 +12,44 @@ import { showRenameDialog, showDeleteBranchDialog, parseDeleteBranchError, showR
 import { showBranchDeletedNotify } from './notify';
 import { classifyGitError, isTrackedDirtyCheckoutError, showOperationError } from './errors';
 import { deleteBranches, resolveDeleteTargets } from './batch-delete';
-import { fetchCommitPage } from '../commits';
+import { refreshCommits } from './commit-list';
 import { saveFavorites as saveFavoritesToStorage } from '../favorites';
 import { bindMenuKeyboard } from './menu-keyboard';
 
 /** 隐藏右键菜单 */
 let disposeKeyboard: (() => void) | null = null;
+/** 释放菜单外点击监听（含未触发的延时注册） */
+let disposeOutsideClick: (() => void) | null = null;
 
 export function hideContextMenu(): void {
   disposeKeyboard?.();
   disposeKeyboard = null;
+  disposeOutsideClick?.();
+  disposeOutsideClick = null;
   const existing = document.getElementById('git-context-menu');
   if (existing) existing.remove();
+}
+
+/**
+ * 注册菜单外点击关闭，并在 hideContextMenu 时统一清理，避免监听器泄漏
+ * @param menu 菜单根节点
+ */
+function bindOutsideClick(menu: HTMLElement): void {
+  disposeOutsideClick?.();
+  let timer: number | undefined;
+  const closeHandler = (ev: MouseEvent) => {
+    if (!menu.contains(ev.target as Node)) {
+      hideContextMenu();
+    }
+  };
+  timer = window.setTimeout(() => {
+    timer = undefined;
+    document.addEventListener('click', closeHandler);
+  }, 0);
+  disposeOutsideClick = () => {
+    if (timer !== undefined) window.clearTimeout(timer);
+    document.removeEventListener('click', closeHandler);
+  };
 }
 
 /**
@@ -126,6 +152,7 @@ export async function performBranchDelete(
   service: ServiceClient,
   directory: string,
   branch: Branch,
+  options: { deferUnmergedDialog?: boolean } = {},
 ): Promise<boolean> {
   console.debug(JSON.stringify({ prefix: '[context-menu]', event: 'branch_delete_start', branch: branch.name }));
   try {
@@ -143,10 +170,13 @@ export async function performBranchDelete(
     }));
     if (code === 'NOT_MERGED') {
       // IDEA 未合并语义：仅此时打开强制删除对话框（打开即 force 模式）
-      showDeleteBranchDialog(branch.name, async (force) => {
-        const forceRes = await service.deleteBranch(directory, branch.name, force);
-        await onBranchDeleted(forceRes, branch, service, directory);
-      });
+      // 批量删除中延迟由调用方汇总提示，避免叠出多个全屏对话框后立即报部分失败
+      if (!options.deferUnmergedDialog) {
+        showDeleteBranchDialog(branch.name, async (force) => {
+          const forceRes = await service.deleteBranch(directory, branch.name, force);
+          await onBranchDeleted(forceRes, branch, service, directory);
+        });
+      }
     } else if (code === 'NOT_FOUND') {
       void host.toast({ kind: 'error', message: t('branch.notFound', { name: branch.name }) })
         .catch((toastErr) => {
@@ -310,18 +340,29 @@ export function showContextMenu(
     getState().selectedBranches,
   );
 
+  // 远程分支签出：创建并切换到同名本地跟踪分支，而不是把 HEAD 置为 detached
+  const remoteLocalName = branch.isRemote
+    ? (branch.remote && branch.name.startsWith(`${branch.remote}/`)
+        ? branch.name.slice(branch.remote.length + 1)
+        : branch.name.slice(branch.name.indexOf('/') + 1))
+    : branch.name;
+
   const items: (MenuItem | MenuSeparator)[] = [
     {
       label: t('branch.checkout'),
       action: () => runGitAction({
         service, directory, action: 'checkout', refreshBranches: true, refreshCommits: true,
-        successMessage: t('op.checkoutDone', { name: branch.name }),
+        successMessage: t('op.checkoutDone', { name: remoteLocalName }),
         run: async () => {
-          await service.checkoutBranch(directory, branch.name);
+          if (branch.isRemote) {
+            await service.checkoutNewBranch(directory, remoteLocalName, branch.name);
+          } else {
+            await service.checkoutBranch(directory, branch.name);
+          }
           window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
         },
         handleError: (message) => {
-          if (!isTrackedDirtyCheckoutError(message)) return false;
+          if (branch.isRemote || !isTrackedDirtyCheckoutError(message)) return false;
           promptSmartCheckout(branch, service, directory);
           return true;
         },
@@ -329,6 +370,7 @@ export function showContextMenu(
     },
     {
       label: t('branch.rename'),
+      disabled: branch.isRemote,
       action: () => showRenameDialog(branch, service, directory),
     },
     {
@@ -389,8 +431,8 @@ export function showContextMenu(
     {
       label: t('branch.delete'),
       danger: true,
-      // IDEA DeleteBranchAction：多选时批量删除全部选中分支，含当前分支时整体禁用
-      disabled: deleteTargets.kind === 'current',
+      // IDEA DeleteBranchAction：多选时批量删除全部选中分支，含当前分支/远程分支时整体禁用
+      disabled: deleteTargets.kind === 'current' || deleteTargets.kind === 'remote',
       action: async () => {
         if (deleteTargets.kind !== 'ok') return;
         await deleteBranches(service, host, directory, deleteTargets.targets);
@@ -462,15 +504,7 @@ export function showContextMenu(
     isDisabled: (item) => item.classList.contains('gm-ctx-item-disabled'),
     onClose: hideContextMenu,
   });
-
-  // 点击其他地方关闭
-  const closeHandler = (ev: MouseEvent) => {
-    if (!menu.contains(ev.target as Node)) {
-      hideContextMenu();
-      document.removeEventListener("click", closeHandler);
-    }
-  };
-  setTimeout(() => document.addEventListener("click", closeHandler), 0);
+  bindOutsideClick(menu);
 }
 
 /** 显示提交右键菜单 @param batchHashes 多选批量操作的提交哈希（旧→新）；为 undefined 时显示单提交菜单 */
@@ -563,14 +597,7 @@ export function showCommitContextMenu(
     isDisabled: (item) => item.classList.contains('gm-ctx-item-disabled'),
     onClose: hideContextMenu,
   });
-
-  const closeHandler = (ev: MouseEvent) => {
-    if (!menu.contains(ev.target as Node)) {
-      hideContextMenu();
-      document.removeEventListener("click", closeHandler);
-    }
-  };
-  setTimeout(() => document.addEventListener("click", closeHandler), 0);
+  bindOutsideClick(menu);
 }
 
 /** 单提交右键菜单项 */
@@ -582,17 +609,16 @@ export function showCommitContextMenu(
  * @param directory 仓库目录
  */
 async function reloadCommits(service: ServiceClient, directory: string): Promise<void> {
-  const state = getState();
-  const branch = state.logBranch || undefined;
-  const paths = state.filterPaths.length ? [...state.filterPaths] : undefined;
   try {
-    const page = await fetchCommitPage(service, directory, { branch, paths });
-    setState(s => {
-      s.allCommits = page.commits;
-      s.filteredCommits = page.commits;
-      s.commitsHasMore = page.hasMore;
-    });
-    console.debug(JSON.stringify({ prefix: '[context-menu]', event: 'commits_reloaded', count: page.commits.length }));
+    const [, branches] = await Promise.all([
+      refreshCommits(service, directory),
+      service.getBranches(directory).catch((e: unknown) => {
+        console.error(JSON.stringify({ prefix: '[context-menu]', event: 'branches_reload_error', error: String(e) }));
+        return null;
+      }),
+    ]);
+    if (branches) setState(s => { s.branches = branches; });
+    console.debug(JSON.stringify({ prefix: '[context-menu]', event: 'commits_reloaded', count: getState().allCommits.length }));
   } catch (e) {
     console.error(JSON.stringify({ prefix: '[context-menu]', event: 'commits_reload_error', error: String(e) }));
   }

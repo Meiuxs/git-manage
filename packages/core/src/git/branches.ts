@@ -23,12 +23,13 @@ export async function listBranches(options: GitCommandOptions): Promise<Branch[]
   // 四次查询互不依赖，并行执行：分支列表、当前分支、远程 HEAD 别名、ahead/behind。
   // ahead/behind 用一次 for-each-ref 取全部本地分支的上游差距，
   // 不再逐分支 spawn `git rev-list --count`（分支多时首屏会慢上几秒）。
-  const [result, currentBranch, remotesResult, tracks] = await Promise.all([
-    gitExecStrict('branch -a --format=%(refname:short)|%(objectname:short)|%(subject)', options),
+  const [result, currentBranch, remotesResult, remoteNamesResult, tracks] = await Promise.all([
+    gitExecStrict('branch -a --format=%(refname:short)%09%(objectname:short)%09%(subject)', options),
     getCurrentBranch(options),
-    gitExec(['for-each-ref', '--format=%(refname:short)', 'refs/remotes'], options).catch(() => null),
+    gitExec(['for-each-ref', '--format=%(refname)%09%(refname:short)', 'refs/remotes'], options).catch(() => null),
+    gitExec(['remote'], options).catch(() => null),
     gitExec(
-      ['for-each-ref', '--format=%(refname:short)|%(upstream:track,nobracket)', 'refs/heads'],
+      ['for-each-ref', '--format=%(refname:short)%09%(upstream:track,nobracket)', 'refs/heads'],
       options,
     )
       .then((trackResult) => parseBranchTracks(trackResult.stdout))
@@ -38,28 +39,50 @@ export async function listBranches(options: GitCommandOptions): Promise<Branch[]
   const branches: Branch[] = [];
   const seen = new Set<string>();
 
-  // 远程 HEAD 简称集合：refs/remotes/origin/HEAD → "origin"
+  // 远程名与远程跟踪分支映射：远程名本身可能包含 `/`，不能按第一个 / 切分
+  const remoteNames = (remoteNamesResult?.stdout ?? '')
+    .split('\n')
+    .map((name) => name.trim())
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length);
+  const remoteByShortName = new Map<string, string>();
+  // 远程 HEAD 简称集合：refs/remotes/origin/HEAD → "origin"（远程名含 / 时同样适用）
   const headAliases = new Set<string>();
-  for (const ref of (remotesResult?.stdout ?? '').split('\n')) {
-    const trimmed = ref.trim();
-    // 形如 "origin" 的裸远程名即 origin/HEAD 的简称
-    if (trimmed && !trimmed.includes('/')) headAliases.add(trimmed);
+  for (const line of (remotesResult?.stdout ?? '').split('\n')) {
+    if (!line.trim()) continue;
+    const separator = line.indexOf('\t');
+    if (separator <= 0) continue;
+    const fullRef = line.slice(0, separator).trim();
+    const shortName = line.slice(separator + 1).trim();
+    if (!shortName) continue;
+    if (fullRef.endsWith('/HEAD')) {
+      headAliases.add(shortName);
+      continue;
+    }
+    const matchedRemote = remoteNames.find((remote) => shortName.startsWith(`${remote}/`));
+    const remote = matchedRemote ?? shortName.split('/')[0];
+    if (remote) remoteByShortName.set(shortName, remote);
   }
 
-  // 解析 git branch 输出
+  // 解析 git branch 输出（用制表符分隔：分支名与 subject 都可能包含 `|`）
   if (result.stdout) {
     for (const line of result.stdout.split('\n')) {
       if (!line.trim()) continue;
 
-      const [name, commit, message] = line.split('|');
+      const firstTab = line.indexOf('\t');
+      const secondTab = firstTab >= 0 ? line.indexOf('\t', firstTab + 1) : -1;
+      if (firstTab <= 0 || secondTab < 0) continue;
+      const name = line.slice(0, firstTab);
+      const commit = line.slice(firstTab + 1, secondTab);
+      const message = line.slice(secondTab + 1);
       if (!name) continue;
       // 跳过远程符号引用：git 会把 refs/remotes/<remote>/HEAD 简称为裸的 <remote>
       // （例如 "origin"），它不是真实分支，显示出来会误导
       if (isRemoteHeadAlias(name, headAliases)) continue;
 
       const isCurrent = name === currentBranch;
-      const isRemote = name.startsWith('origin/');
-      const remote = isRemote ? name.split('/')[0] : undefined;
+      const isRemote = remoteByShortName.has(name);
+      const remote = isRemote ? remoteByShortName.get(name) : undefined;
       
       // 上游差距（单次 for-each-ref 的结果）
       const track = tracks.get(name);
@@ -116,7 +139,7 @@ function parseBranchTracks(stdout: string): Map<string, BranchTrack> {
   const tracks = new Map<string, BranchTrack>();
   for (const line of stdout.split('\n')) {
     if (!line) continue;
-    const separator = line.indexOf('|');
+    const separator = line.indexOf('\t');
     if (separator <= 0) continue;
     const name = line.slice(0, separator);
     const track = line.slice(separator + 1);
@@ -262,8 +285,19 @@ export async function getBranchUpstream(
     );
   }
 
-  // 输出形如 origin/dev；按第一个 / 切分，远程分支名部分可继续含 /
+  // 输出形如 origin/dev；远程名本身可能包含 `/`（如 a/b），单独查询 remotename 再剥离前缀
   const upstream = result.stdout;
+  const remoteResult = await gitExec(
+    ['for-each-ref', '--format=%(upstream:remotename)', `refs/heads/${branch}`],
+    options
+  );
+  const remoteName = remoteResult.stdout.trim();
+  if (remoteName) {
+    const prefix = `${remoteName}/`;
+    if (upstream.startsWith(prefix) && upstream.length > prefix.length) {
+      return { remote: remoteName, branch: upstream.slice(prefix.length) };
+    }
+  }
   const sepIndex = upstream.indexOf('/');
   if (sepIndex <= 0 || sepIndex === upstream.length - 1) {
     return null;
@@ -553,13 +587,16 @@ export async function findMyBranches(options: GitCommandOptions): Promise<string
 
   // 本地分支（严格 refs/heads）与远程分支（refs/remotes，排除 */HEAD）
   const branchResult = await gitExec(
-    ['for-each-ref', '--format=%(refname:short)|%(refname)', 'refs/heads', 'refs/remotes'],
+    ['for-each-ref', '--format=%(refname:short)%09%(refname)', 'refs/heads', 'refs/remotes'],
     options
   );
   const local: string[] = [];
   const remote: string[] = [];
   for (const line of (branchResult.stdout ?? '').split('\n')) {
-    const [shortName, fullRef] = line.split('|');
+    const separator = line.indexOf('\t');
+    if (separator <= 0) continue;
+    const shortName = line.slice(0, separator);
+    const fullRef = line.slice(separator + 1);
     if (!shortName || !fullRef) continue;
     if (fullRef.startsWith('refs/heads/')) local.push(shortName);
     else if (fullRef.startsWith('refs/remotes/') && !fullRef.endsWith('/HEAD')) remote.push(shortName);

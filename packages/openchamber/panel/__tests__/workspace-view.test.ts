@@ -362,7 +362,7 @@ describe('createWorkspaceView', () => {
     (document.querySelector('[data-action="commit-push"]') as HTMLElement).click();
 
     await vi.waitFor(() => {
-      expect(service.push).toHaveBeenCalledWith('/repo', { remote: 'upstream', branch: 'dev', setUpstream: false });
+      expect(service.push).toHaveBeenCalledWith('/repo', { remote: 'upstream', branch: 'dev', localBranch: 'main', setUpstream: false });
     });
   });
 

@@ -62,17 +62,19 @@ export interface FileDiff {
 /** Git 状态文件 */
 export interface GitStatusFile {
   path: string;
+  /** 重命名/复制前的路径 */
+  oldPath?: string;
   status: string;
   staged: boolean;
 }
 
-/** Git 状态结果 */
+/** Git 状态结果（与 core StatusResult 保持一致） */
 export interface GitStatusResult {
   currentBranch: string;
-  files: GitStatusFile[];
+  changes: GitStatusFile[];
+  hasChanges: boolean;
   hasStagedChanges: boolean;
   hasUnstagedChanges: boolean;
-  hasUntrackedFiles: boolean;
 }
 
 /** 工作区一侧：已暂存 / 未暂存 */

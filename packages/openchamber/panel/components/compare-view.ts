@@ -26,6 +26,7 @@ import { renderDiffLines, type DiffLayout } from './diff-lines';
 import { createDiffLayoutToggle, defaultDiffLayout } from './diff-layout-toggle';
 import { getStatusClass, getStatusLabel } from './file-status';
 import { bindResizer, type ResizerHandle } from './resizer';
+import { isTopmostOverlay } from './overlay-stack';
 
 /** 视图关闭时的清理句柄 */
 export interface CompareViewHandle {
@@ -306,7 +307,11 @@ export function showCompareBranchesView(
 
   /** Escape 键关闭 */
   const onKeydown = (e: KeyboardEvent): void => {
-    if (e.key === 'Escape') close();
+    if (e.key !== 'Escape') return;
+    // 上层还有对话框时，Escape 只交给最上层处理
+    if (!isTopmostOverlay(overlay)) return;
+    e.stopPropagation();
+    close();
   };
   document.addEventListener('keydown', onKeydown);
 
@@ -558,8 +563,21 @@ export function showCompareBranchesView(
     }));
   };
 
+  /** 加载请求序号：快速切换分支时丢弃过期响应 */
+  let loadSeq = 0;
+
+  /** 清空提交详情与展开区，避免切换分支/同分支时残留旧数据 */
+  const clearDetail = (): void => {
+    selectedHash = null;
+    expandedPath = null;
+    rendered = null;
+    detailEl.innerHTML = '';
+  };
+
   /** 拉取两个方向的提交并渲染 */
   const load = async (): Promise<void> => {
+    const requestId = ++loadSeq;
+    clearDetail();
     leftBtn.textContent = leftBranch;
     rightBtn.textContent = rightBranch;
     leftTitleEl.textContent = t('compare.branchOnly', { branch: leftBranch });
@@ -578,13 +596,15 @@ export function showCompareBranchesView(
     rightCountEl.textContent = '…';
     summaryEl.textContent = '';
 
+    const leftSnapshot = leftBranch;
+    const rightSnapshot = rightBranch;
     try {
       // 左侧：right..left（left 独有）；右侧：left..right（right 独有）
       const [onlyLeft, onlyRight] = await Promise.all([
-        service.getLog(directory, `${rightBranch}..${leftBranch}`),
-        service.getLog(directory, `${leftBranch}..${rightBranch}`),
+        service.getLog(directory, `${rightSnapshot}..${leftSnapshot}`),
+        service.getLog(directory, `${leftSnapshot}..${rightSnapshot}`),
       ]);
-      if (closed) return;
+      if (closed || requestId !== loadSeq) return;
       fill(leftListEl, leftCountEl, onlyLeft);
       fill(rightListEl, rightCountEl, onlyRight);
       summaryEl.textContent = onlyLeft.length === 0 && onlyRight.length === 0
@@ -606,7 +626,7 @@ export function showCompareBranchesView(
         right: rightBranch,
         error: String(e),
       }));
-      if (closed) return;
+      if (closed || requestId !== loadSeq) return;
       const errorText = `${t('compare.loadFailed')}: ${e instanceof Error ? e.message : String(e)}`;
       for (const [target, countEl] of [[leftListEl, leftCountEl], [rightListEl, rightCountEl]] as const) {
         target.innerHTML = '';
@@ -636,7 +656,13 @@ export function showCompareBranchesView(
       if (side === 'left') leftBranch = id;
       else rightBranch = id;
       if (leftBranch === rightBranch) {
-        // 两侧相同时不做比较，重新选择即可
+        // 两侧相同时不做比较，清理旧比较结果并提示重新选择
+        loadSeq += 1;
+        clearDetail();
+        leftListEl.innerHTML = '';
+        rightListEl.innerHTML = '';
+        leftCountEl.textContent = '';
+        rightCountEl.textContent = '';
         summaryEl.textContent = t('compare.sameBranch');
         leftBtn.textContent = leftBranch;
         rightBtn.textContent = rightBranch;

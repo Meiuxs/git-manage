@@ -20,6 +20,7 @@ export type RequestMethod =
   | 'checkoutBranch'
   | 'createBranch'
   | 'deleteBranch'
+  | 'deleteRemoteBranch'
   | 'renameBranch'
   | 'cherryPick'
   | 'revert'
@@ -50,6 +51,8 @@ export interface RequestParams {
   hash?: string;
   /** 分支名 */
   name?: string;
+  /** 远程名 */
+  remote?: string;
   /** 重命名后的新名称 */
   newName?: string;
   /** 创建后是否检出 */
@@ -91,7 +94,7 @@ export interface ExtensionResponse {
 /** 主进程主动推送的事件 */
 export interface ExtensionEvent {
   type: 'event';
-  name: 'repositoryChanged' | 'toast';
+  name: 'repositoryChanged' | 'focusCommit' | 'toast';
   payload?: unknown;
 }
 
@@ -105,6 +108,7 @@ export interface MethodResults {
   checkoutBranch: void;
   createBranch: void;
   deleteBranch: void;
+  deleteRemoteBranch: void;
   renameBranch: void;
   cherryPick: void;
   revert: void;
