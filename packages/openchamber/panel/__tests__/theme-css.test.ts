@@ -69,6 +69,18 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
     expect(css).toMatch(/\.gm-workspace-resizer\[hidden\]\s*\{[^}]*display:\s*none/);
   });
 
+  it('左栏树形层级字号统一：分组计数同一规格，文件夹标题与分支项同为正文刻度', () => {
+    // 所有分组计数共用 .gm-branch-group-count：12px、常规字重、等宽数字
+    expect(css).toMatch(/\.gm-branch-group-count\s*\{[^}]*font-size:\s*var\(--gm-text-2xs\)/);
+    expect(css).toMatch(/\.gm-branch-group-count\s*\{[^}]*font-weight:\s*400/);
+    expect(css).toMatch(/\.gm-branch-group-count\s*\{[^}]*font-variant-numeric:\s*tabular-nums/);
+    // 文件夹标题不靠缩小字号区分层级，与分支项同为 --gm-text-sm（14px）
+    expect(css).toMatch(/\.gm-branch-folder-header\s*\{[^}]*font-size:\s*var\(--gm-text-sm\)/);
+    expect(css).toMatch(/\.gm-branch-remote-header\s*\{[^}]*font-size:\s*var\(--gm-text-sm\)/);
+    // 工作树计数不再另起一套样式，避免与分支分组计数出现字重/字号漂移
+    expect(css).not.toMatch(/\.gm-worktree-count\s*\{/);
+  });
+
   it('交互可访问性：键盘焦点环、收起左栏整体隐藏、差异错误态与选中行操作可见', () => {
     expect(css).toContain(':focus-visible');
     expect(css).toMatch(/\.gm-pane-branch--collapsed\s*\{[^}]*display:\s*none/);

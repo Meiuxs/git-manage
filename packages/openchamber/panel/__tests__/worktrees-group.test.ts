@@ -103,8 +103,10 @@ describe('worktrees-group', () => {
     expect(rows[1]!.textContent).toContain('feat');
     // 操作入口改为右键菜单，行内不再有按钮
     expect(container.querySelectorAll('button').length).toBe(0);
-    // 数量徽标
-    expect(container.querySelector('[data-worktree-count]')?.textContent).toBe('(2)');
+    // 数量徽标：复用分组计数 class，保证与本地/远程分组计数同字号、同字重
+    const countEl = container.querySelector('[data-worktree-count]');
+    expect(countEl?.textContent).toBe('(2)');
+    expect(countEl?.classList.contains('gm-branch-group-count')).toBe(true);
   });
 
   it('detached HEAD 应显示短哈希', async () => {
