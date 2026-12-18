@@ -102,7 +102,7 @@ describe('非 origin 远程（fork 工作流）', () => {
 
     await fetch({ cwd: repoDir }, undefined, undefined, true);
     expect(await git(['rev-parse', 'refs/remotes/upstream/main']))
-      .toBe(await git(['rev-parse', 'HEAD'], bareDir));
+      .toBe(await git(['rev-parse', 'refs/heads/main'], bareDir));
   });
 
   it('pull 未指定 remote 时按当前分支 upstream 拉取', async () => {

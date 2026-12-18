@@ -3,17 +3,19 @@
 # Git Manage
 
 [![CI](https://github.com/Meiuxs/git-manage/actions/workflows/ci.yml/badge.svg)](https://github.com/Meiuxs/git-manage/actions/workflows/ci.yml)
-![version](https://img.shields.io/badge/version-0.0.5-blue)
+![version](https://img.shields.io/badge/version-0.0.11-blue)
 ![license](https://img.shields.io/badge/license-Apache%202.0-blue)
 
-[OpenChamber](https://docs.openchamber.dev/sdk/) eklentisi olarak sunulan, platformlar arası bir grafik Git yönetim aracı. Arayüz etkileşimi IntelliJ IDEA'nın Git araç penceresini yakından izler; IDE tarzı Git iş akışına alışkın geliştiriciler tanıdık dal yönetimi, commit inceleme ve diff karşılaştırmayı her ortamda hemen kullanabilir. Web sitesi: [meiuxs.github.io/git-manage](https://meiuxs.github.io/git-manage/)
+[OpenChamber](https://docs.openchamber.dev/sdk/) ve [VS Code](packages/vscode/README.md) eklentisi olarak sunulan, platformlar arası bir grafik Git yönetim aracı. Arayüz etkileşimi IntelliJ IDEA'nın Git araç penceresini yakından izler; IDE tarzı Git iş akışına alışkın geliştiriciler tanıdık dal yönetimi, commit inceleme ve diff karşılaştırmayı her ortamda hemen kullanabilir. Web sitesi: [meiuxs.github.io/git-manage](https://meiuxs.github.io/git-manage/)
 
 ## Özellikler
 
-- **Dal yönetimi**: Yerel ve uzak dalları gruplar halinde gezinin, sık kullanılanları işaretleyin; tek tıkla oluşturun, yeniden adlandırın, geçiş yapın ve silin. Silmeden önce dal konumu kaydedilir, böylece yanlışlıkla silinen dal bildirimden doğrudan geri alınabilir. Birleştirilmemiş dallar açıkça belirtilir, geçerli dal hatalı işlemlere karşı kilitlenir
-- **Commit geçmişi**: Grafikli commit listesi ve commit ayrıntıları; cherry-pick, revert ve stash gibi yaygın işlemler
-- **Diff karşılaştırma**: Dosya ve commit düzeyinde diff görünümü, sezgisel hazırlama alanı yönetimi
+- **Dal yönetimi**: Yerel ve uzak dalları gruplar halinde gezinin, sık kullanılanları işaretleyin; dalları oluşturun, yeniden adlandırın, geçiş yapın, silin ve karşılaştırın. Silmeden önce dal konumu kaydedilir, böylece yanlışlıkla silinen dal bildirimden doğrudan geri alınabilir. Birleştirilmemiş dallar açıkça belirtilir, geçerli dal hatalı işlemlere karşı kilitlenir
+- **Yerel değişiklikler**: Hazırlanmamış ve hazırlanmış dosyalar için ayrı bölümler; tek dosyada hazırla, hazırlamayı geri al ve vazgeç işlemleri. Commit formu Amend, Commit ve Commit & Push destekler; upstream yoksa onay sonrası otomatik ayarlanabilir
+- **Commit geçmişi**: Grafikli commit listesi ve commit ayrıntıları; cherry-pick, revert, reset ve stash gibi yaygın işlemler
+- **Diff karşılaştırma**: Dosya ve commit düzeyinde diff görünümü; yan yana / birleşik görünüm, satır kaydırma, büyük pencere ve dosya geçmişi
 - **Akıllı filtreleme**: Büyük/küçük harf, düzenli ifade, dal, yazar, tarih ve yolu birleştirerek filtreleyin; yollar IDEA tarzı ağaçta çoklu seçimi destekler
+- **Birden çok proje ve Worktrees**: Sol panelden ana makinede kayıtlı Git projeleri arasında geçiş yapın; Worktrees grubu dal ağacının üstünde yer alır ve oluşturma, kaldırma ile bayat girişleri temizleme destekler
 - **Çok dilli arayüz**: Çince, İngilizce, Japonca, Korece, Almanca, Fransızca dahil 12 dil yerleşik. Arayüz metinleri ve tarih biçimleri sistem diline otomatik uyar; ayrıntılar için [i18n notları](packages/openchamber/I18N.md)
 
 ![Sayfa ekran görüntüsü](docs/images/panel.png)
@@ -55,10 +57,14 @@ https://github.com/Meiuxs/git-manage.git#release
 
 > Not: uzantının sayfası ve servisi derleme çıktısıdır ve kaynak dallarına işlenmez; bu nedenle kaynak dalı doğrudan kurulamaz. Sürümler yalnızca `main` üzerinden üretilir; `dev` geliştirme dalıdır ve özellik dalları yayımlanmaz.
 
+## VS Code uzantısı
+
+VS Code sürümü kenar çubuğunda dal / commit görünümleri ve Konsol ile Worktrees sekmelerini içeren tam bir alt panel sunar. VS Code uzantılar görünümünde `thlg.git-manager-vscode` aramasıyla kurun ya da [Releases](https://github.com/Meiuxs/git-manage/releases) üzerinden `git-manager-vscode-<version>.vsix` indirip “VSIX'ten yükle” ile ekleyin. Ayrıntılar için [VS Code uzantısı README](packages/vscode/README.md) dosyasına bakın.
+
 ## Yol haritası
 
 - Profesyonel Git görselleştirmesini tek bir düzenleyiciye bağlı olmaktan çıkarıp her ortamda rahat bir dal ve commit deneyimi sunmak
-- Temel yetenekleri bağımsız olarak geliştirip OpenChamber, VSCode ve daha fazla platforma taşımak
+- Temel yetenekleri bağımsız olarak geliştirmek — OpenChamber ve VS Code artık destekleniyor, daha fazla platform yolda
 - Olgun IDE'leri ölçü alarak etkileşim ayrıntılarını iyileştirmeye devam etmek; her tıklama sezgisel olsun
 - Açık kaynak, birlikte geliştirme: ilgi ve katkılarınızı bekliyoruz
 

@@ -107,7 +107,7 @@ export function createWorktreesGroup(
         title="${t('worktree.hint')}"
       >
         ${treeCaret(true)}<span class="gm-worktree-title">${t('worktree.title')}</span>
-        <span data-worktree-count class="gm-worktree-count"></span>
+        <span data-worktree-count class="gm-branch-group-count"></span>
       </div>
       <div data-worktree-list id="${listId}" class="gm-worktree-list"></div>
     </div>

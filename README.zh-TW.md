@@ -3,17 +3,19 @@
 # Git Manage
 
 [![CI](https://github.com/Meiuxs/git-manage/actions/workflows/ci.yml/badge.svg)](https://github.com/Meiuxs/git-manage/actions/workflows/ci.yml)
-![version](https://img.shields.io/badge/version-0.0.5-blue)
+![version](https://img.shields.io/badge/version-0.0.11-blue)
 ![license](https://img.shields.io/badge/license-Apache%202.0-blue)
 
-一款跨平台的 Git 圖形化管理工具，以 [OpenChamber](https://docs.openchamber.dev/sdk/) 擴充功能形式提供。在互動設計上深度參考了 IntelliJ IDEA 的 Git 工具窗，讓習慣 IDE 式 Git 工作流的開發者可以無縫上手，熟悉的分支管理、提交瀏覽與差異對比體驗隨處可用。官網：[meiuxs.github.io/git-manage](https://meiuxs.github.io/git-manage/)
+一款跨平台的 Git 圖形化管理工具，同時提供 [OpenChamber](https://docs.openchamber.dev/sdk/) 與 [VS Code](packages/vscode/README.md) 擴充功能。在互動設計上深度參考了 IntelliJ IDEA 的 Git 工具窗，讓習慣 IDE 式 Git 工作流的開發者可以無縫上手，熟悉的分支管理、提交瀏覽與差異對比體驗隨處可用。官網：[meiuxs.github.io/git-manage](https://meiuxs.github.io/git-manage/)
 
 ## 功能特性
 
-- **分支管理**：本機與遠端分支分組瀏覽、收藏常用分支，支援新建、重新命名、切換與刪除；刪除前自動記錄分支位置，誤刪可從通知中一鍵還原；未合併分支會給出明確提醒，目前分支自動鎖定防誤操作
-- **提交歷史**：提交列表與提交圖、提交詳情查看，支援 cherry-pick、revert、stash 等常用提交操作
-- **差異對比**：檔案級與提交級差異查看，直觀的暫存區管理
+- **分支管理**：本機與遠端分支分組瀏覽、收藏常用分支，支援新建、重新命名、切換、刪除與分支比較；刪除前自動記錄分支位置，誤刪可從通知中一鍵還原；未合併分支會給出明確提醒，目前分支自動鎖定防誤操作
+- **本機變更**：未暫存 / 已暫存分區管理，支援檔案層級暫存、取消暫存與捨棄；提交表單支援 Amend、提交與提交並推送，沒有 upstream 時可確認後自動設定
+- **提交歷史**：提交列表與提交圖、提交詳情查看，支援 cherry-pick、revert、reset、stash 等常用提交操作
+- **差異對比**：檔案級與提交級差異，支援並排 / 統一檢視、自動換行、大視窗檢視與檔案歷程
 - **智慧過濾**：大小寫、正則、分支、作者、日期、路徑等多條件組合過濾，路徑支援 IDEA 風格的樹狀多選
+- **多專案與 Worktrees**：在左欄切換宿主已登記的其他 Git 專案；Worktrees 分組位於分支樹頂部，支援新建、移除與清理失效項目
 - **多語言介面**：內建 12 種語言，涵蓋中文、英語、日語、韓語、德語、法語等主流語種，介面文案與日期格式會隨系統語言自動切換，詳見 [多語言說明](packages/openchamber/I18N.md)
 
 ![頁面截圖](docs/images/panel.png)
@@ -55,10 +57,14 @@ https://github.com/Meiuxs/git-manage.git#release
 
 > 說明：擴充功能的頁面與服務為封裝後的產物，不隨原始碼分支提交，因此原始碼分支無法直接安裝。發布僅從主分支（`main`）產出；`dev` 為開發測試分支，功能分支不發布。
 
+## VS Code 擴充功能
+
+VS Code 版提供側邊欄分支 / 提交檢視與底部完整面板（含主控台、Worktrees 頁籤）。在 VS Code 擴充功能面板搜尋 `thlg.git-manager-vscode` 安裝，或從 [Releases](https://github.com/Meiuxs/git-manage/releases) 下載 `git-manager-vscode-<version>.vsix` 後透過「從 VSIX 安裝」載入。詳細功能、命令與使用說明見 [VS Code 擴充功能說明](packages/vscode/README.md)。
+
 ## 未來規劃
 
 - 讓專業的 Git 視覺化能力不再綁定於某一款編輯器，任何環境下都能獲得順手的分支與提交管理體驗
-- 核心能力獨立沉澱，逐步走向 OpenChamber、VSCode 以及更多平台
+- 核心能力獨立沉澱，已支援 OpenChamber 與 VS Code，並繼續擴展到更多平台
 - 以成熟 IDE 為標竿，持續打磨互動細節，讓每一次點擊都符合直覺
 - 開源共建，歡迎關注與參與
 

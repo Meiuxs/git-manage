@@ -624,12 +624,12 @@ select:focus-visible,
   margin-left: 0;
 }
 
-/* 文件夹分组标题行 */
+/* 文件夹分组标题行：字号与分支项同为正文刻度，层级靠缩进/弱化色表达，不靠缩小字号 */
 .gm-branch-folder-header {
   display: flex;
   align-items: center;
   padding: 5px 10px 5px 28px;
-  font-size: var(--gm-text-label);
+  font-size: var(--gm-text-sm);
   color: var(--gm-muted);
   font-weight: 500;
   cursor: pointer;
@@ -641,12 +641,12 @@ select:focus-visible,
   color: var(--gm-fg);
 }
 
-/* 远程 origin 分组行（一级，缩进同本地文件夹） */
+/* 远程 origin 分组行（一级，缩进同本地文件夹；字号同文件夹标题） */
 .gm-branch-remote-header {
   display: flex;
   align-items: center;
   padding: 5px 10px 5px 28px;
-  font-size: var(--gm-text-label);
+  font-size: var(--gm-text-sm);
   color: var(--gm-muted);
   font-weight: 500;
   cursor: pointer;
@@ -3197,11 +3197,7 @@ body.gm-resizing-v {
   color: inherit;
 }
 
-.gm-worktree-count {
-  margin-left: 4px;
-  font-size: var(--gm-text-xs);
-  color: var(--gm-subtle);
-}
+/* 计数复用 .gm-branch-group-count（12px/400/tabular-nums），与本地/远程分组计数保持一致 */
 
 .gm-worktree-list {
   display: flex;

@@ -3,17 +3,19 @@
 # Git Manage
 
 [![CI](https://github.com/Meiuxs/git-manage/actions/workflows/ci.yml/badge.svg)](https://github.com/Meiuxs/git-manage/actions/workflows/ci.yml)
-![version](https://img.shields.io/badge/version-0.0.5-blue)
+![version](https://img.shields.io/badge/version-0.0.11-blue)
 ![license](https://img.shields.io/badge/license-Apache%202.0-blue)
 
-A cross-platform graphical Git management tool, delivered as an [OpenChamber](https://docs.openchamber.dev/sdk/) extension. Its interaction design closely follows the Git tool window of IntelliJ IDEA, so developers used to an IDE-style Git workflow can get started seamlessly — familiar branch management, commit browsing, and diff comparison, everywhere. Website: [meiuxs.github.io/git-manage](https://meiuxs.github.io/git-manage/)
+A cross-platform graphical Git management tool, delivered as extensions for [OpenChamber](https://docs.openchamber.dev/sdk/) and [VS Code](packages/vscode/README.md). Its interaction design closely follows the Git tool window of IntelliJ IDEA, so developers used to an IDE-style Git workflow can get started seamlessly — familiar branch management, commit browsing, and diff comparison, everywhere. Website: [meiuxs.github.io/git-manage](https://meiuxs.github.io/git-manage/)
 
 ## Features
 
-- **Branch management**: Browse local and remote branches in groups, star favorite branches; create, rename, switch, and delete with one click. The branch position is recorded before deletion, so an accidental delete can be undone directly from the notification. Unmerged branches are clearly flagged, and the current branch is locked to prevent mistakes
-- **Commit history**: Commit list with graph and commit details; common commit operations such as cherry-pick, revert, and stash
-- **Diff comparison**: File-level and commit-level diffs with intuitive staging management
+- **Branch management**: Browse local and remote branches in groups, star favorite branches; create, rename, switch, delete, and compare branches. The branch position is recorded before deletion, so an accidental delete can be undone directly from the notification. Unmerged branches are clearly flagged, and the current branch is locked to prevent mistakes
+- **Local changes**: Separate unstaged and staged sections for staging, unstaging, and discarding individual files; the commit form supports Amend, Commit, and Commit & Push, with confirmation to set an upstream when none exists
+- **Commit history**: Commit list with graph and commit details; common commit operations such as cherry-pick, revert, reset, and stash
+- **Diff comparison**: File-level and commit-level diffs with side-by-side / unified views, line wrapping, a large window, and file history
 - **Smart filtering**: Combine filters by case sensitivity, regex, branch, author, date, and path; paths support IDEA-style tree multi-select
+- **Multi-project & Worktrees**: Switch between Git projects registered in the host from the left pane; the Worktrees group sits atop the branch tree with create, remove, and prune actions
 - **Multilingual UI**: 12 built-in languages covering Chinese, English, Japanese, Korean, German, French, and more. UI text and date formats follow the system language automatically — see [i18n notes](packages/openchamber/I18N.md)
 
 ![Git Manager page screenshot](docs/images/panel.png)
@@ -55,10 +57,14 @@ https://github.com/Meiuxs/git-manage.git#release
 
 > Note: the extension's page and service are build artifacts and are not committed to source branches, so a source branch cannot be installed directly. Releases are produced from `main` only; `dev` is the development branch, and feature branches are not released.
 
+## VS Code extension
+
+The VS Code version provides sidebar branch / commit views and a full bottom panel (with Console and Worktrees tabs). Install it from the VS Code Extensions view by searching for `thlg.git-manager-vscode`, or download `git-manager-vscode-<version>.vsix` from [Releases](https://github.com/Meiuxs/git-manage/releases) and use "Install from VSIX". See the [VS Code extension README](packages/vscode/README.md) for features, commands, and usage notes.
+
 ## Roadmap
 
 - Free professional Git visualization from any single editor — a comfortable branch and commit experience in every environment
-- Distill core capabilities and bring them to OpenChamber, VSCode, and more platforms
+- Distill core capabilities; now available for OpenChamber and VS Code, with more platforms to come
 - Keep polishing interaction details against the bar set by mature IDEs, so every click feels natural
 - Built in the open — contributions and attention are welcome
 

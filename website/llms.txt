@@ -1,6 +1,6 @@
 # Git Manager
 
-> Git Manager is an open-source (Apache-2.0) graphical Git management extension, available for two hosts: OpenChamber and VS Code. Features: branch management with recovery, commit history/graph, diff view, multi-criteria filtering, 12 UI languages.
+> Git Manager is an open-source (Apache-2.0) graphical Git management extension, available for two hosts: OpenChamber and VS Code. Features: branch management with recovery and compare, local changes & staging, commit history/graph, diff view (side-by-side/unified), worktrees, multi-project switching, multi-criteria filtering, 12 UI languages.
 
 ## Pages
 

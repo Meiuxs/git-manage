@@ -35,7 +35,18 @@ pnpm monorepo（`pnpm-workspace.yaml` → `packages/*`）：
 - `packages/openchamber`：OpenChamber 扩展，esbuild 打 panel 与服务端，`pack` 产出 zip。
 - `packages/vscode`：VS Code 扩展，esbuild 构建，`package` 产出 vsix。
 - `website/`：GitHub Pages 静态站点（中英双语，无构建步骤，直接上传）。
-- `docs/`：设计说明与兼容性文档。
+- `docs/`：设计说明与兼容性文档；界面视觉/交互以 `docs/ux-design-rules.md` 为唯一规范来源，多语言约定见 `packages/openchamber/I18N.md`。
+
+## 代码检索（CodeGraph MCP）
+
+仓库根目录已带 `.codegraph/`（只提交 `.gitignore`，索引数据库/进程文件都在本机，不提交），理解或定位代码时优先用 CodeGraph，不要一上来就 `grep`/`find`/逐个读文件。
+
+- **MCP 工具**：调用 `codegraph_explore`，一次返回相关符号的逐行源码、调用路径与影响范围。工具可能被延迟加载，先按名字加载 schema（`ToolSearch` 查询 `select:mcp__codegraph__codegraph_explore`）再调用。
+- **工作目录/多项目**：本仓库是 pnpm workspace，查询 `packages/core`、`packages/openchamber` 等子包时传 `projectPath` 指向对应目录，让工具定位最近的 `.codegraph/`。
+- **MCP 不可用时**：退回同名 CLI，例如 `codegraph explore "createBranchPanel"`，输出与 MCP 一致。
+- **适用场景**：查符号定义与引用、跨文件调用链、动态分发跳转、改动前评估影响面、回答「某功能怎么实现」。
+- **不适用场景**：纯文本搜索（界面文案 `i18n.ts`、注释、README/docs、配置）、已知文件的精确读取、git 历史与分支操作——这些直接用 Grep/Read/Bash。
+- **边界**：没有 `.codegraph/` 的仓库或子目录就退回内置检索，不要自行执行 `codegraph init` 或提交索引文件；CodeGraph 结果是导航辅助，修改代码前仍要读源码确认。
 
 ## 常用命令
 
@@ -74,13 +85,29 @@ corepack pnpm run test:blackbox     # 真实 service 进程 + HTTP
   - 发布串行排队，不会并发强推 `release` 分支。
 - `website/**` 有变更时自动部署 GitHub Pages（仅 `main`）。
 
+## UX 与界面规范
+
+完整规则见 `docs/ux-design-rules.md`，改动面板前必读；这里只列必须遵守的硬约束：
+
+- **只走语义层**：组件样式消费 `styles.css` 的 `--gm-*` token 与 `.gm-*` class；禁止写死十六进制颜色、`font-size: Npx`、裸圆角；`--oc-*` 只允许出现在文件顶部 token 块；组件不得单独写暗色覆盖。
+- **内联样式仅限运行时几何**：坐标/宽高/transform 等由 JS 计算的值可用内联样式，主题与静态样式一律进 `styles.css`（`theme-helpers.ts` 会校验）。
+- **字号刻度固定**：正文 13px（`--gm-text-sm`/`--gm-text-base`）、辅助/徽标 12.5px（`--gm-text-xs`）、控件/分组标题 12px（`--gm-text-label`）、元信息/计数 12px（`--gm-text-2xs`）、标题 16px（`--gm-text-lg`）。组件规则不直接写 rem 字号，统一消费 `--gm-text-*`；1rem 跟随宿主正文字号缩放。层级用缩进、色阶、字重表达，不要靠缩小字号。
+- **同类元素复用 class**：分组计数统一 `.gm-branch-group-count`（12px / 400 / `tabular-nums`）；文件夹标题与分支项同为 `--gm-text-sm`（13px）；改样式先找可复用 class，别复制一份再微调。
+- **主题与层级**：面板底色用表面色阶 + `--gm-hairline` 分区，不堆 1px 边框、不逐行画线；浮层用 `--gm-popup-bg` / `--gm-popup-shadow`，动效只动 `opacity` / `transform` 并尊重 `prefers-reduced-motion`。
+- **文案全部 i18n**：界面可见文案（含 title/placeholder/空态/toast/错误）一律 `t('key')`，新增 key 补齐 12 种语言，禁止硬编码；日期用 `getLang()`。
+- **状态与可访问性**：悬停/选中/当前/禁用（置灰 + 原因提示 + 拦截点击）/焦点（`:focus-visible`）齐全；折叠加 `aria-expanded`，开关加 `aria-pressed`，纯图标按钮加 `title` 与 `aria-label`；`hidden` 控制的 flex 容器补 `[hidden] { display: none; }`；颜色不作为唯一信息通道。
+- **视觉回归有守卫**：修界面问题必须同步补测试（`theme-css.test.ts` 断言 CSS 规则，组件测试断言语义 class），在 `docs/ux-design-rules.md` 增改规则时保持文档与实现一致。
+
 ## 代码约定
 
 - TypeScript strict；ESLint 9 扁平配置见 `eslint.config.mjs`，`@typescript-eslint/no-explicit-any` 为 warn，不要新增无注释的 `any`。
+- 组件约定：DOM 用 `html` 模板（自动转义 git 数据，图标等可信片段用 `raw()`）；`t()` 取文案；事件监听与订阅在 `dispose()` 中释放；异步操作设进行中标志防重入，失败要有用户可见反馈。
+- 样式改动用 `styles.css` 现有组件分区，新增 token 先确认语义层是否已有可复用项；组件测试用 `theme-helpers.ts` 的 `expectThemedClass` / `expectNoHardcodedHex` / `expectOnlyRuntimeInlineStyles`，只断言语义 class，不断言像素。
 - 测试用 vitest；`packages/vscode` 有独立配置与 `vscode` 模块替身，新增 core 导出时记得同步 `src/__tests__/*.test.ts` 里的替身。
-- 端到端测试用真实 git 仓库：等待界面状态请用条件轮询（`waitFor`），不要用固定 sleep。
+- 端到端/集成测试用真实 git 仓库：等待界面状态请用条件轮询（`waitFor`），不要用固定 sleep；新增行为要带成功与失败路径用例。
 - 跨平台：路径比较用 `realpathSync.native`，不要假设 POSIX 分隔符或大小写敏感。
 - 最低 Git 版本 2.20.0（见 `docs/git-version-compat.md`），新增命令前确认兼容性。
+- 文档同步：改动交互/视觉规则同步更新 `docs/ux-design-rules.md`；新增 i18n key 同步 `packages/openchamber/I18N.md` 的域前缀说明；不新建无必要文档。
 
 ## CI 速查
 

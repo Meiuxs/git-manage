@@ -3,17 +3,19 @@
 # Git Manage
 
 [![CI](https://github.com/Meiuxs/git-manage/actions/workflows/ci.yml/badge.svg)](https://github.com/Meiuxs/git-manage/actions/workflows/ci.yml)
-![version](https://img.shields.io/badge/version-0.0.5-blue)
+![version](https://img.shields.io/badge/version-0.0.11-blue)
 ![license](https://img.shields.io/badge/license-Apache%202.0-blue)
 
-Wieloplatformowe graficzne narzędzie do zarządzania Git, udostępniane jako rozszerzenie [OpenChamber](https://docs.openchamber.dev/sdk/). Jego interfejs nawiązuje ściśle do okna Git w IntelliJ IDEA, dzięki czemu osoby przyzwyczajone do pracy z Git w stylu IDE mogą od razu zacząć: znajome zarządzanie gałęziami, przeglądanie commitów i porównywanie zmian, w każdym środowisku. Strona: [meiuxs.github.io/git-manage](https://meiuxs.github.io/git-manage/)
+Wieloplatformowe graficzne narzędzie do zarządzania Git, udostępniane jako rozszerzenie dla [OpenChamber](https://docs.openchamber.dev/sdk/) i [VS Code](packages/vscode/README.md). Jego interfejs nawiązuje ściśle do okna Git w IntelliJ IDEA, dzięki czemu osoby przyzwyczajone do pracy z Git w stylu IDE mogą od razu zacząć: znajome zarządzanie gałęziami, przeglądanie commitów i porównywanie zmian, w każdym środowisku. Strona: [meiuxs.github.io/git-manage](https://meiuxs.github.io/git-manage/)
 
 ## Funkcje
 
-- **Zarządzanie gałęziami**: Przeglądanie lokalnych i zdalnych gałęzi w grupach, oznaczanie ulubionych; tworzenie, zmiana nazwy, przełączanie i usuwanie jednym kliknięciem. Pozycja gałęzi jest zapisywana przed usunięciem, więc przypadkowe usunięcie można cofnąć bezpośrednio z powiadomienia. Niezmergowane gałęzie są wyraźnie oznaczone, a bieżąca gałąź jest zablokowana przed pomyłkami
-- **Historia commitów**: Lista commitów z grafem i szczegółami; typowe operacje, takie jak cherry-pick, revert i stash
-- **Porównywanie zmian**: Widok różnic na poziomie plików i commitów, z intuicyjnym zarządzaniem obszarem przygotowanym
+- **Zarządzanie gałęziami**: Przeglądanie lokalnych i zdalnych gałęzi w grupach, oznaczanie ulubionych oraz tworzenie, zmiana nazwy, przełączanie, usuwanie i porównywanie gałęzi. Pozycja gałęzi jest zapisywana przed usunięciem, więc przypadkowe usunięcie można cofnąć bezpośrednio z powiadomienia. Niezmergowane gałęzie są wyraźnie oznaczone, a bieżąca gałąź jest zablokowana przed pomyłkami
+- **Lokalne zmiany**: Osobne sekcje dla plików nieprzygotowanych i przygotowanych, z dodawaniem do indeksu, usuwaniem z indeksu i odrzucaniem pojedynczych plików; formularz commita obsługuje Amend, Commit oraz Commit i push, a przy braku upstream może go ustawić po potwierdzeniu
+- **Historia commitów**: Lista commitów z grafem i szczegółami; typowe operacje, takie jak cherry-pick, revert, reset i stash
+- **Porównywanie zmian**: Różnice na poziomie plików i commitów z widokiem obok siebie / ujednoliconym, zawijaniem wierszy, dużym oknem i historią pliku
 - **Inteligentne filtrowanie**: Łączenie filtrów według wielkości liter, wyrażenia regularnego, gałęzi, autora, daty i ścieżki; ścieżki obsługują wielokrotny wybór w drzewie w stylu IDEA
+- **Wiele projektów i Worktrees**: Przełączanie między projektami Git zarejestrowanymi w hoście za pomocą lewego panelu; grupa Worktrees znajduje się na górze drzewa gałęzi i wspiera tworzenie, usuwanie oraz czyszczenie nieaktualnych wpisów
 - **Wielojęzyczny interfejs**: 12 wbudowanych języków, m.in. chiński, angielski, japoński, koreański, niemiecki i francuski; teksty i formaty dat automatycznie dostosowują się do języka systemu, zobacz [uwagi o i18n](packages/openchamber/I18N.md)
 
 ![Zrzut strony](docs/images/panel.png)
@@ -55,10 +57,14 @@ https://github.com/Meiuxs/git-manage.git#release
 
 > Uwaga: strona i usługa rozszerzenia są artefaktami budowania i nie są wersjonowane w gałęziach źródeł, więc gałęzi źródeł nie można zainstalować bezpośrednio. Wydania powstają tylko z `main`; `dev` to gałąź rozwojowa, a gałęzie funkcji nie są publikowane.
 
+## Rozszerzenie VS Code
+
+Wersja VS Code udostępnia widoki gałęzi i commitów na pasku bocznym oraz pełny dolny panel (z zakładkami Konsola i Worktrees). Zainstaluj je w widoku rozszerzeń VS Code, wyszukując `thlg.git-manager-vscode`, lub pobierz `git-manager-vscode-<version>.vsix` z [Releases](https://github.com/Meiuxs/git-manage/releases) i użyj „Zainstaluj z VSIX”. Szczegóły funkcji, poleceń i użycia znajdziesz w [README rozszerzenia VS Code](packages/vscode/README.md).
+
 ## Plany
 
 - Uwolnić profesjonalną wizualizację Git od konkretnego edytora — wygodna praca z gałęziami i commitami w każdym środowisku
-- Rozwijać kluczowe możliwości niezależnie i stopniowo udostępniać je w OpenChamber, VSCode i na kolejnych platformach
+- Rozwijać kluczowe możliwości niezależnie — już dostępne dla OpenChamber i VS Code, kolejne platformy w planach
 - Stale dopracowywać szczegóły interakcji, wzorując się na dojrzałych IDE, by każde kliknięcie było intuicyjne
 - Otwarty kod źródłowy — zapraszamy do udziału
 
