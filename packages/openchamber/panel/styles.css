@@ -12,8 +12,8 @@
  * - 布局面靠色阶分层、不加边框；线只在需要表达含义处出现（分区、空槽、画布）
  * - 控件立起来：半像素描边 + 顶部亮线 + 短阴影；文字域按下沉
  * - 浮层（菜单/弹窗）用玻璃质感 + 分层阴影 + 只动 opacity/transform
- * - 字号一律 rem：1rem = 宿主正文字号（ready.theme.fontSize，默认 14px），
- *   随「设置 → 外观 → 界面字号」缩放，与主界面同一套刻度
+ * - 字号一律 rem 变量：1rem = 宿主正文字号（ready.theme.fontSize，默认 14px），
+ *   随「设置 → 外观 → 界面字号」缩放；面板刻度对齐宿主 UI 文字（13 / 12.5 / 12px）
  */
 
 :root {
@@ -99,13 +99,13 @@
   --gm-hairline: color-mix(in srgb, var(--gm-border) 55%, transparent);
   --gm-hairline-strong: var(--gm-border);
 
-  /* ---- 排版（rem；1rem = 宿主正文字号，默认 14px；刻度 12 / 13 / 14 / 16） ---- */
+  /* ---- 排版（rem；1rem = 宿主正文字号，默认 14px；刻度对齐宿主 UI：12 / 12.5 / 13 / 16） ---- */
   --gm-text-2xs: 0.857rem;   /* 12px：哈希、日期、计数、元信息 */
-  --gm-text-xs: 0.929rem;    /* 13px：次要说明、徽标文字 */
-  --gm-text-sm: 1rem;        /* 14px：正文（提交信息、分支名、菜单、输入） */
-  --gm-text-base: 1rem;      /* 14px：正文（表单/详情复用） */
+  --gm-text-xs: 0.893rem;    /* 12.5px：次要说明、徽标文字 */
+  --gm-text-sm: 0.929rem;    /* 13px：正文（提交信息、分支名、菜单、输入） */
+  --gm-text-base: 0.929rem;  /* 13px：正文（表单/详情复用） */
   --gm-text-lg: 1.143rem;    /* 16px：标题（对话框/首屏） */
-  --gm-text-label: 0.929rem; /* 13px：分组标题、标签页、导航等控件文字 */
+  --gm-text-label: 0.857rem; /* 12px：分组标题、标签页、导航等控件文字 */
 
   /* 语法高亮（diff 行 tokeniser 消费） */
   --gm-syntax-keyword: var(--oc-syntax-keyword, #8250df);
@@ -1191,7 +1191,7 @@ select:focus-visible,
   margin-left: 6px;
   padding: 0 5px;
   border-radius: 2px;
-  font-size: 0.857rem;
+  font-size: var(--gm-text-2xs);
   flex-shrink: 0;
   white-space: nowrap;
 }
@@ -1510,7 +1510,7 @@ body.gm-resizing-v {
   margin-right: 6px;
   text-align: center;
   font-family: var(--gm-mono);
-  font-size: 0.857rem;
+  font-size: var(--gm-text-2xs);
   font-weight: bold;
   line-height: 1.4;
   white-space: nowrap;
@@ -2021,7 +2021,7 @@ body.gm-resizing-v {
   background: var(--gm-accent-tint);
   color: var(--gm-primary-text);
   font-family: var(--gm-mono);
-  font-size: 1.286rem;
+  font-size: var(--gm-text-lg);
   line-height: 1;
 }
 
@@ -3245,13 +3245,13 @@ body.gm-resizing-v {
 
 .gm-worktree-tag-main {
   color: var(--gm-primary-text);
-  font-size: 0.857rem;
+  font-size: var(--gm-text-2xs);
   flex-shrink: 0;
 }
 
 .gm-worktree-tag-lock {
   color: var(--gm-warning-text);
-  font-size: 0.857rem;
+  font-size: var(--gm-text-2xs);
   flex-shrink: 0;
 }
 
@@ -3962,7 +3962,7 @@ body.gm-resizing-v {
   border-radius: 999px;
   background: var(--gm-primary);
   color: var(--gm-primary-fg);
-  font-size: 0.714rem;
+  font-size: var(--gm-text-2xs);
   line-height: 1;
 }
 
@@ -4345,7 +4345,7 @@ body.gm-resizing-v {
   background: transparent;
   color: var(--gm-muted);
   font-family: var(--gm-font);
-  font-size: 1rem;
+  font-size: var(--gm-text-sm);
   line-height: 1;
   cursor: pointer;
   transition: background-color var(--gm-dur-fast) ease-out, color var(--gm-dur-fast) ease-out;
@@ -4502,7 +4502,7 @@ body.gm-resizing-v {
   background: transparent;
   color: var(--gm-muted);
   font-family: var(--gm-font);
-  font-size: 1.15rem;
+  font-size: var(--gm-text-lg);
   line-height: 1;
   cursor: pointer;
 }

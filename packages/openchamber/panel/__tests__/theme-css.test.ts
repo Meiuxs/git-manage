@@ -13,15 +13,16 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
   it('字号使用 rem 变量，跟随宿主的界面字号', () => {
     expect(css).not.toMatch(/font-size:\s*\d+px/);
     expect(css).toContain('font-size: var(--gm-text-sm)');
-    // 1rem = 宿主正文字号（默认 14px）：正文不得小于 1rem
-    expect(css).toContain('--gm-text-sm: 1rem');
-    expect(css).toContain('--gm-text-base: 1rem');
+    // 1rem = 宿主正文内容字号（默认 14px）；正文对齐宿主 UI 文字 13px，标签 12px
+    expect(css).toContain('--gm-text-sm: 0.929rem');
+    expect(css).toContain('--gm-text-base: 0.929rem');
+    expect(css).toContain('--gm-text-label: 0.857rem');
     expect(css).toContain('--gm-text-lg: 1.143rem');
-    // 次要信息不低于 12px（0.857rem），避免又回到 10px 级
-    const smallest = Math.min(
-      ...Array.from(css.matchAll(/font-size:\s*([\d.]+)rem/g), (match) => Number(match[1])),
-    );
-    expect(smallest).toBeGreaterThanOrEqual(0.714);
+    // 组件规则不再直接写死 rem 字号，统一消费 --gm-text-* 语义变量
+    expect(RULES.match(/font-size:\s*[\d.]+rem/g) ?? []).toEqual([]);
+    // 刻度最小值为 12px（0.857rem），避免又回到 10px 级
+    const tokens = Array.from(css.matchAll(/--gm-text-[a-z0-9]+:\s*([\d.]+)rem/g), m => Number(m[1]));
+    expect(Math.min(...tokens)).toBeGreaterThanOrEqual(0.857);
   });
 
   it('颜色语义层映射宿主 --oc-* 变量', () => {
