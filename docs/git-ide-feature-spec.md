@@ -2,6 +2,7 @@
 
 > 基于 IntelliJ IDEA 2026.2 Git Log Tab 官方文档 + 源码分析
 > 目标：以 IntelliJ 的 Git 面板为参照，对齐其功能和交互行为
+> 说明：本文件是功能规格参考，不代表当前实现状态；当前界面规则见 `docs/ux-design-rules.md`，实现状态以 `CHANGELOG.md` 与源码为准。
 
 ---
 

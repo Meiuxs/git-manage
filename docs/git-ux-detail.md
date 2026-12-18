@@ -2,6 +2,7 @@
 
 > 基于 IntelliJ IDEA Git Tool Window 实际截图分析
 > 参考: https://github.com/JetBrains/intellij-community
+> 注意：本文件是 IDEA 功能对照参考；当前实现的视觉与交互规范已定稿于 [`docs/ux-design-rules.md`](ux-design-rules.md)，两者冲突时以新文档为准。
 
 ---
 

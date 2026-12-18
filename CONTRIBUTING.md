@@ -23,10 +23,14 @@ pnpm install
 | 命令 | 说明 |
 | --- | --- |
 | `pnpm test` | 以 watch 模式运行 vitest，开发时边改边测 |
-| `pnpm exec vitest run --dir packages` | 一次性运行全量测试（当前 667 例），提交前自检用 |
-| `pnpm typecheck` | 对 core、openchamber 两个包做全量 TypeScript 类型检查 |
-| `pnpm build` | 构建三个包（core 与 openchamber 各自打包） |
-| `pnpm lint` | 暂不可用：eslint 尚未配置 flat config，接入前请勿依赖此命令 |
+| `pnpm exec vitest run` | 一次性运行 core + openchamber 单测，提交前自检用 |
+| `pnpm --filter git-manager-vscode run test` | 运行 VS Code 扩展单测与端到端流程测试 |
+| `pnpm run test:blackbox` | 启动真实 service 进程，通过 HTTP 验证协议与副作用 |
+| `pnpm typecheck` | 对 core、openchamber、vscode 做全量 TypeScript 类型检查 |
+| `pnpm build` | 构建全部包（core、openchamber、vscode） |
+| `pnpm lint` | 运行 ESLint 9 扁平配置检查 |
+
+> 类型检查与 VS Code 测试依赖 `packages/core/dist`，改动 core 后先执行 `pnpm --filter @git-manage/core run build`；首次拉取也请先 `pnpm build`。
 
 ## 提交规范
 
@@ -46,12 +50,12 @@ pnpm install
 
 提交时有两个钩子会自动执行：
 
-- **pre-commit**：运行两个包的全量类型检查，不通过则提交被拦截
+- **pre-commit**：运行全部包的全量类型检查，不通过则提交被拦截
 - **commit-msg**：使用 commitlint 校验提交信息格式，不符合 Conventional Commits 会被拦截
 
 ## 分支与 PR
 
-- 基于 `dev` 分支开发，从 `dev` 拉出你的特性分支
+- 开发走 `dev` 或 `feature/*`（可从 `dev` 拉出特性分支），经 PR 合入 `main`
 - 单个 PR 只解决一个问题，改动聚焦、便于评审
 - PR 描述请说清楚动机（解决什么问题）与做法（如何解决的）
 - CI 必须全绿：构建、类型检查、全量单元测试全部通过才能合并
@@ -66,12 +70,18 @@ pnpm install
 
 ## 架构速览
 
-项目为 pnpm workspace，包含两个包：
+项目为 pnpm workspace，包含三个包与一个静态站点：
 
-- **`packages/core`**：纯 TypeScript 实现的 Git 能力层，不依赖任何编辑器，可独立复用，目标是逐步支持 OpenChamber、VSCode 等多个平台
+- **`packages/core`**：纯 TypeScript 实现的 Git 能力层，不依赖任何编辑器，可独立复用，供 OpenChamber、VS Code 等宿主共享
 - **`packages/openchamber`**：OpenChamber 扩展包，包含 panel（面板 UI）与 service（服务端，执行 Git 命令）两部分，依赖 core 提供的 Git 能力
+- **`packages/vscode`**：VS Code 扩展，包含侧边栏视图、底部完整面板与扩展命令，同样复用 core
+- **`website/`**：GitHub Pages 静态官网（无构建步骤，直接部署）
 
-以下规格文档可作为贡献方向的参考：
+以下文档可作为贡献方向的参考：
 
-- [docs/git-ide-feature-spec.md](docs/git-ide-feature-spec.md)：IntelliJ IDEA Git 工具窗的功能规格
-- [docs/spec-coverage.md](docs/spec-coverage.md)：规格实现覆盖情况盘点，未覆盖项即是潜在的贡献点
+- [docs/ux-design-rules.md](docs/ux-design-rules.md)：面板视觉与交互规范（界面改动必读）
+- [packages/openchamber/I18N.md](packages/openchamber/I18N.md)：多语言机制与新增文案约定
+- [docs/git-ide-feature-spec.md](docs/git-ide-feature-spec.md)：IntelliJ IDEA Git 工具窗的功能规格（功能对照参考）
+- [docs/spec-coverage.md](docs/spec-coverage.md)：规格实现覆盖情况盘点（历史快照，最新状态以代码与 CHANGELOG 为准）
+- [packages/vscode/README.md](packages/vscode/README.md)：VS Code 扩展功能与命令说明
+- [AGENTS.md](AGENTS.md)：仓库边界、常用命令、UX/开发约定与 CodeGraph 检索说明
