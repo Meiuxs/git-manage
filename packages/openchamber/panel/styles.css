@@ -3034,6 +3034,46 @@ body.gm-resizing-v {
   margin-top: 12px;
 }
 
+/* 合并冲突对话框：冲突文件列表（可滚动，单行省略完整路径见 title） */
+.gm-conflict-list {
+  max-height: 220px;
+  overflow: auto;
+  margin: 4px 0 10px;
+  padding: 4px 0;
+  background: var(--gm-field-bg);
+  box-shadow: var(--gm-field-shadow);
+  border-radius: var(--gm-control-radius);
+}
+.gm-conflict-list[hidden] {
+  display: none;
+}
+
+/* 冲突文件行：状态点 + 路径，颜色不是唯一信息（另有标题与操作说明） */
+.gm-conflict-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  min-width: 0;
+  font-size: var(--gm-text-sm);
+  color: var(--gm-elevated-fg);
+}
+.gm-conflict-row::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--gm-error);
+}
+.gm-conflict-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 路径树列表容器（运行时 height/overflow 由 CSS 承担） */
 .gm-dialog-list {
   height: 240px;

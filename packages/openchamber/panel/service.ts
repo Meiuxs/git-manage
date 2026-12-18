@@ -202,6 +202,11 @@ export function createServiceClient(host: HostClient) {
     return serviceCall('git-merge', { directory, branch });
   }
 
+  /** 放弃当前合并（回滚 merge 状态到合并前） */
+  async function abortMerge(directory: string) {
+    return serviceCall('git-merge-abort', { directory });
+  }
+
   /**
    * 删除分支
    * @param directory - 仓库目录
@@ -741,6 +746,7 @@ export function createServiceClient(host: HostClient) {
     checkoutBranch,
     smartCheckoutBranch,
     mergeBranch,
+    abortMerge,
     deleteBranch,
     restoreBranch,
     deleteRemoteBranch,

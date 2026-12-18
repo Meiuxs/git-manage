@@ -410,6 +410,23 @@ describe('service', () => {
     });
   });
 
+  describe('abortMerge', () => {
+    it('应该请求 git-merge-abort 放弃合并', async () => {
+      mockHost.serviceRequest.mockResolvedValue({
+        status: 200,
+        body: JSON.stringify({ success: true }),
+      });
+
+      await service.abortMerge('/path/to/repo');
+
+      expect(mockHost.serviceRequest).toHaveBeenCalledWith({
+        method: 'POST',
+        path: '/git-merge-abort',
+        body: JSON.stringify({ directory: '/path/to/repo' }),
+      });
+    });
+  });
+
   describe('pull', () => {
     it('应该启动拉取任务并轮询到完成', async () => {
       mockJob();

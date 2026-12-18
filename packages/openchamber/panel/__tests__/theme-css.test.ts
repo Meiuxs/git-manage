@@ -105,4 +105,11 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
     // 引用组在窄列表里可收缩裁切
     expect(css).toMatch(/\.gm-commit-refs\s*\{[^}]*overflow:\s*hidden/);
   });
+
+  it('合并冲突对话框：冲突列表可滚动、路径单行省略、隐藏态生效', () => {
+    expect(css).toMatch(/\.gm-conflict-list\s*\{[^}]*overflow:\s*auto/);
+    expect(css).toMatch(/\.gm-conflict-list\[hidden\]\s*\{[^}]*display:\s*none/);
+    expect(css).toMatch(/\.gm-conflict-path\s*\{[^}]*text-overflow:\s*ellipsis/);
+    expect(css).toMatch(/\.gm-conflict-row\s*\{[^}]*font-size:\s*var\(--gm-text-sm\)/);
+  });
 });

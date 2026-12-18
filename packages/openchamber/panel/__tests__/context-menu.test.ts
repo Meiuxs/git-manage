@@ -3,7 +3,7 @@
  * 覆盖分支右键菜单、单提交/批量提交右键菜单与菜单隐藏逻辑
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { showContextMenu, showCommitContextMenu, hideContextMenu } from '../components/context-menu';
+import { showContextMenu, showCommitContextMenu, hideContextMenu, isMergeConflictFailure } from '../components/context-menu';
 import { host } from '../host';
 import { getState, setState, createInitialState, Branch, CommitInfo, FileDiff, WORKSPACE_REFRESH_EVENT } from '../state';
 import { setLocale, t } from '../i18n';
@@ -66,6 +66,18 @@ function createMockService(): ServiceClient {
     smartCheckoutBranch: vi.fn().mockResolvedValue({ success: true, conflicts: [], stashed: true }),
     getBranches: vi.fn().mockResolvedValue([{ name: 'feature', isCurrent: false, isRemote: false }]),
     mergeBranch: vi.fn().mockResolvedValue(undefined),
+    abortMerge: vi.fn().mockResolvedValue(undefined),
+    getWorkspaceStatus: vi.fn().mockResolvedValue({
+      currentBranch: 'main',
+      hasCommits: true,
+      upstream: null,
+      remotes: [],
+      ahead: 0,
+      behind: 0,
+      staged: [],
+      unstaged: [],
+      conflicted: [],
+    }),
     rebaseBranch: vi.fn().mockResolvedValue(undefined),
     pull: vi.fn().mockResolvedValue(undefined),
     push: vi.fn().mockResolvedValue(undefined),
@@ -510,6 +522,84 @@ describe('context-menu', () => {
 
       expect(service.pull).toHaveBeenCalledWith(DIRECTORY);
       expect(service.push).toHaveBeenCalledWith(DIRECTORY);
+    });
+
+    it('拉取产生冲突时应弹出冲突文件列表对话框并可放弃合并', async () => {
+      const service = createMockService();
+      vi.mocked(service.pull).mockRejectedValue(new Error(
+        'Git 命令执行失败: pull\nerror: CONFLICT (content): Merge conflict in a.ts\nAutomatic merge failed; fix conflicts and then commit the result.',
+      ));
+      vi.mocked(service.getWorkspaceStatus).mockResolvedValue({
+        currentBranch: 'main',
+        hasCommits: true,
+        upstream: 'upstream/main',
+        remotes: ['upstream'],
+        ahead: 1,
+        behind: 1,
+        staged: [],
+        unstaged: [],
+        conflicted: ['a.ts', 'dir/b.ts'],
+      });
+      showContextMenu(createContextMenuEvent(), branch, service, DIRECTORY);
+
+      findMenuItem(getMenu(), '拉取')!.click();
+      await flush(40);
+
+      expect(service.getWorkspaceStatus).toHaveBeenCalledWith(DIRECTORY);
+      const rows = Array.from(document.querySelectorAll('.gm-conflict-row'));
+      expect(rows.map(row => row.textContent)).toEqual(['a.ts', 'dir/b.ts']);
+
+      const abortButton = document.querySelector('[data-conflict-abort] .oc-sdk-btn') as HTMLButtonElement;
+      expect(abortButton).toBeTruthy();
+      abortButton.click();
+      await flush(40);
+
+      expect(service.abortMerge).toHaveBeenCalledWith(DIRECTORY);
+      expect(document.querySelector('[data-conflict-abort]')).toBeNull();
+    });
+
+    it('合并产生冲突时也应弹出冲突对话框', async () => {
+      const service = createMockService();
+      vi.mocked(service.mergeBranch).mockRejectedValue(new Error('CONFLICT (content): Merge conflict in src/x.ts'));
+      vi.mocked(service.getWorkspaceStatus).mockResolvedValue({
+        currentBranch: 'main',
+        hasCommits: true,
+        upstream: null,
+        remotes: [],
+        ahead: 0,
+        behind: 0,
+        staged: [],
+        unstaged: [],
+        conflicted: ['src/x.ts'],
+      });
+      showContextMenu(createContextMenuEvent(), branch, service, DIRECTORY);
+
+      findMenuItem(getMenu(), '合并到当前分支')!.click();
+      await flush(40);
+
+      expect(document.querySelectorAll('.gm-conflict-row')).toHaveLength(1);
+      expect(document.querySelector('.gm-conflict-row')?.textContent).toBe('src/x.ts');
+    });
+
+    it('工作区状态读取失败时应从 git 错误输出解析冲突文件', async () => {
+      const service = createMockService();
+      vi.mocked(service.pull).mockRejectedValue(new Error(
+        'error: CONFLICT (content): Merge conflict in package.json\nerror: CONFLICT (modify/delete): old.txt deleted in HEAD',
+      ));
+      vi.mocked(service.getWorkspaceStatus).mockRejectedValue(new Error('status failed'));
+      showContextMenu(createContextMenuEvent(), branch, service, DIRECTORY);
+
+      findMenuItem(getMenu(), '拉取')!.click();
+      await flush(40);
+
+      expect(document.querySelector('.gm-conflict-row')?.textContent).toBe('package.json');
+    });
+
+    it('isMergeConflictFailure 应识别冲突与未合并文件错误', () => {
+      expect(isMergeConflictFailure('CONFLICT (content): Merge conflict in a.ts')).toBe(true);
+      expect(isMergeConflictFailure('Pulling is not possible because you have unmerged files.')).toBe(true);
+      expect(isMergeConflictFailure('存在合并冲突')).toBe(true);
+      expect(isMergeConflictFailure('fatal: could not read Username')).toBe(false);
     });
 
     it('点击添加收藏应切换 favorites 并写入扩展存储', async () => {
