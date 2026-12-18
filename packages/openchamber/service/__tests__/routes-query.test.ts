@@ -129,6 +129,25 @@ describe('service 路由：查询类', () => {
         expect((status.data as { state: string }).state).not.toBe('running');
       }, { timeout: 10_000 });
     });
+
+    it('无 origin 时应按当前分支 upstream 的远程抓取', async () => {
+      const bareDir = mkdtempSync(join(tmpdir(), 'git-manage-svc-bare-'));
+      try {
+        await execFileAsync('git', ['init', '--bare'], { cwd: bareDir });
+        await git(['remote', 'add', 'upstream', bareDir]);
+        await git(['push', '-u', 'upstream', 'main']);
+
+        const res = await call('git-fetch', { directory: repoDir });
+        expect(res.status).toBe(202);
+        const { jobId } = res.data as { jobId: string };
+        await vi.waitFor(async () => {
+          const status = await call('git-job-status', { jobId });
+          expect((status.data as { state: string }).state).toBe('done');
+        }, { timeout: 10_000 });
+      } finally {
+        rmSync(bareDir, { recursive: true, force: true });
+      }
+    });
   });
 
   describe('/git-branches', () => {

@@ -724,7 +724,8 @@ export async function handleRequest(request: Request): Promise<Response> {
         return Response.json({ success: true });
       }
       case "/git-fetch": {
-        const jobId = startJob(() => fetchRemote({ cwd: directory, timeout: LONG_OP_TIMEOUT_MS }, "origin", undefined, true));
+        // 不写死 origin：按当前分支 upstream 所属远程解析（fork 工作流可能只有 upstream/fork/gitlab）
+        const jobId = startJob(() => fetchRemote({ cwd: directory, timeout: LONG_OP_TIMEOUT_MS }, undefined, undefined, true));
         return Response.json({ jobId }, { status: 202 });
       }
       case "/git-reset": {

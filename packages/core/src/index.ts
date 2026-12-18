@@ -155,6 +155,7 @@ export {
   pull,
   push,
   forcePush,
+  resolveCurrentRemote,
   setUpstream,
 } from './git/remote.js';
 
