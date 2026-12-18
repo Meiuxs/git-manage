@@ -3,17 +3,19 @@
 # Git Manage
 
 [![CI](https://github.com/Meiuxs/git-manage/actions/workflows/ci.yml/badge.svg)](https://github.com/Meiuxs/git-manage/actions/workflows/ci.yml)
-![version](https://img.shields.io/badge/version-0.0.5-blue)
+![version](https://img.shields.io/badge/version-0.0.11-blue)
 ![license](https://img.shields.io/badge/license-Apache%202.0-blue)
 
-[OpenChamber](https://docs.openchamber.dev/sdk/) 확장으로 제공되는 크로스 플랫폼 Git 그래픽 관리 도구입니다. 인터페이스는 IntelliJ IDEA의 Git 도구 창을 충실히 따르므로, IDE 스타일 Git 워크플로에 익숙한 개발자가 어디서든 곧바로 익숙한 브랜치 관리, 커밋 탐색, 차이 비교를 사용할 수 있습니다. 웹사이트: [meiuxs.github.io/git-manage](https://meiuxs.github.io/git-manage/)
+[OpenChamber](https://docs.openchamber.dev/sdk/)와 [VS Code](packages/vscode/README.md) 확장으로 제공되는 크로스 플랫폼 Git 그래픽 관리 도구입니다. 인터페이스는 IntelliJ IDEA의 Git 도구 창을 충실히 따르므로, IDE 스타일 Git 워크플로에 익숙한 개발자가 어디서든 곧바로 익숙한 브랜치 관리, 커밋 탐색, 차이 비교를 사용할 수 있습니다. 웹사이트: [meiuxs.github.io/git-manage](https://meiuxs.github.io/git-manage/)
 
 ## 기능
 
-- **브랜치 관리**: 로컬·원격 브랜치를 그룹으로 탐색하고 즐겨찾기를 지정하며, 생성·이름 변경·전환·삭제를 클릭 한 번으로 처리합니다. 삭제 전에 브랜치 위치를 기록하므로 실수로 삭제해도 알림에서 바로 되돌릴 수 있습니다. 병합되지 않은 브랜치는 명확히 표시되고, 현재 브랜치는 실수를 막기 위해 잠깁니다
-- **커밋 기록**: 그래프와 상세 정보가 있는 커밋 목록, cherry-pick·revert·stash 같은 주요 작업 지원
-- **차이 비교**: 파일 단위와 커밋 단위 차이 보기, 직관적인 스테이징 관리
+- **브랜치 관리**: 로컬·원격 브랜치를 그룹으로 탐색하고 즐겨찾기를 지정하며, 생성·이름 변경·전환·삭제·비교를 지원합니다. 삭제 전에 브랜치 위치를 기록하므로 실수로 삭제해도 알림에서 바로 되돌릴 수 있습니다. 병합되지 않은 브랜치는 명확히 표시되고, 현재 브랜치는 실수를 막기 위해 잠깁니다
+- **로컬 변경 사항**: 스테이지되지 않은 파일과 스테이지된 파일을 구분해 표시하며, 파일 단위 스테이지·언스테이지·버리기를 지원합니다. 커밋 양식은 Amend, Commit, Commit & Push를 지원하고 upstream이 없으면 확인 후 자동으로 설정합니다
+- **커밋 기록**: 그래프와 상세 정보가 있는 커밋 목록, cherry-pick·revert·reset·stash 같은 주요 작업 지원
+- **차이 비교**: 파일 단위와 커밋 단위 차이 보기, 나란히 보기 / 통합 보기, 줄 바꿈, 큰 창 보기, 파일 기록 지원
 - **스마트 필터**: 대소문자, 정규식, 브랜치, 작성자, 날짜, 경로를 조합해 필터링하며, 경로는 IDEA 스타일 트리 다중 선택을 지원합니다
+- **다중 프로젝트 및 Worktrees**: 왼쪽 패널에서 호스트에 등록된 다른 Git 프로젝트로 전환합니다. Worktrees 그룹은 브랜치 트리 상단에 있으며 생성·제거·오래된 항목 정리를 지원합니다
 - **다국어 인터페이스**: 중국어, 영어, 일본어, 한국어, 독일어, 프랑스어 등 12개 언어 내장. UI 문구와 날짜 형식은 시스템 언어에 맞춰 자동으로 바뀌며, 자세한 내용은 [i18n 안내](packages/openchamber/I18N.md)를 참고하세요
 
 ![페이지 스크린샷](docs/images/panel.png)
@@ -55,10 +57,14 @@ https://github.com/Meiuxs/git-manage.git#release
 
 > 참고: 확장의 페이지와 서비스는 빌드 산출물이라 소스 브랜치에 커밋되지 않으므로 소스 브랜치는 직접 설치할 수 없습니다. 릴리스는 `main`에서만 생성되며, `dev`는 개발 브랜치이고 기능 브랜치는 배포하지 않습니다.
 
+## VS Code 확장
+
+VS Code 버전은 사이드바 브랜치 / 커밋 뷰와 콘솔·Worktrees 탭이 포함된 하단 전체 패널을 제공합니다. VS Code 확장 뷰에서 `thlg.git-manager-vscode`를 검색해 설치하거나 [Releases](https://github.com/Meiuxs/git-manage/releases)에서 `git-manager-vscode-<version>.vsix`를 내려받아 「VSIX에서 설치」로 로드하세요. 자세한 기능, 명령, 사용법은 [VS Code 확장 README](packages/vscode/README.md)를 참고하세요.
+
 ## 로드맵
 
 - 전문적인 Git 시각화를 특정 편집기에 묶지 않고, 어떤 환경에서도 편안한 브랜치·커밋 경험 제공
-- 핵심 기능을 독립적으로 다듬어 OpenChamber, VSCode 및 더 많은 플랫폼으로 확장
+- 핵심 기능을 독립적으로 다듬어 OpenChamber와 VS Code를 지원하며 더 많은 플랫폼으로 확장
 - 성숙한 IDE를 기준으로 인터랙션 디테일을 계속 다듬어 모든 클릭이 자연스럽게 느껴지도록 개선
 - 오픈 소스로 함께 만들어 갑니다. 관심과 참여를 환영합니다
 
