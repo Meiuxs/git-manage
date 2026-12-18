@@ -1788,6 +1788,120 @@ export function showAlertDialog(message: string, titleKey = 'dialog.error'): voi
   });
 }
 
+/** 合并冲突对话框参数 */
+export interface MergeConflictDialogOptions {
+  /** 冲突文件路径列表（仓库相对路径） */
+  conflicts: string[];
+  /** 放弃合并回调：执行 git merge --abort 并刷新界面；失败时抛出异常由对话框提示 */
+  onAbort: () => Promise<void>;
+}
+
+/**
+ * 合并冲突对话框
+ * 对齐 IDEA 的合并冲突提示：列出具体冲突文件，引导用户解决后提交，
+ * 或直接放弃合并（git merge --abort）恢复到操作前状态。
+ * @param options 冲突文件与放弃合并回调
+ */
+export function showMergeConflictDialog(options: MergeConflictDialogOptions): void {
+  const kit = new KitHandles();
+  const overlay = html`
+    <div class="gm-dialog-overlay gm-dialog-overlay--top">
+      <div class="gm-dialog-panel gm-dialog-panel--w480">
+        <div class="gm-dialog-title">${t('conflict.title')}</div>
+        <div id="conflict-desc" class="gm-dialog-desc"></div>
+        <div data-conflict-list class="gm-conflict-list"></div>
+        <div class="gm-dialog-note">${t('conflict.resolveHint')}</div>
+        <div class="gm-dialog-actions gm-dialog-actions--top">
+          <div data-conflict-close class="gm-dialog-slot"></div>
+          <div data-conflict-abort class="gm-dialog-slot"></div>
+        </div>
+      </div>
+    </div>
+  `;
+  (overlay.querySelector('#conflict-desc') as HTMLElement).textContent = t('conflict.desc', {
+    count: options.conflicts.length,
+  });
+  const list = overlay.querySelector('[data-conflict-list]') as HTMLElement;
+  if (options.conflicts.length > 0) {
+    for (const file of options.conflicts) {
+      const row = document.createElement('div');
+      row.className = 'gm-conflict-row';
+      const pathEl = document.createElement('span');
+      pathEl.className = 'gm-conflict-path';
+      pathEl.title = file;
+      pathEl.textContent = file;
+      row.appendChild(pathEl);
+      list.appendChild(row);
+    }
+  } else {
+    list.hidden = true;
+  }
+  document.body.appendChild(overlay);
+
+  let closed = false;
+  let untrack: (() => void) | null = null;
+  const close = (): void => {
+    if (closed) return;
+    closed = true;
+    untrack?.();
+    untrack = null;
+    document.removeEventListener('keydown', onKeydown);
+    kit.disposeAll();
+    overlay.remove();
+  };
+  untrack = registerDialogClose(close);
+
+  /** Escape 关闭 */
+  const onKeydown = (e: KeyboardEvent): void => {
+    if (e.key !== 'Escape') return;
+    if (!isTopmostOverlay(overlay)) return;
+    e.stopPropagation();
+    close();
+  };
+  document.addEventListener('keydown', onKeydown);
+
+  mountBtn(kit, overlay.querySelector('[data-conflict-close]') as HTMLElement, {
+    label: t('conflict.close'),
+    variant: 'secondary',
+    onClick: close,
+  });
+
+  let pending = false;
+  let abortHandle: ButtonHandle | null = null;
+  abortHandle = mountBtn(kit, overlay.querySelector('[data-conflict-abort]') as HTMLElement, {
+    label: t('conflict.abort'),
+    variant: 'destructive',
+    onClick: () => {
+      if (pending) return;
+      pending = true;
+      abortHandle?.update({ disabled: true });
+      void options.onAbort()
+        .then(() => {
+          close();
+          void host.toast({ kind: 'success', message: t('conflict.aborted') }).catch(() => {});
+        })
+        .catch((e: unknown) => {
+          const message = errorText(e);
+          console.error(JSON.stringify({ prefix: '[dialog]', event: 'merge_abort_error', error: message }));
+          void host.toast({
+            kind: 'error',
+            message: `${t('conflict.abortFailed')}: ${message}`,
+            copy: true,
+            dismiss: true,
+          }).catch(() => {});
+        })
+        .finally(() => {
+          pending = false;
+          if (!closed) abortHandle?.update({ disabled: false });
+        });
+    },
+  });
+
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) close();
+  });
+}
+
 /** 输入对话框的字段定义 */
 export interface PromptField {
   /** 字段标签 */

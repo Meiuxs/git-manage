@@ -8,7 +8,7 @@ import { getState, setState, Branch, CommitInfo, WORKSPACE_REFRESH_EVENT } from 
 import { t } from '../i18n';
 import { host } from '../host';
 import { ServiceClient, DeleteBranchResult } from '../service';
-import { showRenameDialog, showDeleteBranchDialog, parseDeleteBranchError, showRewordCommitDialog, showConfirmDialog, showCreateBranchDialog } from './dialogs';
+import { showRenameDialog, showDeleteBranchDialog, parseDeleteBranchError, showRewordCommitDialog, showConfirmDialog, showCreateBranchDialog, showMergeConflictDialog } from './dialogs';
 import { showBranchDeletedNotify } from './notify';
 import { classifyGitError, isTrackedDirtyCheckoutError, showOperationError } from './errors';
 import { deleteBranches, resolveDeleteTargets } from './batch-delete';
@@ -229,7 +229,7 @@ async function runGitAction(options: {
   /** 是否刷新提交列表（提交类操作需要） */
   refreshCommits?: boolean;
   /** 自定义错误处理：返回 true 表示已处理，不再弹通用失败提示 */
-  handleError?: (message: string) => boolean;
+  handleError?: (message: string) => boolean | Promise<boolean>;
 }): Promise<void> {
   const { service, directory, action, run, successMessage } = options;
   console.debug(JSON.stringify({ prefix: '[context-menu]', event: `${action}_start` }));
@@ -254,7 +254,7 @@ async function runGitAction(options: {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(JSON.stringify({ prefix: '[context-menu]', event: `${action}_error`, error: message }));
-    if (options.handleError?.(message)) return;
+    if (await options.handleError?.(message)) return;
     const reasonKey = classifyGitError(message);
     // 已知类型用专门文案，其余附带原始错误便于排查
     const text = reasonKey
@@ -379,6 +379,7 @@ export function showContextMenu(
         service, directory, action: 'merge', refreshBranches: true, refreshCommits: true,
         successMessage: t('op.mergeDone', { name: branch.name }),
         run: async () => { await service.mergeBranch(directory, branch.name); },
+        handleError: (message) => handleMergeConflictFailure(service, directory, message),
       }),
     },
     {
@@ -396,6 +397,7 @@ export function showContextMenu(
         service, directory, action: 'pull', refreshBranches: true, refreshCommits: true,
         successMessage: t('op.pullDone'),
         run: async () => { await service.pull(directory); },
+        handleError: (message) => handleMergeConflictFailure(service, directory, message),
       }),
     },
     {
@@ -622,6 +624,75 @@ async function reloadCommits(service: ServiceClient, directory: string): Promise
   } catch (e) {
     console.error(JSON.stringify({ prefix: '[context-menu]', event: 'commits_reload_error', error: String(e) }));
   }
+}
+
+/**
+ * 判断操作失败是否由合并冲突引起
+ * 兼容英文/中文 git 输出，以及「已有未合并文件」导致 pull 被拦截的情况
+ * @param message git 原始错误信息
+ * @returns 是合并冲突错误返回 true
+ */
+export function isMergeConflictFailure(message: string): boolean {
+  const text = message.toLowerCase();
+  return text.includes('conflict')
+    || text.includes('unmerged')
+    || text.includes('未合并')
+    || text.includes('冲突');
+}
+
+/**
+ * 从 git 错误输出中兜底解析冲突文件路径（工作区状态读取失败时使用）
+ * @param message git 原始错误信息
+ * @returns 冲突文件路径列表
+ */
+function parseConflictPaths(message: string): string[] {
+  const paths = new Set<string>();
+  for (const raw of message.split(/\r?\n/)) {
+    const line = raw.trim();
+    const matched = /^(?:error:\s*)?CONFLICT \([^)]*\):\s*(?:Merge conflict in\s+)?(.+)$/.exec(line)
+      ?? /^(?:(?:error|hint):\s*)?(?:Merge conflict in|冲突于)\s+(.+)$/.exec(line);
+    const file = matched?.[1]?.trim();
+    if (file) paths.add(file);
+  }
+  return [...paths];
+}
+
+/**
+ * 合并/拉取冲突的统一处理：弹出冲突文件对话框并提供「放弃合并」
+ * @param service 服务客户端
+ * @param directory 仓库目录
+ * @param message git 原始错误信息
+ * @returns 已处理（确认为冲突错误）返回 true，交回通用错误提示返回 false
+ */
+async function handleMergeConflictFailure(
+  service: ServiceClient,
+  directory: string,
+  message: string,
+): Promise<boolean> {
+  if (!isMergeConflictFailure(message)) return false;
+
+  let conflicts: string[] = [];
+  try {
+    const status = await service.getWorkspaceStatus(directory);
+    conflicts = status.conflicted;
+  } catch (e) {
+    console.error(JSON.stringify({ prefix: '[context-menu]', event: 'conflict_status_error', error: String(e) }));
+  }
+  if (conflicts.length === 0) conflicts = parseConflictPaths(message);
+
+  // 刷新分支/提交与工作区视图，让冲突文件在「本地更改」中可见
+  await reloadCommits(service, directory);
+  window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
+
+  showMergeConflictDialog({
+    conflicts,
+    onAbort: async () => {
+      await service.abortMerge(directory);
+      await reloadCommits(service, directory);
+      window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
+    },
+  });
+  return true;
 }
 
 /**

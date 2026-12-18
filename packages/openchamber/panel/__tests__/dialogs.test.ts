@@ -14,6 +14,7 @@ import {
   showPathFilterDialog,
   showPathTreeDialog,
   showDeleteBranchDialog,
+  showMergeConflictDialog,
 } from '../components/dialogs';
 import { setState, createInitialState, getState } from '../state';
 import type { Branch } from '../state';
@@ -1880,6 +1881,81 @@ describe('dialogs', () => {
       expect(document.querySelector('[data-delete-branch-ok] .oc-sdk-btn')).toBeNull();
       expect(removeSpy.mock.calls.filter(c => c[0] === 'keydown')).toHaveLength(1);
       expect(removeSpy).toHaveBeenCalledWith('keydown', expect.any(Function));
+    });
+  });
+
+  describe('showMergeConflictDialog', () => {
+    it('应展示冲突数量、具体冲突文件列表与放弃合并按钮', () => {
+      showMergeConflictDialog({
+        conflicts: ['bun.lock', 'packages/ui/src/App.tsx'],
+        onAbort: vi.fn(async () => {}),
+      });
+
+      const overlay = getOverlay();
+      expect(overlay.textContent).toContain('合并冲突');
+      expect(overlay.textContent).toContain('2 个文件');
+      const rows = Array.from(overlay.querySelectorAll('.gm-conflict-row'));
+      expect(rows.map(row => row.textContent)).toEqual(['bun.lock', 'packages/ui/src/App.tsx']);
+      expect((rows[0]?.querySelector('.gm-conflict-path') as HTMLElement).title).toBe('bun.lock');
+      expect(kitBtn('conflict-close')).toBeTruthy();
+      expect(kitBtn('conflict-abort')).toBeTruthy();
+      expectThemedClass(overlay.firstElementChild as HTMLElement, 'gm-dialog-panel');
+      expectNoHardcodedHex(overlay);
+    });
+
+    it('冲突列表为空时应隐藏列表容器', () => {
+      showMergeConflictDialog({ conflicts: [], onAbort: vi.fn(async () => {}) });
+      expect((document.querySelector('[data-conflict-list]') as HTMLElement).hidden).toBe(true);
+    });
+
+    it('点击放弃合并应调用 onAbort，成功后关闭并提示', async () => {
+      const onAbort = vi.fn(async () => {});
+      showMergeConflictDialog({ conflicts: ['a.ts'], onAbort });
+
+      kitBtn('conflict-abort').click();
+      await vi.waitFor(() => {
+        expect(document.querySelector('[data-conflict-abort]')).toBeNull();
+      });
+
+      expect(onAbort).toHaveBeenCalledTimes(1);
+      expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
+        kind: 'success',
+        message: '已放弃合并',
+      }));
+    });
+
+    it('放弃合并失败时应保持对话框打开并提示错误', async () => {
+      const onAbort = vi.fn(async () => { throw new Error('fatal: no merge in progress'); });
+      showMergeConflictDialog({ conflicts: ['a.ts'], onAbort });
+
+      kitBtn('conflict-abort').click();
+      await vi.waitFor(() => {
+        expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
+          kind: 'error',
+          message: expect.stringContaining('放弃合并失败'),
+        }));
+      });
+
+      const abortButton = document.querySelector('[data-conflict-abort] .oc-sdk-btn') as HTMLButtonElement;
+      expect(abortButton).toBeTruthy();
+      await vi.waitFor(() => expect(abortButton.disabled).toBe(false));
+    });
+
+    it('关闭按钮、Escape 与点击遮罩应关闭对话框且不触发 onAbort', () => {
+      const onAbort = vi.fn(async () => {});
+      showMergeConflictDialog({ conflicts: ['a.ts'], onAbort });
+      kitBtn('conflict-close').click();
+      expect(document.querySelector('[data-conflict-abort]')).toBeNull();
+
+      showMergeConflictDialog({ conflicts: ['a.ts'], onAbort });
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(document.querySelector('[data-conflict-abort]')).toBeNull();
+
+      showMergeConflictDialog({ conflicts: ['a.ts'], onAbort });
+      clickOverlay(getOverlay());
+      expect(document.querySelector('[data-conflict-abort]')).toBeNull();
+
+      expect(onAbort).not.toHaveBeenCalled();
     });
   });
 
