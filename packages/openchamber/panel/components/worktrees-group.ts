@@ -61,14 +61,26 @@ function lastPathSegment(path: string): string {
 }
 
 /**
- * 工作树行的显示名：分支名优先，detached 用短哈希，裸仓库回退到目录名
+ * 工作树名称：目录名优先；无目录段时回退到分支名或原路径
  * @param worktree worktree 数据
- * @returns 显示名
+ * @returns 名称
  */
-function displayName(worktree: WorktreeInfo): string {
-  if (worktree.detached) return `detached ${worktree.head.slice(0, 7)}`;
+function worktreeName(worktree: WorktreeInfo): string {
+  const segment = lastPathSegment(worktree.path);
+  if (segment) return segment;
   if (worktree.branch) return worktree.branch.replace('refs/heads/', '');
-  return lastPathSegment(worktree.path);
+  return worktree.path;
+}
+
+/**
+ * 绑定分支标签：普通分支显示分支名，detached 显示短哈希，无分支给出明确提示
+ * @param worktree worktree 数据
+ * @returns 分支展示文本
+ */
+function branchLabel(worktree: WorktreeInfo): string {
+  if (worktree.detached) return t('worktree.detached', { hash: worktree.head.slice(0, 7) });
+  if (worktree.branch) return worktree.branch.replace('refs/heads/', '');
+  return t('worktree.noBranch');
 }
 
 /**
@@ -91,6 +103,8 @@ export function createWorktreesGroup(
   /** 首次加载是否已结束：结束前不显示空态，避免「没有 worktree」一闪而过 */
   let loaded = false;
   let items: WorktreeInfo[] = [];
+  /** 用户手动折叠了绑定分支的工作树路径（默认全部展开） */
+  const collapsedPaths = new Set<string>();
   /** 状态订阅取消函数（分支搜索框过滤工作树） */
   let unsubscribe: (() => void) | null = null;
 
@@ -129,14 +143,15 @@ export function createWorktreesGroup(
   const currentFilter = (): string => getState().branchFilter.trim().toLowerCase();
 
   /**
-   * 判断工作树是否匹配当前搜索词（分支名或路径）
+   * 判断工作树是否匹配当前搜索词（名称、绑定分支或路径）
    * @param worktree worktree 数据
    * @param filter 已小写化的搜索词
    * @returns 是否显示
    */
   const matches = (worktree: WorktreeInfo, filter: string): boolean => (
     !filter
-    || displayName(worktree).toLowerCase().includes(filter)
+    || worktreeName(worktree).toLowerCase().includes(filter)
+    || branchLabel(worktree).toLowerCase().includes(filter)
     || worktree.path.toLowerCase().includes(filter)
   );
 
@@ -164,6 +179,19 @@ export function createWorktreesGroup(
     return row;
   };
 
+  /**
+   * 同步单行绑定分支的展开/折叠视觉与 ARIA 状态
+   * @param row 工作树行
+   * @param rowExpanded 是否展开分支行
+   */
+  const applyRowExpanded = (row: HTMLElement, rowExpanded: boolean): void => {
+    row.setAttribute('aria-expanded', rowExpanded ? 'true' : 'false');
+    row.classList.toggle('gm-worktree-row-collapsed', !rowExpanded);
+    row.querySelector('.gm-tree-caret')?.classList.toggle('gm-tree-caret-open', rowExpanded);
+    const branchLine = row.querySelector<HTMLElement>('.gm-worktree-line-branch');
+    if (branchLine) branchLine.hidden = !rowExpanded;
+  };
+
   /** 渲染列表行（受搜索词过滤） */
   const renderList = (): void => {
     const filter = currentFilter();
@@ -182,14 +210,39 @@ export function createWorktreesGroup(
     }
 
     for (const item of visible) {
+      const rowExpanded = !collapsedPaths.has(item.path);
       const row = html`
-        <div class="gm-worktree-row" data-path="${item.path}" title="${item.path}">
+        <div class="gm-worktree-row${rowExpanded ? '' : ' gm-worktree-row-collapsed'}" data-path="${item.path}"
+          role="button" tabindex="0" aria-expanded="${rowExpanded ? 'true' : 'false'}"
+          title="${item.path}">
+          ${treeCaret(rowExpanded)}
           <span class="gm-worktree-icon" aria-hidden="true">${getIcon('folder')}</span>
-          <span class="gm-worktree-name">${displayName(item)}</span>
-          ${item.isMain ? html`<span class="gm-worktree-tag-main">${t('worktree.main')}</span>` : ''}
-          ${item.locked ? html`<span class="gm-worktree-tag-lock">🔒 ${item.locked}</span>` : ''}
+          <div class="gm-worktree-info">
+            <div class="gm-worktree-line gm-worktree-line-name">
+              <span class="gm-worktree-name">${worktreeName(item)}</span>
+              ${item.isMain ? html`<span class="gm-worktree-tag-main">${t('worktree.main')}</span>` : ''}
+              ${item.locked ? html`<span class="gm-worktree-tag-lock">🔒 ${item.locked}</span>` : ''}
+            </div>
+            <div class="gm-worktree-line gm-worktree-line-branch">
+              <span class="gm-worktree-branch-icon" aria-hidden="true">${getIcon('branchIcon')}</span>
+              <span class="gm-worktree-branch">${branchLabel(item)}</span>
+            </div>
+          </div>
         </div>
       `;
+      applyRowExpanded(row, rowExpanded);
+      const toggleRow = (): void => {
+        const nextExpanded = row.getAttribute('aria-expanded') !== 'true';
+        if (nextExpanded) collapsedPaths.delete(item.path);
+        else collapsedPaths.add(item.path);
+        applyRowExpanded(row, nextExpanded);
+      };
+      row.addEventListener('click', toggleRow);
+      row.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        toggleRow();
+      });
       listEl.appendChild(row);
     }
   };

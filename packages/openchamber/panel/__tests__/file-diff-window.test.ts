@@ -101,7 +101,6 @@ describe('file-diff-window', () => {
     const content = overlay.querySelector('[data-role="content"]') as HTMLElement;
     const wrap = overlay.querySelector('[data-action="wrap"]') as HTMLElement;
 
-    wrap.click();
     expect(content.classList.contains('gm-wrap-lines')).toBe(true);
     expect(content.classList.contains('gm-split-diff')).toBe(true);
     expect(wrap.getAttribute('aria-pressed')).toBe('true');
@@ -109,6 +108,11 @@ describe('file-diff-window', () => {
     wrap.click();
     expect(content.classList.contains('gm-wrap-lines')).toBe(false);
     expect(content.classList.contains('gm-split-diff')).toBe(true);
+    expect(wrap.getAttribute('aria-pressed')).toBe('false');
+
+    wrap.click();
+    expect(content.classList.contains('gm-wrap-lines')).toBe(true);
+    expect(wrap.getAttribute('aria-pressed')).toBe('true');
   });
 
   it('侧栏分隔条支持键盘调整并同步 aria-valuenow', () => {

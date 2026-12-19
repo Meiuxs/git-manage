@@ -181,6 +181,8 @@ describe('main 底部页签（Kit mountTabs）', () => {
 
     expect(root.querySelector('.gm-workspace-pane')?.hasAttribute('hidden')).toBe(false);
     expect(root.querySelector('.gm-pane-commits')?.hasAttribute('hidden')).toBe(true);
+    // 工作区视图给右侧差异预览分配更宽默认栏宽
+    expect(root.querySelector('.gm-pane-detail')?.classList.contains('gm-pane-detail--workspace')).toBe(true);
   });
 
   it('首次加载干净工作区时落地所有提交视图', async () => {
@@ -200,6 +202,7 @@ describe('main 底部页签（Kit mountTabs）', () => {
 
     expect(root.querySelector('.gm-workspace-pane')?.hasAttribute('hidden')).toBe(true);
     expect(root.querySelector('.gm-pane-commits')?.hasAttribute('hidden')).toBe(false);
+    expect(root.querySelector('.gm-pane-detail')?.classList.contains('gm-pane-detail--workspace')).toBe(false);
   });
 
   it('右侧检查器应渲染变更文件/提交详情页签并可切换', async () => {

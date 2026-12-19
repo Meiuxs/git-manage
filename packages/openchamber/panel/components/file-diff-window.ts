@@ -69,8 +69,8 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
   let closed = false;
   /** 视图模式：树状（默认）/ 扁平 */
   let windowView: 'tree' | 'flat' = 'tree';
-  /** 差异行是否自动换行 */
-  let windowWrapLines = false;
+  /** 差异行是否自动换行（默认开启） */
+  let windowWrapLines = true;
   /** 差异布局：并排（默认）/ 统一；预览区过窄时默认统一 */
   let windowLayout: DiffLayout = defaultDiffLayout(window.innerWidth - DEFAULT_SIDE_WIDTH - 40, 420);
   /** 用户手动切换过布局后，不再随窗口宽度自动调整 */
