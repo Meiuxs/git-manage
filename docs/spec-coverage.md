@@ -14,7 +14,7 @@
 
 | 功能域 | 已实现 ✅ | 部分实现 🟡 | 未实现 ❌ | 说明 |
 | --- | --- | --- | --- | --- |
-| 分支面板与侧栏工具栏 | 14 | 5 | 5 | 含比较、我的分支、fetch、删除批量、定位、展开/折叠 |
+| 分支面板与侧栏工具栏 | 15 | 5 | 5 | 含比较、我的分支、fetch、分支更新（含 worktree/未检出分支 fast-forward）、Pull into Current、删除批量、定位、展开/折叠 |
 | 分支树与 Worktrees | 12 | 2 | 3 | 多项目切换、worktree 增删清理、三层缩进 |
 | 提交历史与过滤 | 13 | 4 | 9 | 搜索簇、过滤浮层、多条件过滤、图线、加载更多 |
 | 提交右键操作 | 12 | 2 | 8 | cherry-pick/revert/reset/reword/uncommit/drop/push up to |
@@ -39,9 +39,10 @@
 - ✅ 收藏/取消收藏（持久化到 `.git/git-manager-favorites.json`）
 - ✅ 在提交日志中定位所选分支 HEAD
 - ✅ 展开全部 / 折叠全部
-- ✅ 分支右键：Checkout、Rename、Merge、Rebase、Pull、Push、Delete、Favorite、Compare、New Branch From（部分）、New Worktree
+- ✅ 分支右键：Checkout、Rename、Merge、Rebase、Update Branch（单/多选；其它 worktree 与未检出分支仅 fast-forward）、Pull into Current（Merge/Rebase，远程分支）、Push、Delete、Favorite、Compare、New Branch From（部分）、New Worktree
+- ✅ Pull 的 merge/rebase 模式选择：远程分支右键 Pull into Current；Update Branch 默认按 `branch.<name>.rebase` → `pull.rebase` → merge 解析，冲突对话框支持合并/变基分派与继续变基
 - 🟡 新建分支/从提交新建：实际起点仍为当前 HEAD，未提供任意起点选择
-- ❌ Checkout and Rebase onto current；Pull 的 merge/rebase 模式选择
+- ❌ Checkout and Rebase onto current
 - ❌ 分支拖拽 merge/rebase
 - ❌ Tags 分组与标签操作（New Tag 菜单项为占位）
 
