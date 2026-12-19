@@ -1,6 +1,8 @@
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { gitExec, gitExecStrict } from './executor.js';
 import { splitNul } from './paths.js';
-import type { GitCommandOptions, Conflict } from './types.js';
+import type { GitCommandOptions, Conflict, OperationState } from './types.js';
 
 /**
  * 获取冲突文件列表
@@ -114,7 +116,23 @@ export async function abortRebase(options: GitCommandOptions): Promise<void> {
  * @param options - Git 命令选项
  */
 export async function continueRebase(options: GitCommandOptions): Promise<void> {
-  await gitExecStrict('rebase --continue', options);
+  await gitExecStrict(['rebase', '--continue'], nonInteractiveRebaseOptions(options));
+}
+
+/**
+ * 为变基续跑补充非交互编辑器环境，避免面板/服务进程中没有 TTY 时卡在提交信息编辑
+ * @param options Git 命令选项
+ * @returns 合并了编辑器环境变量的选项
+ */
+function nonInteractiveRebaseOptions(options: GitCommandOptions): GitCommandOptions {
+  return {
+    ...options,
+    env: {
+      ...options.env,
+      GIT_EDITOR: 'true',
+      GIT_SEQUENCE_EDITOR: 'true',
+    },
+  };
 }
 
 /**
@@ -161,11 +179,43 @@ export async function isMerging(options: GitCommandOptions): Promise<boolean> {
 }
 
 /**
+ * 判断 git 目录下指定状态路径是否存在（兼容工作树与 linked worktree）
+ * @param gitPath 相对 git 目录的路径（如 rebase-merge）
+ * @param options Git 命令选项
+ * @returns 存在返回 true
+ */
+async function gitStatePathExists(gitPath: string, options: GitCommandOptions): Promise<boolean> {
+  const result = await gitExec(['rev-parse', '--git-path', gitPath], options);
+  if (result.exitCode !== 0) return false;
+  const relative = result.stdout.trim();
+  if (!relative) return false;
+  return existsSync(resolve(options.cwd, relative));
+}
+
+/**
  * 检查是否处于变基状态
+ *
+ * 不仅检查 REBASE_HEAD：变基刚起步、停在 `edit` 或冲突前可能还没有 REBASE_HEAD，
+ * 但 rebase-merge / rebase-apply 目录已经存在；这两个路径同样兼容 linked worktree。
  * @param options - Git 命令选项
  * @returns 是否处于变基状态
  */
 export async function isRebasing(options: GitCommandOptions): Promise<boolean> {
-  const result = await gitExec('rev-parse --verify REBASE_HEAD', options);
-  return result.exitCode === 0;
+  // 变基完成后 Git 可能残留 REBASE_HEAD（如 Windows 上的 Git for Windows），
+  // 因此只以 rebase-merge / rebase-apply 状态目录作为进行中的判据
+  return (
+    (await gitStatePathExists('rebase-merge', options))
+    || (await gitStatePathExists('rebase-apply', options))
+  );
+}
+
+/**
+ * 读取当前进行中的合并/变基状态
+ * @param options Git 命令选项
+ * @returns 'merge' / 'rebase'，无进行中操作返回 null
+ */
+export async function getOperationState(options: GitCommandOptions): Promise<OperationState> {
+  if (await isMerging(options)) return 'merge';
+  if (await isRebasing(options)) return 'rebase';
+  return null;
 }

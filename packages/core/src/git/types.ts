@@ -56,6 +56,8 @@ export interface Branch {
   remote?: string;
   /** 远程跟踪分支 */
   upstream?: string;
+  /** 该本地分支被检出的 worktree 路径（未检出时为空） */
+  worktreePath?: string;
   /** 最后提交哈希 */
   commit?: string;
   /** 最后提交信息 */
@@ -275,12 +277,17 @@ export interface WorkspaceFileEntry {
   binary?: boolean;
 }
 
+/** 当前进行中的可续操作；无进行中操作时为 null */
+export type OperationState = 'merge' | 'rebase' | null;
+
 /** 工作区状态快照 */
 export interface WorkspaceStatus {
   /** 当前分支（分离 HEAD 时为 "HEAD"） */
   currentBranch: string;
   /** 是否已有 HEAD（空仓库为 false，Amend 需禁用） */
   hasCommits: boolean;
+  /** 当前进行中的合并/变基操作（无则为 null） */
+  operation: OperationState;
   /** 当前分支的 upstream，如 origin/main；没有则为 null */
   upstream: string | null;
   /** 已配置的远程名，用于无 upstream 时选择推送目标 */

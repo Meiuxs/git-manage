@@ -2,6 +2,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gitExec } from './executor.js';
 import { resolveCurrentBranch } from './current-branch.js';
+import { getOperationState } from './conflict.js';
 import { getFileDiff, getStagedFileDiff, parseNumstat } from './diff.js';
 import { assertRepoRelativePath } from './file-ops.js';
 import type {
@@ -126,12 +127,13 @@ async function readAheadBehind(
  * @returns 工作区状态
  */
 export async function getWorkspaceStatus(options: GitCommandOptions): Promise<WorkspaceStatus> {
-  const [currentBranch, statusResult, headResult, upstreamResult, remotesResult] = await Promise.all([
+  const [currentBranch, statusResult, headResult, upstreamResult, remotesResult, operation] = await Promise.all([
     resolveCurrentBranch(options),
     gitExec(['status', '--porcelain=v1', '-z', '-uall'], options),
     gitExec(['rev-parse', '--verify', '--quiet', 'HEAD'], options),
     gitExec(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], options),
     gitExec('remote', options),
+    getOperationState(options),
   ]);
 
   const parsed =
@@ -170,6 +172,7 @@ export async function getWorkspaceStatus(options: GitCommandOptions): Promise<Wo
   return {
     currentBranch,
     hasCommits: headResult.exitCode === 0,
+    operation,
     upstream,
     remotes: remotesResult.stdout
       .split('\n')

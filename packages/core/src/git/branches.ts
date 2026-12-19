@@ -1,5 +1,6 @@
 import { gitExec, gitExecStrict } from './executor.js';
 import { resolveCurrentBranch } from './current-branch.js';
+import { listWorktrees } from './worktree.js';
 import { splitNul } from './paths.js';
 import { GitError, type GitCommandOptions, type Branch } from './types.js';
 
@@ -23,18 +24,27 @@ export async function listBranches(options: GitCommandOptions): Promise<Branch[]
   // 四次查询互不依赖，并行执行：分支列表、当前分支、远程 HEAD 别名、ahead/behind。
   // ahead/behind 用一次 for-each-ref 取全部本地分支的上游差距，
   // 不再逐分支 spawn `git rev-list --count`（分支多时首屏会慢上几秒）。
-  const [result, currentBranch, remotesResult, remoteNamesResult, tracks] = await Promise.all([
+  const [result, currentBranch, remotesResult, remoteNamesResult, tracks, worktrees] = await Promise.all([
     gitExecStrict('branch -a --format=%(refname:short)%09%(objectname:short)%09%(subject)', options),
     getCurrentBranch(options),
     gitExec(['for-each-ref', '--format=%(refname)%09%(refname:short)', 'refs/remotes'], options).catch(() => null),
     gitExec(['remote'], options).catch(() => null),
     gitExec(
-      ['for-each-ref', '--format=%(refname:short)%09%(upstream:track,nobracket)', 'refs/heads'],
+      ['for-each-ref', '--format=%(refname:short)%09%(upstream:track,nobracket)%09%(upstream:short)', 'refs/heads'],
       options,
     )
       .then((trackResult) => parseBranchTracks(trackResult.stdout))
       .catch(() => new Map<string, BranchTrack>()),
+    // worktree 列表失败不影响分支列表展示，仅缺少检出位置信息
+    listWorktrees(options).catch(() => []),
   ]);
+
+  // 本地分支 → 检出它的 worktree 路径（branch 为 refs/heads/<name>，detached 为 null）
+  const worktreeByBranch = new Map<string, string>();
+  for (const worktree of worktrees) {
+    if (!worktree.branch || !worktree.branch.startsWith('refs/heads/')) continue;
+    worktreeByBranch.set(worktree.branch.slice('refs/heads/'.length), worktree.path);
+  }
 
   const branches: Branch[] = [];
   const seen = new Set<string>();
@@ -92,6 +102,8 @@ export async function listBranches(options: GitCommandOptions): Promise<Branch[]
         isCurrent,
         isRemote,
         remote,
+        upstream: !isRemote ? track?.upstream : undefined,
+        worktreePath: !isRemote ? worktreeByBranch.get(name) : undefined,
         commit,
         message,
         hasUnpushed: (track?.unpushedCount ?? 0) > 0,
@@ -113,6 +125,8 @@ export async function listBranches(options: GitCommandOptions): Promise<Branch[]
         name: currentBranch,
         isCurrent: true,
         isRemote: false,
+        upstream: tracks.get(currentBranch)?.upstream,
+        worktreePath: worktreeByBranch.get(currentBranch),
         commit: undefined,
         message: undefined,
         hasUnpushed: false,
@@ -124,31 +138,35 @@ export async function listBranches(options: GitCommandOptions): Promise<Branch[]
   return branches;
 }
 
-/** 单个分支的上游差距（ahead = 未推送，behind = 未拉取） */
+/** 单个分支的上游差距（ahead = 未推送，behind = 未拉取）与上游简称 */
 type BranchTrack = {
   unpushedCount: number;
   unpulledCount: number;
+  upstream?: string;
 };
 
 /**
- * 解析 `for-each-ref --format=%(upstream:track,nobracket)` 的单次输出
- * @param stdout 形如 `main|ahead 2, behind 1` 的多行文本（无上游时右侧为空）
- * @returns 有差距的分支 → ahead/behind 数量
+ * 解析 `for-each-ref --format=%(refname:short)%09%(upstream:track,nobracket)%09%(upstream:short)` 的输出
+ * @param stdout 形如 `main|ahead 2, behind 1|origin/main` 的多行文本（无上游时后两列为空）
+ * @returns 本地分支名 → ahead/behind 数量与 upstream 简称
  */
 function parseBranchTracks(stdout: string): Map<string, BranchTrack> {
   const tracks = new Map<string, BranchTrack>();
   for (const line of stdout.split('\n')) {
     if (!line) continue;
-    const separator = line.indexOf('\t');
-    if (separator <= 0) continue;
-    const name = line.slice(0, separator);
-    const track = line.slice(separator + 1);
+    const parts = line.split('\t');
+    const name = parts[0];
+    if (!name) continue;
+    const track = parts[1] ?? '';
+    // 兼容旧格式（仅两列？第三列可能不存在于异常输出），空值保留为 undefined
+    const upstream = parts[2]?.trim() || undefined;
     const ahead = /ahead (\d+)/.exec(track);
     const behind = /behind (\d+)/.exec(track);
     const unpushedCount = ahead ? Number(ahead[1]) : 0;
     const unpulledCount = behind ? Number(behind[1]) : 0;
-    if (unpushedCount > 0 || unpulledCount > 0) {
-      tracks.set(name, { unpushedCount, unpulledCount });
+    // 即使没有 ahead/behind 差距也要记录 upstream，供分支更新菜单/上游解析使用
+    if (unpushedCount > 0 || unpulledCount > 0 || upstream) {
+      tracks.set(name, { unpushedCount, unpulledCount, upstream });
     }
   }
   return tracks;
@@ -404,7 +422,7 @@ export async function rebase(branch: string, options: GitCommandOptions): Promis
  * @param options - Git 命令选项
  */
 export async function rebaseAbort(options: GitCommandOptions): Promise<void> {
-  await gitExecStrict('rebase --abort', options);
+  await gitExecStrict(['rebase', '--abort'], options);
 }
 
 /**
@@ -412,7 +430,15 @@ export async function rebaseAbort(options: GitCommandOptions): Promise<void> {
  * @param options - Git 命令选项
  */
 export async function rebaseContinue(options: GitCommandOptions): Promise<void> {
-  await gitExecStrict('rebase --continue', options);
+  // 无 TTY 环境（扩展服务/自动化测试）下给编辑器走 true，避免 `rebase --continue` 停在提交信息
+  await gitExecStrict(['rebase', '--continue'], {
+    ...options,
+    env: {
+      ...options.env,
+      GIT_EDITOR: 'true',
+      GIT_SEQUENCE_EDITOR: 'true',
+    },
+  });
 }
 
 /**

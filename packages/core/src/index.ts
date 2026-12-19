@@ -174,10 +174,30 @@ export {
   getTheirsContent,
   isMerging,
   isRebasing,
+  getOperationState,
 } from './git/conflict.js';
+
+// 分支更新（对齐 IDEA Update Branch / Pull into Current）
+export {
+  resolveBranchUpdateMethod,
+  updateBranches,
+  pullRemoteIntoCurrent,
+} from './git/update.js';
+export type {
+  UpdateMode,
+  ResolvedUpdateMethod,
+  UpdateMethodSource,
+  BranchUpdateStatus,
+  BranchUpdateLocation,
+  BranchUpdateReason,
+  BranchUpdateResultItem,
+  BranchUpdateReport,
+  UpdateBranchesOptions,
+} from './git/update.js';
 
 // 类型定义
 export type {
+  OperationState,
   GitResult,
   GitCommandOptions,
   Branch,
