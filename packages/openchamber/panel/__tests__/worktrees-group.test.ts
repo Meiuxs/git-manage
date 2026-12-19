@@ -98,9 +98,13 @@ describe('worktrees-group', () => {
 
     const rows = container.querySelectorAll('[data-path]');
     expect(rows.length).toBe(2);
-    expect(rows[0]!.textContent).toContain('main');
+    expect(rows[0]!.querySelector('.gm-worktree-name')?.textContent).toBe('repo');
+    expect(rows[0]!.querySelector('.gm-worktree-branch')?.textContent).toBe('main');
     expect(rows[0]!.textContent).toContain(t('worktree.main'));
-    expect(rows[1]!.textContent).toContain('feat');
+    expect(rows[1]!.querySelector('.gm-worktree-name')?.textContent).toBe('repo-feat');
+    expect(rows[1]!.querySelector('.gm-worktree-branch')?.textContent).toBe('feat');
+    expect(rows[0]!.querySelector('.gm-worktree-branch-icon')).toBeTruthy();
+    expect(rows[0]!.getAttribute('title')).toBe('/repo');
     // 操作入口改为右键菜单，行内不再有按钮
     expect(container.querySelectorAll('button').length).toBe(0);
     // 数量徽标：复用分组计数 class，保证与本地/远程分组计数同字号、同字重
@@ -109,7 +113,7 @@ describe('worktrees-group', () => {
     expect(countEl?.classList.contains('gm-branch-group-count')).toBe(true);
   });
 
-  it('detached HEAD 应显示短哈希', async () => {
+  it('detached HEAD 应在分支行显示短哈希', async () => {
     const service = {
       listWorktrees: vi.fn().mockResolvedValue([
         wt(),
@@ -121,7 +125,25 @@ describe('worktrees-group', () => {
     await flush();
 
     const rows = container.querySelectorAll('[data-path]');
-    expect(rows[1]!.textContent).toContain('detached aaaaaaa');
+    expect(rows[1]!.querySelector('.gm-worktree-name')?.textContent).toBe('repo-d');
+    expect(rows[1]!.querySelector('.gm-worktree-branch')?.textContent).toBe(
+      t('worktree.detached', { hash: 'aaaaaaa' }),
+    );
+  });
+
+  it('无分支信息时显示无分支提示', async () => {
+    const service = {
+      listWorktrees: vi.fn().mockResolvedValue([
+        wt(),
+        wt({ path: '/repo-bare', branch: null, detached: false, bare: true, isMain: false }),
+      ]),
+    } as unknown as ServiceClient;
+
+    create(service);
+    await flush();
+
+    const rows = container.querySelectorAll('[data-path]');
+    expect(rows[1]!.querySelector('.gm-worktree-branch')?.textContent).toBe(t('worktree.noBranch'));
   });
 
   it('锁定的 worktree 应显示锁标记', async () => {
@@ -298,7 +320,7 @@ describe('worktrees-group', () => {
     }));
   });
 
-  it('分支搜索词应过滤工作树（分支名或路径）', async () => {
+  it('工作树行默认展开绑定分支，点击或键盘可单独折叠/展开', async () => {
     const service = {
       listWorktrees: vi.fn().mockResolvedValue([
         wt(),
@@ -308,16 +330,89 @@ describe('worktrees-group', () => {
 
     create(service);
     await flush();
+
+    const rows = container.querySelectorAll<HTMLElement>('[data-path]');
+    const first = rows[0]!;
+    const second = rows[1]!;
+    const branchLine = () => first.querySelector<HTMLElement>('.gm-worktree-line-branch')!;
+
+    expect(first.getAttribute('role')).toBe('button');
+    expect(first.getAttribute('tabindex')).toBe('0');
+    expect(first.getAttribute('aria-expanded')).toBe('true');
+    expect(branchLine().hidden).toBe(false);
+    expect(first.querySelector('.gm-tree-caret')?.classList.contains('gm-tree-caret-open')).toBe(true);
+
+    first.click();
+    expect(first.getAttribute('aria-expanded')).toBe('false');
+    expect(branchLine().hidden).toBe(true);
+    expect(first.classList.contains('gm-worktree-row-collapsed')).toBe(true);
+    expect(first.querySelector('.gm-tree-caret')?.classList.contains('gm-tree-caret-open')).toBe(false);
+    // 仅折叠当前行，不影响其他工作树
+    expect(second.getAttribute('aria-expanded')).toBe('true');
+    expect(second.querySelector<HTMLElement>('.gm-worktree-line-branch')?.hidden).toBe(false);
+
+    first.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(first.getAttribute('aria-expanded')).toBe('true');
+    expect(branchLine().hidden).toBe(false);
+
+    first.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    expect(first.getAttribute('aria-expanded')).toBe('false');
+    expect(branchLine().hidden).toBe(true);
+  });
+
+  it('折叠状态在搜索过滤重绘后保留', async () => {
+    const service = {
+      listWorktrees: vi.fn().mockResolvedValue([
+        wt(),
+        wt({ path: '/work/custom-name', branch: 'refs/heads/feat', isMain: false }),
+      ]),
+    } as unknown as ServiceClient;
+
+    create(service);
+    await flush();
+
+    const target = container.querySelector<HTMLElement>('[data-path="/work/custom-name"]')!;
+    target.click();
+    expect(target.getAttribute('aria-expanded')).toBe('false');
+
+    setState(s => { s.branchFilter = 'feat'; });
+    const filtered = container.querySelector<HTMLElement>('[data-path="/work/custom-name"]')!;
+    expect(filtered.getAttribute('aria-expanded')).toBe('false');
+    expect(filtered.querySelector<HTMLElement>('.gm-worktree-line-branch')?.hidden).toBe(true);
+
+    filtered.click();
+    expect(filtered.getAttribute('aria-expanded')).toBe('true');
+    setState(s => { s.branchFilter = ''; });
+    expect(container.querySelector<HTMLElement>('[data-path="/work/custom-name"]')!.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('分支搜索词应过滤工作树（名称、分支名或路径）', async () => {
+    const service = {
+      listWorktrees: vi.fn().mockResolvedValue([
+        wt(),
+        wt({ path: '/work/custom-name', branch: 'refs/heads/feat', isMain: false }),
+      ]),
+    } as unknown as ServiceClient;
+
+    create(service);
+    await flush();
     const rows = () => container.querySelectorAll('[data-path]');
     expect(rows().length).toBe(2);
 
+    // 按分支名匹配
     setState(s => { s.branchFilter = 'feat'; });
     expect(rows().length).toBe(1);
-    expect((rows()[0] as HTMLElement).textContent).toContain('feat');
+    expect(rows()[0]!.querySelector('.gm-worktree-branch')?.textContent).toBe('feat');
+
+    // 按工作树名称（目录名）匹配
+    setState(s => { s.branchFilter = 'custom-name'; });
+    expect(rows().length).toBe(1);
+    expect(rows()[0]!.querySelector('.gm-worktree-name')?.textContent).toBe('custom-name');
 
     // 路径也参与匹配
     setState(s => { s.branchFilter = 'repo'; });
-    expect(rows().length).toBe(2);
+    expect(rows().length).toBe(1);
+    expect(rows()[0]!.querySelector('.gm-worktree-name')?.textContent).toBe('repo');
   });
 
   it('点击分组头应折叠/展开并同步 aria-expanded', async () => {

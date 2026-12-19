@@ -303,15 +303,16 @@ describe('file-diff', () => {
       const wrapBtn = preview.querySelector('[data-action="wrap"]') as HTMLElement;
       const content = preview.children[1] as HTMLElement;
       expect(wrapBtn).not.toBeNull();
-      expect(content.classList.contains('gm-wrap-lines')).toBe(false);
-
-      wrapBtn.click();
       expect(content.classList.contains('gm-wrap-lines')).toBe(true);
       expect(wrapBtn.getAttribute('aria-pressed')).toBe('true');
 
       wrapBtn.click();
       expect(content.classList.contains('gm-wrap-lines')).toBe(false);
       expect(wrapBtn.getAttribute('aria-pressed')).toBe('false');
+
+      wrapBtn.click();
+      expect(content.classList.contains('gm-wrap-lines')).toBe(true);
+      expect(wrapBtn.getAttribute('aria-pressed')).toBe('true');
     });
 
     it('布局切换在并排与统一视图之间切换，并渲染状态徽章', () => {
@@ -403,6 +404,9 @@ describe('file-diff', () => {
       const content = getPreviewContainer(container).children[1] as HTMLElement;
       expect(content.classList.contains('gm-split-diff')).toBe(true);
       const wrap = preview.querySelector('[data-action="wrap"]') as HTMLElement;
+      expect(content.classList.contains('gm-wrap-lines')).toBe(true);
+      wrap.click();
+      expect(content.classList.contains('gm-wrap-lines')).toBe(false);
       wrap.click();
       expect(content.classList.contains('gm-wrap-lines')).toBe(true);
       // 换行开关不影响并排结构

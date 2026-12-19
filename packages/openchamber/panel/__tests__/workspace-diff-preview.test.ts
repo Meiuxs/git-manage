@@ -319,10 +319,6 @@ describe('createWorkspaceDiffPreview', () => {
     const wrap = container.querySelector('[data-action="wrap"]') as HTMLButtonElement;
     const content = container.querySelector('[data-role="diff-content"]') as HTMLElement;
     expect(wrap).not.toBeNull();
-    expect(wrap.getAttribute('aria-pressed')).toBe('false');
-    expect(content.classList.contains('gm-wrap-lines')).toBe(false);
-
-    wrap.click();
     expect(wrap.getAttribute('aria-pressed')).toBe('true');
     expect(content.classList.contains('gm-wrap-lines')).toBe(true);
 
@@ -330,8 +326,11 @@ describe('createWorkspaceDiffPreview', () => {
     expect(wrap.getAttribute('aria-pressed')).toBe('false');
     expect(content.classList.contains('gm-wrap-lines')).toBe(false);
 
-    // 换行状态在切换文件后保持
     wrap.click();
+    expect(wrap.getAttribute('aria-pressed')).toBe('true');
+    expect(content.classList.contains('gm-wrap-lines')).toBe(true);
+
+    // 换行状态在切换文件后保持
     update(handle, { ...sampleUpdate, diff: { ...sampleDiff, path: 'c.ts' }, pathLabel: 'c.ts' });
     expect((container.querySelector('[data-role="diff-content"]') as HTMLElement).classList.contains('gm-wrap-lines')).toBe(true);
     expect((container.querySelector('[data-action="wrap"]') as HTMLButtonElement).getAttribute('aria-pressed')).toBe('true');
@@ -378,7 +377,6 @@ describe('createWorkspaceDiffPreview', () => {
   it('入参等价的重复 update 不重建 DOM（轮询同步时保留布局/换行/节点）', () => {
     const { container, handle } = setup(sampleUpdate);
     (container.querySelector('[data-layout="unified"]') as HTMLButtonElement).click();
-    (container.querySelector('[data-action="wrap"]') as HTMLButtonElement).click();
     const title = container.querySelector('.gm-file-diff-preview-title');
     const content = container.querySelector('[data-role="diff-content"]') as HTMLElement;
     expect(title).not.toBeNull();

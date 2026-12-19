@@ -41,8 +41,8 @@ export function createFileDiffPanel(
   const allowHostFiles = options.allowHostFiles !== false;
   /** 列表占差异区的比例（本面板实例内保持） */
   let listRatio = DEFAULT_LIST_RATIO;
-  /** 差异行是否自动换行（长行不再被横向截断） */
-  let wrapLines = false;
+  /** 差异行是否自动换行（默认开启；关闭后长行不再折行） */
+  let wrapLines = true;
   /** 差异布局：并排（默认）/ 统一；侧栏过窄时默认统一（宽度未知时保持并排） */
   let diffLayout: DiffLayout = container.clientWidth > 0
     ? defaultDiffLayout(container.clientWidth)

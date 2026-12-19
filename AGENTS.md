@@ -67,6 +67,23 @@ corepack pnpm run test:blackbox     # 真实 service 进程 + HTTP
 - 集成测试要真实 VS Code 与桌面环境；Linux 下用 `xvfb-run -a`。
 - 根脚本里的 `pnpm -r ...` 依赖 pnpm 在 PATH；CI 由 `pnpm/action-setup` 提供，本地缺 pnpm 时改用 `corepack pnpm -r ...`。
 
+## 每次修改后的本地预览（必做）
+
+改动完成后（含仅改样式/文案）必须产出离线包并替换本机已安装的 OpenChamber 扩展，让宿主直接看到效果：
+
+1. 构建：`corepack pnpm --filter @git-manage/core run build`，再 `corepack pnpm --filter git-manager run build`（`corepack pnpm build` 内部调用 `pnpm`，本机 pnpm 不在 PATH 时会失败；改到 `packages/core` 时必须先重建 core 的 `dist/`）。
+2. 打离线包：`corepack pnpm --filter git-manager run pack`，产物为 `packages/openchamber/release/git-manager-<version>.zip`（`pack.mjs` 仅允许在 `main` 分支执行）。
+3. 替换本机扩展目录（本机 OpenChamber 已安装的扩展为 `%USERPROFILE%\.config\openchamber\extensions\git-manager`）：先删除旧 `dist/`，再覆盖 `package.json` 与 `dist/`：
+
+   ```powershell
+   $dst = "$env:USERPROFILE\.config\openchamber\extensions\git-manager"
+   Remove-Item "$dst\dist" -Recurse -Force -ErrorAction SilentlyContinue
+   Copy-Item packages/openchamber/package.json "$dst\package.json" -Force
+   Copy-Item packages/openchamber/dist "$dst\dist" -Recurse -Force
+   ```
+
+4. 如宿主未自动重载，重新打开/刷新 OpenChamber 中的 Git Manager 页面或重启宿主后确认效果。
+
 ## 提交规范
 
 - 遵循 Conventional Commits（`commitlint` + `@commitlint/config-conventional`）：

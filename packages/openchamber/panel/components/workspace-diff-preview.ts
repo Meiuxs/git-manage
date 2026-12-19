@@ -124,8 +124,8 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
   let layoutPinned = false;
   /** 当前标题栏里的布局切换控件（自动切换时同步按下态） */
   let layoutToggleHandle: DiffLayoutToggleHandle | null = null;
-  /** 是否自动换行长行 */
-  let wrapLines = false;
+  /** 是否自动换行长行（默认开启） */
+  let wrapLines = true;
   /** 当前差异内容容器（布局切换时只重绘它，保留标题栏与按钮焦点） */
   let contentEl: HTMLElement | null = null;
   /** 当前换行按钮 */

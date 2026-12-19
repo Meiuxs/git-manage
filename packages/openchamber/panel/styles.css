@@ -1786,7 +1786,7 @@ body.gm-resizing-v {
  * 四列网格：左行号 / 旧内容 / 右行号 / 新内容。
  * 行使用 display: contents 参与网格，单元格天然按行对齐。
  * 折行模式下左右两栏固定等分容器宽度，长行在各自栏内折行；
- * 不折行时长行不省略，由差异区横向滚动查看（见下方 .gm-file-diff-content 规则）。
+ * 关闭折行时长行不省略，由差异区横向滚动查看（见下方 .gm-file-diff-content 规则）。
  */
 .gm-split-diff {
   font-family: var(--gm-mono);
@@ -1815,7 +1815,7 @@ body.gm-resizing-v {
 }
 
 /*
- * 不折行（默认）：左右两栏始终等分容器宽度，长行不省略；
+ * 关闭折行（无 .gm-wrap-lines）：左右两栏始终等分容器宽度，长行不省略；
  * 超出栏宽的部分通过内容区横向滚动查看，滚动只平移代码文本（见 .gm-split-code-inner），
  * 行号、前缀、行底色与表头保持不动。::after 仅用于撑出可滚动宽度，
  * 容器自身保持 100% 宽，否则 scrollWidth == clientWidth 没有可滚动区间。
@@ -3157,31 +3157,198 @@ body.gm-resizing-v {
   background: var(--gm-bg);
 }
 
-.gm-console-list {
-  width: 300px;
+.gm-console-count {
+  font-variant-numeric: tabular-nums;
+  color: var(--gm-muted);
+}
+
+.gm-console-side {
+  width: clamp(220px, 28%, 320px);
   min-width: 220px;
-  overflow-y: auto;
-  padding: 4px 0;
+  max-width: 320px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   background: var(--gm-panel-bg);
   box-shadow: inset -0.5px 0 0 var(--gm-hairline);
 }
 
+.gm-console-filters {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 8px 8px 6px;
+  flex-shrink: 0;
+}
+
+.gm-console-search {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  align-self: stretch;
+  height: var(--gm-control-h-sm);
+  padding: 0 4px 0 6px;
+  border-radius: var(--gm-control-radius);
+  background: var(--gm-field-bg);
+  box-shadow: var(--gm-field-shadow);
+  color: var(--gm-muted);
+  transition: box-shadow var(--gm-dur-fast) ease-out, background-color var(--gm-dur-fast) ease-out;
+}
+
+.gm-console-search:focus-within {
+  background: var(--gm-bg);
+  box-shadow: inset 0 0 0 1px var(--gm-focus), var(--gm-focus-ring);
+}
+
+.gm-console-search-icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--gm-muted);
+}
+
+.gm-console-search-icon svg {
+  width: 12px;
+  height: 12px;
+}
+
+.gm-console-filter-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--gm-fg);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-xs);
+}
+
+.gm-console-filter-input::placeholder {
+  color: var(--gm-subtle);
+}
+
+.gm-console-filter-input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.gm-console-filter-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: var(--gm-small-radius);
+  background: transparent;
+  color: var(--gm-subtle);
+  cursor: pointer;
+  transition: background-color var(--gm-dur-fast) ease-out, color var(--gm-dur-fast) ease-out;
+}
+
+.gm-console-filter-clear[hidden] {
+  display: none;
+}
+
+.gm-console-filter-clear:hover {
+  background: var(--gm-hover);
+  color: var(--gm-fg);
+}
+
+.gm-console-filter-clear:focus-visible {
+  outline: 2px solid var(--gm-focus);
+  outline-offset: -2px;
+}
+
+.gm-console-filter-clear svg {
+  width: 12px;
+  height: 12px;
+}
+
+.gm-console-failed-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 999px;
+  background: var(--gm-muted-surface);
+  color: var(--gm-muted);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-2xs);
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color var(--gm-dur-fast) ease-out, color var(--gm-dur-fast) ease-out;
+}
+
+.gm-console-failed-toggle[hidden] {
+  display: none;
+}
+
+.gm-console-failed-toggle:hover {
+  background: var(--gm-hover);
+  color: var(--gm-fg);
+}
+
+.gm-console-failed-toggle[aria-pressed="true"] {
+  background: var(--gm-accent-tint);
+  color: var(--gm-primary-text);
+  font-weight: 500;
+}
+
+.gm-console-failed-toggle:focus-visible {
+  outline: 2px solid var(--gm-focus);
+  outline-offset: -2px;
+}
+
+.gm-console-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 0 4px;
+  outline: none;
+}
+
+.gm-console-list:focus-visible {
+  outline: 2px solid var(--gm-focus);
+  outline-offset: -2px;
+}
+
 .gm-console-output {
   flex: 1;
+  min-width: 0;
   overflow: auto;
-  padding: 10px 12px;
   background: var(--gm-bg);
-  font-family: var(--gm-mono);
-  font-size: var(--gm-text-xs);
-  line-height: 1.55;
   color: var(--gm-fg);
-  white-space: pre-wrap;
-  word-break: break-all;
 }
 
 .gm-console-empty {
   padding: 20px 12px;
   color: var(--gm-muted);
+  font-size: var(--gm-text-xs);
+  text-align: center;
+}
+
+.gm-console-no-match {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.gm-console-empty-error {
+  color: var(--gm-error-text);
+}
+
+.gm-console-placeholder {
+  padding: 20px 12px;
+  color: var(--gm-subtle);
   font-size: var(--gm-text-xs);
   text-align: center;
 }
@@ -3203,10 +3370,6 @@ body.gm-resizing-v {
   box-shadow: inset 2px 0 0 var(--gm-primary);
 }
 
-.gm-console-row-fail .gm-console-cmd {
-  color: var(--gm-error-text);
-}
-
 .gm-console-cmd {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3216,9 +3379,264 @@ body.gm-resizing-v {
 }
 
 .gm-console-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 3px;
   color: var(--gm-subtle);
-  margin-top: 2px;
   font-size: var(--gm-text-2xs);
+  line-height: 1.4;
+}
+
+.gm-console-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 500;
+}
+
+.gm-console-status-ok {
+  color: var(--gm-success-text);
+}
+
+.gm-console-status-fail {
+  color: var(--gm-error-text);
+}
+
+.gm-console-status-dot {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.gm-console-meta-sep {
+  color: var(--gm-faint);
+  user-select: none;
+}
+
+.gm-console-meta-time,
+.gm-console-meta-duration,
+.gm-console-meta-exit {
+  font-variant-numeric: tabular-nums;
+}
+
+.gm-console-row-fail .gm-console-meta-exit {
+  color: var(--gm-error-text);
+}
+
+.gm-console-detail {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.gm-console-command-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px 8px;
+  background: var(--gm-bg);
+  box-shadow: inset 0 -0.5px 0 var(--gm-hairline);
+}
+
+.gm-console-command-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gm-console-command-line {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-family: var(--gm-mono);
+  font-size: var(--gm-text-xs);
+  line-height: 1.5;
+}
+
+.gm-console-prompt {
+  flex-shrink: 0;
+  color: var(--gm-muted);
+  user-select: none;
+}
+
+.gm-console-command-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--gm-fg);
+}
+
+.gm-console-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: var(--gm-text-2xs);
+  color: var(--gm-subtle);
+}
+
+.gm-console-cwd-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--gm-text-2xs);
+  color: var(--gm-subtle);
+}
+
+.gm-console-cwd-label {
+  flex-shrink: 0;
+}
+
+.gm-console-cwd {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--gm-mono);
+  color: var(--gm-muted);
+}
+
+.gm-console-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex-shrink: 0;
+  height: 22px;
+  padding: 0 7px;
+  border: none;
+  border-radius: var(--gm-small-radius);
+  background: var(--gm-muted-surface);
+  color: var(--gm-muted);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-2xs);
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color var(--gm-dur-fast) ease-out, color var(--gm-dur-fast) ease-out;
+}
+
+.gm-console-action:hover {
+  background: var(--gm-hover);
+  color: var(--gm-fg);
+}
+
+.gm-console-action:focus-visible {
+  outline: 2px solid var(--gm-focus);
+  outline-offset: -2px;
+}
+
+.gm-console-action-icon {
+  width: 22px;
+  padding: 0;
+}
+
+.gm-console-action svg {
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+}
+
+.gm-console-sections {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 12px 12px;
+}
+
+.gm-console-output-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.gm-console-output-title {
+  font-size: var(--gm-text-2xs);
+  font-weight: 600;
+  color: var(--gm-muted);
+}
+
+.gm-console-section {
+  padding: 6px 0 4px;
+}
+
+.gm-console-section + .gm-console-section {
+  margin-top: 4px;
+  padding-top: 8px;
+  box-shadow: inset 0 0.5px 0 var(--gm-hairline);
+}
+
+.gm-console-section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-family: var(--gm-mono);
+  font-size: var(--gm-text-2xs);
+  color: var(--gm-subtle);
+}
+
+.gm-console-section-count {
+  color: var(--gm-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.gm-console-block {
+  margin: 0;
+  font-family: var(--gm-mono);
+  font-size: var(--gm-text-xs);
+  line-height: 1.55;
+  color: var(--gm-fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.gm-console-block-stderr {
+  color: var(--gm-error-text);
+}
+
+.gm-console-empty-output {
+  padding: 24px 12px;
+  font-size: var(--gm-text-xs);
+  color: var(--gm-subtle);
+  text-align: center;
+}
+
+.gm-console-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 24px 16px;
+  text-align: center;
+}
+
+.gm-console-error-title {
+  font-size: var(--gm-text-xs);
+  font-weight: 600;
+  color: var(--gm-error-text);
+}
+
+.gm-console-error-detail {
+  max-width: 100%;
+  font-family: var(--gm-mono);
+  font-size: var(--gm-text-2xs);
+  color: var(--gm-subtle);
+  overflow-wrap: anywhere;
 }
 
 /* ============ worktrees-group ============ */
@@ -3251,28 +3669,93 @@ body.gm-resizing-v {
 
 .gm-worktree-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 6px;
-  padding: 5px 10px 5px 44px;
+  padding: 6px 10px 6px 26px;
   font-size: var(--gm-text-sm);
   color: var(--gm-fg);
-  cursor: default;
-  transition: background-color 120ms ease-out;
+  cursor: pointer;
+  transition: background-color var(--gm-dur-fast) ease-out;
+  outline: none;
 }
 
 .gm-worktree-row:hover {
   background: var(--gm-hover);
 }
 
+.gm-worktree-row:hover .gm-tree-caret {
+  color: var(--gm-muted);
+}
+
+.gm-worktree-row:focus-visible {
+  outline: 2px solid var(--gm-focus);
+  outline-offset: -2px;
+}
+
+.gm-worktree-row > .gm-tree-caret {
+  flex: 0 0 12px;
+  width: 12px;
+  height: 20px;
+  margin-right: 0;
+  align-items: center;
+}
+
 .gm-worktree-icon {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  flex-shrink: 0;
+  color: var(--gm-muted);
+}
+
+.gm-worktree-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.gm-worktree-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* 折叠绑定分支行：.gm-worktree-line 的 display:flex 会覆盖 [hidden] 的 UA 样式 */
+.gm-worktree-line[hidden] {
+  display: none;
+}
+
+.gm-worktree-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--gm-text-sm);
+  line-height: 1.35;
+}
+
+.gm-worktree-line-branch {
+  font-size: var(--gm-text-xs);
+  color: var(--gm-subtle);
+}
+
+.gm-worktree-branch-icon {
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
   color: var(--gm-muted);
 }
 
-.gm-worktree-name {
-  flex: 1;
+.gm-worktree-branch-icon svg {
+  width: 12px;
+  height: 12px;
+}
+
+.gm-worktree-branch {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3783,10 +4266,10 @@ body.gm-resizing-v {
   background: var(--gm-bg);
 }
 
-/* C 区域：右侧详情面板（自适应宽度，可拖动） */
+/* C 区域：右侧详情面板（提交差异 / 变更文件的主阅读区，自适应宽度，可拖动） */
 .gm-pane-detail {
   flex: 0 0 auto;
-  width: clamp(320px, 24vw, 480px);
+  width: clamp(380px, 35vw, 700px);
   min-width: 280px;
   display: flex;
   flex-direction: column;
@@ -3798,6 +4281,11 @@ body.gm-resizing-v {
 .gm-pane-detail[hidden],
 .gm-detail-resizer[hidden] {
   display: none;
+}
+
+/* 本地更改视图：差异预览是主阅读区，默认放宽详情栏，压缩中栏文件列表占比 */
+.gm-pane-detail.gm-pane-detail--workspace {
+  width: clamp(360px, 45vw, 900px);
 }
 
 /* 详情栏与提交列表之间的拖动条 */
@@ -3953,10 +4441,10 @@ body.gm-resizing-v {
 
 /* ============ 全屏页面布局适配 ============ */
 
-/* 页面比面板宽得多：详情栏随窗口加宽，列表保持可读宽度 */
+/* 页面比面板宽得多：详情栏随窗口放宽到约 40%，压缩密集的提交列表，给差异对比主阅读区 */
 @media (min-width: 1500px) {
   .gm-pane-detail {
-    width: 480px;
+    width: clamp(560px, 40vw, 860px);
   }
 }
 

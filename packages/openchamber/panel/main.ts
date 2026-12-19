@@ -678,6 +678,7 @@ async function render(): Promise<void> {
       commitDetailPanel.hidden = view !== 'history' || activeDetailTab !== 'details';
       workspacePreview.hidden = view !== 'workspace' || cleanWorkspace;
       detailPanel.hidden = cleanWorkspace;
+      detailPanel.classList.toggle('gm-pane-detail--workspace', view === 'workspace');
       detailResizer.hidden = cleanWorkspace;
       workspaceComp.setActive(view === 'workspace');
     };

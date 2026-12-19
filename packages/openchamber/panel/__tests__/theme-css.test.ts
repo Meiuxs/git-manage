@@ -67,6 +67,12 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
     expect(css).toMatch(/\.gm-view-nav-item\s*\{[^}]*font-size:\s*var\(--gm-text-label\)/);
     expect(css).toMatch(/\.gm-workspace-resizer\s*\{[^}]*cursor:\s*row-resize/);
     expect(css).toMatch(/\.gm-workspace-resizer\[hidden\]\s*\{[^}]*display:\s*none/);
+    expect(css).toMatch(/\.gm-pane-detail\.gm-pane-detail--workspace\s*\{[^}]*width:\s*clamp\(360px,\s*45vw,\s*900px\)/);
+  });
+
+  it('提交历史视图把更多默认空间让给差异对比：中栏收紧，宽屏详情栏放宽到约 40%', () => {
+    expect(css).toMatch(/\.gm-pane-detail\s*\{[^}]*width:\s*clamp\(380px,\s*35vw,\s*700px\)/);
+    expect(css).toMatch(/@media \(min-width: 1500px\)\s*\{\s*\.gm-pane-detail\s*\{\s*width:\s*clamp\(560px,\s*40vw,\s*860px\);/);
   });
 
   it('左栏树形层级字号统一：分组计数同一规格，文件夹标题与分支项同为正文刻度', () => {
@@ -111,5 +117,33 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
     expect(css).toMatch(/\.gm-conflict-list\[hidden\]\s*\{[^}]*display:\s*none/);
     expect(css).toMatch(/\.gm-conflict-path\s*\{[^}]*text-overflow:\s*ellipsis/);
     expect(css).toMatch(/\.gm-conflict-row\s*\{[^}]*font-size:\s*var\(--gm-text-sm\)/);
+  });
+
+  it('控制台与工作树：侧栏/搜索工具条、输出自动换行、错误状态语义色、工作树两行与折叠', () => {
+    expect(css).toMatch(/\.gm-console-side\s*\{[^}]*width:\s*clamp\(220px,\s*28%,\s*320px\)/);
+    expect(css).toMatch(/\.gm-console-list\s*\{[^}]*overflow-y:\s*auto/);
+    expect(css).toMatch(/\.gm-console-list:focus-visible\s*\{[^}]*outline:/);
+    expect(css).toMatch(/\.gm-console-search:focus-within\s*\{[^}]*box-shadow:/);
+    expect(css).toMatch(/\.gm-console-filter-clear\[hidden\]\s*\{[^}]*display:\s*none/);
+    expect(css).toMatch(/\.gm-console-failed-toggle\[aria-pressed="true"\]\s*\{[^}]*background:\s*var\(--gm-accent-tint\)/);
+    expect(css).toMatch(/\.gm-console-failed-toggle\[hidden\]\s*\{[^}]*display:\s*none/);
+    expect(css).toMatch(/\.gm-console-no-match\s*\{[^}]*flex-direction:\s*column/);
+    expect(css).toMatch(/\.gm-console-output\s*\{[^}]*overflow:\s*auto/);
+    expect(css).toMatch(/\.gm-console-command-head\s*\{[^}]*position:\s*sticky/);
+    expect(css).toMatch(/\.gm-console-row-selected\s*\{[^}]*box-shadow:\s*inset 2px 0 0 var\(--gm-primary\)/);
+    expect(css).toMatch(/\.gm-console-status-ok\s*\{[^}]*color:\s*var\(--gm-success-text\)/);
+    expect(css).toMatch(/\.gm-console-status-fail\s*\{[^}]*color:\s*var\(--gm-error-text\)/);
+    expect(css).toMatch(/\.gm-console-block\s*\{[^}]*white-space:\s*pre-wrap/);
+    expect(css).toMatch(/\.gm-console-block\s*\{[^}]*overflow-wrap:\s*anywhere/);
+    expect(css).toMatch(/\.gm-console-block-stderr\s*\{[^}]*color:\s*var\(--gm-error-text\)/);
+    expect(css).toMatch(/\.gm-console-action:focus-visible\s*\{[^}]*outline:/);
+    expect(css).toMatch(/\.gm-console-section-title\s*\{[^}]*justify-content:\s*space-between/);
+    expect(css).toMatch(/\.gm-worktree-info\s*\{[^}]*flex-direction:\s*column/);
+    expect(css).toMatch(/\.gm-worktree-row\s*\{[^}]*cursor:\s*pointer/);
+    expect(css).toMatch(/\.gm-worktree-row:focus-visible\s*\{[^}]*outline:/);
+    expect(css).toMatch(/\.gm-worktree-line\[hidden\]\s*\{[^}]*display:\s*none/);
+    expect(css).toMatch(/\.gm-worktree-name\s*\{[^}]*text-overflow:\s*ellipsis/);
+    expect(css).toMatch(/\.gm-worktree-branch\s*\{[^}]*overflow:\s*hidden/);
+    expect(css).toMatch(/\.gm-worktree-branch\s*\{[^}]*text-overflow:\s*ellipsis/);
   });
 });
