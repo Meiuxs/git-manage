@@ -16,7 +16,7 @@ import {
 } from '../service';
 import { showRenameDialog, showDeleteBranchDialog, parseDeleteBranchError, showRewordCommitDialog, showConfirmDialog, showCreateBranchDialog, showMergeConflictDialog } from './dialogs';
 import { showBranchDeletedNotify } from './notify';
-import { classifyGitError, isTrackedDirtyCheckoutError, showOperationError } from './errors';
+import { classifyGitError, formatOperationError, isTrackedDirtyCheckoutError, showOperationError } from './errors';
 import { deleteBranches, resolveDeleteTargets } from './batch-delete';
 import { refreshCommits } from './commit-list';
 import { saveFavorites as saveFavoritesToStorage } from '../favorites';
@@ -189,8 +189,9 @@ export async function performBranchDelete(
           console.error(JSON.stringify({ prefix: '[context-menu]', event: 'branch_delete_toast_error', error: String(toastErr) }));
         });
     } else {
-      // GIT_ERROR / 非 JSON（网络层等）：失败前缀 + 原始 message
-      void host.toast({ kind: 'error', message: `${t('branch.deleteFailed')}: ${message}` })
+      // GIT_ERROR / 非 JSON（网络层等）：已知 git 错误转友好文案，原始输出保留在复制内容
+      const payload = formatOperationError(message, 'branch.deleteFailed');
+      void host.toast({ kind: 'error', ...payload, dismiss: true })
         .catch((toastErr) => {
           console.error(JSON.stringify({ prefix: '[context-menu]', event: 'branch_delete_toast_error', error: String(toastErr) }));
         });
@@ -319,12 +320,9 @@ async function runGitAction(options: {
     const message = err instanceof Error ? err.message : String(err);
     console.error(JSON.stringify({ prefix: '[context-menu]', event: `${action}_error`, error: message }));
     if (await options.handleError?.(message)) return;
-    const reasonKey = classifyGitError(message);
-    // 已知类型用专门文案，其余附带原始错误便于排查
-    const text = reasonKey
-      ? `${t(reasonKey)}: ${message}`
-      : `${t('op.failed')}: ${message}`;
-    void host.toast({ kind: 'error', message: text, copy: true, dismiss: true }).catch(() => {});
+    // 已知类型只展示归类文案；原始错误保留在复制内容中，避免直接甩给用户
+    const payload = formatOperationError(message, 'op.failed');
+    void host.toast({ kind: 'error', ...payload, dismiss: true }).catch(() => {});
   }
 }
 
@@ -815,16 +813,24 @@ function showConflictDialog(
 }
 
 /**
- * 将更新失败项转成用户可读文案（结构化 reason + 原始 message）
+ * 将更新失败项转成用户可读文案
  * @param item 更新失败项
- * @returns 提示文案
+ * @returns toast 内容：message 展示结构化原因 + 可识别的友好原因，copy 保留原始输出
  */
-function failureToastText(item: BranchUpdateResultItem): string {
+function failureToastPayload(item: BranchUpdateResultItem): {
+  message: string;
+  copy?: true | { text: string };
+} {
   const base = t(`update.reason.${item.reason ?? 'failed'}`, {
     name: item.branch,
     path: item.worktreePath ?? '',
   });
-  return item.message ? `${base}: ${item.message}` : base;
+  // fetch 失败/通用失败常带 git/SSH 原始 stderr：识别后只追加友好原因，原文放 copy 排查
+  const classified = item.message && (item.reason === 'fetch-failed' || item.reason === 'failed')
+    ? classifyGitError(item.message)
+    : null;
+  const message = classified ? `${base}: ${t(classified)}` : base;
+  return item.message ? { message, copy: { text: item.message } } : { message };
 }
 
 /**
@@ -855,23 +861,22 @@ async function presentUpdateReport(
       } else if (item.status === 'up-to-date') {
         void host.toast({ kind: 'success', message: t('op.updateUpToDate', { name: item.branch }) }).catch(() => {});
       } else {
-        void host.toast({
-          kind: 'error',
-          message: failureToastText(item),
-          copy: true,
-          dismiss: true,
-        }).catch(() => {});
+        const payload = failureToastPayload(item);
+        void host.toast({ kind: 'error', ...payload, dismiss: true }).catch(() => {});
       }
     } else {
       const failed = others.filter((r) => r.status === 'failed');
       if (failed.length === 0) {
         void host.toast({ kind: 'success', message: t('op.updateBatchDone', { n: others.length }) }).catch(() => {});
       } else {
-        const lines = failed.map(failureToastText).join('\n');
+        const payloads = failed.map(failureToastPayload);
+        const copyText = failed
+          .map((item, index) => item.message ? `[${item.branch}]\n${item.message}` : payloads[index]!.message)
+          .join('\n');
         void host.toast({
           kind: 'error',
-          message: `${t('op.updateBatchPartial', { ok: others.length - failed.length, failed: failed.length })}\n${lines}`,
-          copy: true,
+          message: `${t('op.updateBatchPartial', { ok: others.length - failed.length, failed: failed.length })}\n${payloads.map((p) => p.message).join('\n')}`,
+          copy: { text: copyText },
           dismiss: true,
         }).catch(() => {});
       }
@@ -909,7 +914,8 @@ async function runBranchUpdate(
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(JSON.stringify({ prefix: '[context-menu]', event: 'branch_update_error', error: message }));
-    void host.toast({ kind: 'error', message: `${t('op.failed')}: ${message}`, copy: true, dismiss: true }).catch(() => {});
+    const payload = formatOperationError(message, 'op.failed');
+    void host.toast({ kind: 'error', ...payload, dismiss: true }).catch(() => {});
   } finally {
     setState((s) => { s.updatingBranches = false; });
   }
@@ -941,7 +947,8 @@ async function runPullIntoCurrent(
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(JSON.stringify({ prefix: '[context-menu]', event: 'pull_into_current_error', error: message }));
-    void host.toast({ kind: 'error', message: `${t('op.failed')}: ${message}`, copy: true, dismiss: true }).catch(() => {});
+    const payload = formatOperationError(message, 'op.failed');
+    void host.toast({ kind: 'error', ...payload, dismiss: true }).catch(() => {});
   } finally {
     setState((s) => { s.updatingBranches = false; });
   }
@@ -1080,12 +1087,12 @@ function buildSingleCommitItems(
           // cherry-pick 冲突时 git 会留下 CHERRY_PICK_HEAD，需提示用户处理
           const conflict = message.toLowerCase().includes('conflict')
             || message.toLowerCase().includes('cherry-pick is already in progress');
+          const payload = conflict
+            ? { message: t('commit.cherryPickConflict'), copy: { text: message } }
+            : formatOperationError(message, 'commit.cherryPickFailed');
           void host.toast({
             kind: 'error',
-            message: conflict
-              ? t('commit.cherryPickConflict')
-              : `${t('commit.cherryPickFailed')}: ${message}`,
-            copy: true,
+            ...payload,
             dismiss: true,
           }).catch(() => {});
         }
@@ -1133,12 +1140,12 @@ function buildSingleCommitItems(
           // 冲突时 git 会留下 REVERT_HEAD，需提示用户处理
           const conflict = message.toLowerCase().includes('conflict')
             || message.toLowerCase().includes('revert is already in progress');
+          const payload = conflict
+            ? { message: t('commit.revertConflict'), copy: { text: message } }
+            : formatOperationError(message, 'commit.revertFailed');
           void host.toast({
             kind: 'error',
-            message: conflict
-              ? t('commit.revertConflict')
-              : `${t('commit.revertFailed')}: ${message}`,
-            copy: true,
+            ...payload,
             dismiss: true,
           }).catch(() => {});
         }
@@ -1158,7 +1165,8 @@ function buildSingleCommitItems(
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           console.error(JSON.stringify({ prefix: '[context-menu]', event: 'uncommit_error', hash: commit.hash, error: message }));
-          void host.toast({ kind: 'error', message: `${t('commit.uncommitFailed')}: ${message}`, copy: true, dismiss: true }).catch(() => {});
+          const payload = formatOperationError(message, 'commit.uncommitFailed');
+          void host.toast({ kind: 'error', ...payload, dismiss: true }).catch(() => {});
         }
       },
     },
@@ -1188,7 +1196,8 @@ function buildSingleCommitItems(
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           console.error(JSON.stringify({ prefix: '[context-menu]', event: 'drop_commit_error', hash: commit.hash, error: message }));
-          void host.toast({ kind: 'error', message: `${t('commit.dropFailed')}: ${message}`, copy: true, dismiss: true }).catch(() => {});
+          const payload = formatOperationError(message, 'commit.dropFailed');
+          void host.toast({ kind: 'error', ...payload, dismiss: true }).catch(() => {});
         }
         }, true);
       },
@@ -1212,10 +1221,12 @@ function buildSingleCommitItems(
           console.error(JSON.stringify({ prefix: '[context-menu]', event: 'push_up_to_error', hash: commit.hash, error: message }));
           // git 的非快进拒绝需提示先拉取
           const rejected = message.toLowerCase().includes('rejected') || message.toLowerCase().includes('non-fast-forward');
+          const payload = rejected
+            ? { message: t('commit.pushUpToRejected'), copy: { text: message } }
+            : formatOperationError(message, 'commit.pushUpToFailed');
           void host.toast({
             kind: 'error',
-            message: rejected ? t('commit.pushUpToRejected') : `${t('commit.pushUpToFailed')}: ${message}`,
-            copy: true,
+            ...payload,
             dismiss: true,
           }).catch(() => {});
         }
@@ -1288,10 +1299,12 @@ function buildBatchCommitItems(
             // 中断：提示已完成数量与失败原因，并刷新已生效的部分
             await reloadCommits(service, directory);
             const conflict = message.toLowerCase().includes('conflict');
+            const payload = conflict
+              ? { message: t('commit.cherryPickConflict'), copy: { text: message } }
+              : formatOperationError(message, 'commit.cherryPickFailed');
             void host.toast({
               kind: 'error',
-              message: `${conflict ? t('commit.cherryPickConflict') : t('commit.cherryPickFailed')}: ${message}`,
-              copy: true,
+              ...payload,
               dismiss: true,
             }).catch(() => {});
             return;
@@ -1325,10 +1338,12 @@ function buildBatchCommitItems(
               // 中断：刷新已生效部分并提示原因
               await reloadCommits(service, directory);
               const conflict = message.toLowerCase().includes('conflict');
+              const payload = conflict
+                ? { message: t('commit.revertConflict'), copy: { text: message } }
+                : formatOperationError(message, 'commit.revertFailed');
               void host.toast({
                 kind: 'error',
-                message: conflict ? t('commit.revertConflict') : `${t('commit.revertFailed')}: ${message}`,
-                copy: true,
+                ...payload,
                 dismiss: true,
               }).catch(() => {});
               return;

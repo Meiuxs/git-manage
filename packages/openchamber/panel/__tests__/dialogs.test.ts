@@ -2016,7 +2016,8 @@ describe('dialogs', () => {
       await vi.waitFor(() => {
         expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
           kind: 'error',
-          message: expect.stringContaining('继续变基失败'),
+          message: '存在合并冲突',
+          copy: { text: 'still conflicted' },
         }));
       });
       const continueButton = document.querySelector('[data-conflict-continue] .oc-sdk-btn') as HTMLButtonElement;

@@ -6,6 +6,7 @@
 
 import { t } from '../i18n';
 import { host } from '../host';
+import { formatOperationError } from './errors';
 
 /** 通知自动过期时长（毫秒，对齐 IDEA 通知默认存活 10 秒） */
 const NOTIFY_TTL_MS = 10000;
@@ -130,9 +131,9 @@ export function showBranchDeletedNotify(options: BranchDeletedNotifyOptions): vo
             link.style.opacity = '';
             link.style.pointerEvents = '';
             const raw = err instanceof Error ? err.message : String(err);
-            const prefixText = action.kind === 'restore'
-              ? t('branch.restoreFailed')
-              : t('branch.deleteTrackingFailed');
+            const fallbackKey = action.kind === 'restore'
+              ? 'branch.restoreFailed'
+              : 'branch.deleteTrackingFailed';
             console.error(JSON.stringify({
               prefix: '[notify]',
               event: 'branch_notify_action_error',
@@ -140,7 +141,8 @@ export function showBranchDeletedNotify(options: BranchDeletedNotifyOptions): vo
               branch: options.branchName,
               error: raw,
             }));
-            void host.toast({ kind: 'error', message: `${prefixText}: ${raw}` })
+            const payload = formatOperationError(raw, fallbackKey);
+            void host.toast({ kind: 'error', ...payload, dismiss: true })
               .catch((toastErr) => {
                 console.error(JSON.stringify({ prefix: '[notify]', event: 'branch_notify_toast_error', error: String(toastErr) }));
               });

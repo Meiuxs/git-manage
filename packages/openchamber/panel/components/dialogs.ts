@@ -27,7 +27,7 @@ import {
   type SpinnerHandle,
   type TextFieldHandle,
 } from '@openchamber/sdk/ui';
-import { classifyCreateBranchError, errorText, showOperationError } from './errors';
+import { classifyCreateBranchError, errorText, formatOperationError, showOperationError } from './errors';
 import { host } from '../host';
 import { saveFavorites } from '../favorites';
 import { isTopmostOverlay } from './overlay-stack';
@@ -1511,7 +1511,7 @@ export function showDeleteBranchDialog(
       if (code === 'NOT_FOUND') {
         showError(t('branch.notFound', { name: branchName }));
       } else if (code === 'GIT_ERROR') {
-        showError(`${t('branch.deleteFailed')}: ${message}`);
+        showError(formatOperationError(message, 'branch.deleteFailed').message);
       } else {
         // 非 JSON（网络层等）与未知 code 原样展示
         showError(message);
@@ -1915,10 +1915,10 @@ export function showMergeConflictDialog(options: MergeConflictDialogOptions): vo
           .catch((e: unknown) => {
             const message = errorText(e);
             console.error(JSON.stringify({ prefix: '[dialog]', event: 'rebase_continue_error', error: message }));
+            const payload = formatOperationError(message, 'conflict.continueRebaseFailed');
             void host.toast({
               kind: 'error',
-              message: `${t('conflict.continueRebaseFailed')}: ${message}`,
-              copy: true,
+              ...payload,
               dismiss: true,
             }).catch(() => {});
           })
@@ -1945,10 +1945,10 @@ export function showMergeConflictDialog(options: MergeConflictDialogOptions): vo
         .catch((e: unknown) => {
           const message = errorText(e);
           console.error(JSON.stringify({ prefix: '[dialog]', event: errorEvent, error: message }));
+          const payload = formatOperationError(message, abortFailedKey);
           void host.toast({
             kind: 'error',
-            message: `${t(abortFailedKey)}: ${message}`,
-            copy: true,
+            ...payload,
             dismiss: true,
           }).catch(() => {});
         })

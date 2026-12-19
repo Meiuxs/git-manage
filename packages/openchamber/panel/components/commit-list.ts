@@ -28,7 +28,7 @@ import { bindMenuKeyboard } from './menu-keyboard';
 import { showDropdownMenu } from './dropdown-menu';
 import type { DropdownMenuItem } from './dropdown-menu';
 import { host } from '../host';
-import { showOperationError } from './errors';
+import { formatOperationError, showOperationError } from './errors';
 import { getIcon } from '../icons';
 import { fetchCommitPage } from '../commits';
 import { mountBadge, mountSearchField } from '@openchamber/sdk/ui';
@@ -399,11 +399,11 @@ export function createCommitListPanel(
           hashes,
           error: message,
         }));
-        // 冲突等原因导致的失败同样要让用户看到，并保留原文可复制
+        // 冲突等原因导致的失败同样要让用户看到；原始输出放 copy，避免直接展示 git stderr
+        const payload = formatOperationError(message, 'commit.cherryPickFailed');
         void host.toast({
           kind: 'error',
-          message: `${t('commit.cherryPickFailed')}: ${message}`,
-          copy: true,
+          ...payload,
           dismiss: true,
         }).catch((toastErr) => {
           console.error(JSON.stringify({ prefix: '[commit-list]', event: 'cherry_pick_toast_error', error: String(toastErr) }));

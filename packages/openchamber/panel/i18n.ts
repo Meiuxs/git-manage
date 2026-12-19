@@ -484,6 +484,9 @@ const en: Record<string, string> = {
   'conflict.continueRebase': "Continue Rebase",
   'conflict.continuedRebase': "Rebase continued",
   'conflict.continueRebaseFailed': "Failed to continue rebase",
+  'op.remoteAccessFailed': "Cannot access the remote repository. Check your network, SSH key/credentials, and repository URL.",
+  'op.remoteNotFound': "Remote repository not found or the URL is invalid.",
+  'op.updateInProgress': "Another branch update is already running for this repository.",
 };
 
 /** 简体中文 */
@@ -961,6 +964,9 @@ const zhCN: Record<string, string> = {
   'conflict.continueRebase': "继续变基",
   'conflict.continuedRebase': "已继续变基",
   'conflict.continueRebaseFailed': "继续变基失败",
+  'op.remoteAccessFailed': "无法访问远程仓库，请检查网络、SSH 密钥/凭据和仓库地址",
+  'op.remoteNotFound': "远程仓库不存在或地址无效",
+  'op.updateInProgress': "该仓库正在执行分支更新，请稍候再试",
 };
 
 /** 繁体中文 */
@@ -1438,6 +1444,9 @@ const zhTW: Record<string, string> = {
   'conflict.continueRebase': "繼續變基",
   'conflict.continuedRebase': "已繼續變基",
   'conflict.continueRebaseFailed': "繼續變基失敗",
+  'op.remoteAccessFailed': "無法存取遠端倉庫，請檢查網路、SSH 金鑰/憑證與倉庫網址",
+  'op.remoteNotFound': "遠端倉庫不存在或網址無效",
+  'op.updateInProgress': "此倉庫正在執行分支更新，請稍後再試",
 };
 
 /** 德语 */
@@ -1915,6 +1924,9 @@ const de: Record<string, string> = {
   'conflict.continueRebase': "Rebase fortsetzen",
   'conflict.continuedRebase': "Rebase fortgesetzt",
   'conflict.continueRebaseFailed': "Rebase konnte nicht fortgesetzt werden",
+  'op.remoteAccessFailed': "Auf das Remote-Repository kann nicht zugegriffen werden. Prüfe Netzwerk, SSH-Schlüssel/Zugangsdaten und Repository-URL.",
+  'op.remoteNotFound': "Remote-Repository nicht gefunden oder URL ungültig.",
+  'op.updateInProgress': "Ein weiteres Branch-Update läuft bereits für dieses Repository.",
 };
 
 /** 法语 */
@@ -2392,6 +2404,9 @@ const fr: Record<string, string> = {
   'conflict.continueRebase': "Continuer le rebase",
   'conflict.continuedRebase': "Rebase poursuivi",
   'conflict.continueRebaseFailed': "Échec de la poursuite du rebase",
+  'op.remoteAccessFailed': "Impossible d’accéder au dépôt distant. Vérifiez le réseau, la clé/les identifiants SSH et l’URL du dépôt.",
+  'op.remoteNotFound': "Dépôt distant introuvable ou URL invalide.",
+  'op.updateInProgress': "Une autre mise à jour de branche est déjà en cours pour ce dépôt.",
 };
 
 /** 乌克兰语 */
@@ -2869,6 +2884,9 @@ const uk: Record<string, string> = {
   'conflict.continueRebase': "Продовжити ребейз",
   'conflict.continuedRebase': "Ребейз продовжено",
   'conflict.continueRebaseFailed': "Не вдалося продовжити ребейз",
+  'op.remoteAccessFailed': "Немає доступу до віддаленого репозиторію. Перевірте мережу, SSH-ключ/облікові дані та URL репозиторію.",
+  'op.remoteNotFound': "Віддалений репозиторій не знайдено або URL недійсний.",
+  'op.updateInProgress': "Інше оновлення гілок уже виконується для цього репозиторію.",
 };
 
 /** 西班牙语 */
@@ -3346,6 +3364,9 @@ const es: Record<string, string> = {
   'conflict.continueRebase': "Continuar rebase",
   'conflict.continuedRebase': "Rebase continuado",
   'conflict.continueRebaseFailed': "No se pudo continuar el rebase",
+  'op.remoteAccessFailed': "No se puede acceder al repositorio remoto. Comprueba la red, la clave/credenciales SSH y la URL del repositorio.",
+  'op.remoteNotFound': "Repositorio remoto no encontrado o URL no válida.",
+  'op.updateInProgress': "Ya se está actualizando otra rama en este repositorio.",
 };
 
 /** 巴西葡萄牙语 */
@@ -3823,6 +3844,9 @@ const ptBR: Record<string, string> = {
   'conflict.continueRebase': "Continuar rebase",
   'conflict.continuedRebase': "Rebase continuado",
   'conflict.continueRebaseFailed': "Falha ao continuar o rebase",
+  'op.remoteAccessFailed': "Não foi possível acessar o repositório remoto. Verifique a rede, a chave/credenciais SSH e a URL do repositório.",
+  'op.remoteNotFound': "Repositório remoto não encontrado ou URL inválida.",
+  'op.updateInProgress': "Outra atualização de branches já está em andamento neste repositório.",
 };
 
 /** 韩语 */
@@ -4300,6 +4324,9 @@ const ko: Record<string, string> = {
   'conflict.continueRebase': "리베이스 계속",
   'conflict.continuedRebase': "리베이스를 계속했습니다",
   'conflict.continueRebaseFailed': "리베이스 계속 실패",
+  'op.remoteAccessFailed': "원격 저장소에 접근할 수 없습니다. 네트워크, SSH 키/자격 증명 및 저장소 URL을 확인하세요.",
+  'op.remoteNotFound': "원격 저장소를 찾을 수 없거나 URL이 잘못되었습니다.",
+  'op.updateInProgress': "이 저장소에서 다른 브랜치 업데이트가 이미 진행 중입니다.",
 };
 
 /** 波兰语 */
@@ -4777,6 +4804,9 @@ const pl: Record<string, string> = {
   'conflict.continueRebase': "Kontynuuj rebase",
   'conflict.continuedRebase': "Kontynuowano rebase",
   'conflict.continueRebaseFailed': "Nie udało się kontynuować rebase",
+  'op.remoteAccessFailed': "Brak dostępu do zdalnego repozytorium. Sprawdź sieć, klucz/poświadczenia SSH i adres URL repozytorium.",
+  'op.remoteNotFound': "Nie znaleziono zdalnego repozytorium lub adres URL jest nieprawidłowy.",
+  'op.updateInProgress': "Trwa już aktualizacja innej gałęzi w tym repozytorium.",
 };
 
 /** 日语 */
@@ -5254,6 +5284,9 @@ const ja: Record<string, string> = {
   'conflict.continueRebase': "リベースを続行",
   'conflict.continuedRebase': "リベースを続行しました",
   'conflict.continueRebaseFailed': "リベースの続行に失敗しました",
+  'op.remoteAccessFailed': "リモートリポジトリにアクセスできません。ネットワーク、SSH キー/認証情報、リポジトリ URL を確認してください。",
+  'op.remoteNotFound': "リモートリポジトリが見つからないか、URL が無効です。",
+  'op.updateInProgress': "このリポジトリでは別のブランチ更新がすでに実行中です。",
 };
 
 /** 土耳其语 */
@@ -5731,6 +5764,9 @@ const tr: Record<string, string> = {
   'conflict.continueRebase': "Rebase’e Devam Et",
   'conflict.continuedRebase': "Rebase’e devam edildi",
   'conflict.continueRebaseFailed': "Rebase’e devam edilemedi",
+  'op.remoteAccessFailed': "Uzak depoya erişilemiyor. Ağı, SSH anahtarını/kimlik bilgilerini ve depo URL’sini kontrol edin.",
+  'op.remoteNotFound': "Uzak depo bulunamadı veya URL geçersiz.",
+  'op.updateInProgress': "Bu depo için başka bir dal güncellemesi zaten çalışıyor.",
 };
 
 /** 全部语言字典（导出用于测试完整性校验） */

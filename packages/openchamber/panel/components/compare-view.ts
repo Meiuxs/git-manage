@@ -20,6 +20,7 @@ import { html } from '../html';
 import { CommitInfo, FileDiff, Branch } from '../state';
 import { ServiceClient } from '../service';
 import { t, getLang } from '../i18n';
+import { formatOperationError } from './errors';
 import { getIcon } from '../icons';
 import { showDropdownMenu } from './dropdown-menu';
 import { renderDiffLines, type DiffLayout } from './diff-lines';
@@ -544,7 +545,7 @@ export function showCompareBranchesView(
       detailEl.innerHTML = '';
       const error = document.createElement('div');
       error.className = 'gm-compare-error';
-      error.textContent = `${t('compare.loadFailed')}: ${e instanceof Error ? e.message : String(e)}`;
+      error.textContent = formatOperationError(String(e), 'compare.loadFailed').message;
       detailEl.appendChild(error);
     }
   };
@@ -627,7 +628,7 @@ export function showCompareBranchesView(
         error: String(e),
       }));
       if (closed || requestId !== loadSeq) return;
-      const errorText = `${t('compare.loadFailed')}: ${e instanceof Error ? e.message : String(e)}`;
+      const errorText = formatOperationError(String(e), 'compare.loadFailed').message;
       for (const [target, countEl] of [[leftListEl, leftCountEl], [rightListEl, rightCountEl]] as const) {
         target.innerHTML = '';
         countEl.textContent = '';

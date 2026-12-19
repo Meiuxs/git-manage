@@ -13,17 +13,23 @@ describe('classifyFetchError', () => {
     expect(classifyFetchError('Permission denied (publickey)')).toBe('sidebar.fetchAuthFailed');
   });
 
-  it('网络相关错误应归类为无法连接', () => {
+  it('网络/SSH 相关错误应归类为无法连接', () => {
     expect(classifyFetchError('fatal: unable to access: Could not resolve host: github.com'))
       .toBe('sidebar.fetchUnreachable');
     expect(classifyFetchError('fatal: Connection timed out')).toBe('sidebar.fetchUnreachable');
     expect(classifyFetchError('Failed to connect to github.com port 443')).toBe('sidebar.fetchUnreachable');
+    expect(classifyFetchError(
+      'Connection closed by UNKNOWN port 65535\nfatal: Could not read from remote repository.',
+    )).toBe('sidebar.fetchUnreachable');
+    expect(classifyFetchError('kex_exchange_identification: Connection closed by remote host'))
+      .toBe('sidebar.fetchUnreachable');
   });
 
   it('远程不存在相关错误应单独归类', () => {
     expect(classifyFetchError("fatal: 'origin' does not appear to be a git repository"))
       .toBe('sidebar.fetchNoRemote');
     expect(classifyFetchError('fatal: No such remote origin')).toBe('sidebar.fetchNoRemote');
+    expect(classifyFetchError('remote: Repository not found.')).toBe('sidebar.fetchNoRemote');
   });
 
   it('其余错误应归为通用失败', () => {

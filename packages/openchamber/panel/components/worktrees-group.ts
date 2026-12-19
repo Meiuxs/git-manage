@@ -15,7 +15,7 @@ import { getIcon } from '../icons';
 import { treeCaret } from './tree-caret';
 import { showDropdownMenu, type DropdownMenuItem } from './dropdown-menu';
 import { showConfirmDialog, showPromptDialog } from './dialogs';
-import { showOperationError } from './errors';
+import { formatOperationError, showOperationError } from './errors';
 
 /** worktree 信息（与 service 返回结构对齐） */
 export interface WorktreeInfo {
@@ -303,7 +303,8 @@ export function createWorktreesGroup(
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       console.error(JSON.stringify({ prefix: '[worktree]', event: 'prune_error', error: message }));
-      void host.toast({ kind: 'error', message: `${t('worktree.pruneFailed')}: ${message}`, copy: true, dismiss: true }).catch(() => {});
+      const payload = formatOperationError(message, 'worktree.pruneFailed');
+      void host.toast({ kind: 'error', ...payload, dismiss: true }).catch(() => {});
     }
   };
 
@@ -324,7 +325,7 @@ export function createWorktreesGroup(
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           console.error(JSON.stringify({ prefix: '[worktree]', event: 'add_error', path, branch, error: message }));
-          showConfirmDialog(`${t('worktree.addFailed')}: ${message}`, () => {}, true);
+          showConfirmDialog(formatOperationError(message, 'worktree.addFailed').message, () => {}, true);
         }
       },
     );

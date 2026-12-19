@@ -953,22 +953,36 @@ export function classifyFetchError(message: string): string {
     || text.includes('could not read username')
     || text.includes('permission denied')
     || text.includes('access denied')
+    || text.includes('host key verification failed')
+    || text.includes('401')
     || text.includes('403')
   ) {
     return 'sidebar.fetchAuthFailed';
   }
-  // 网络不可达 / DNS / 连接被拒
+  // 网络不可达 / DNS / 连接被拒 / SSH 连接被关闭或无法访问远程仓库
   if (
     text.includes('could not resolve host')
     || text.includes('connection refused')
     || text.includes('connection timed out')
+    || text.includes('connection closed')
+    || text.includes('connection reset')
+    || text.includes('could not read from remote repository')
+    || text.includes('kex_exchange_identification')
+    || text.includes('ssh: connect')
     || text.includes('network is unreachable')
     || text.includes('failed to connect')
+    || text.includes('remote end hung up')
   ) {
     return 'sidebar.fetchUnreachable';
   }
-  // 未配置远程
-  if (text.includes('does not appear to be a git repository') || text.includes('no such remote')) {
+  // 远程不存在 / 地址无效
+  if (
+    text.includes('does not appear to be a git repository')
+    || text.includes('no such remote')
+    || text.includes('repository not found')
+    || text.includes('repository does not exist')
+    || text.includes('returned error: 404')
+  ) {
     return 'sidebar.fetchNoRemote';
   }
   // 其余归为通用失败
@@ -1020,11 +1034,11 @@ async function runSidebarFetch(): Promise<void> {
       reasonKey,
       error: message,
     }));
-    // 分类文案 + 原始错误，支持复制详情便于排查
+    // 只展示归类后的友好文案；原始错误放入复制内容，避免把整段 git/SSH 输出直接甩给用户
     void host.toast({
       kind: 'error',
-      message: `${t(reasonKey)}: ${message}`,
-      copy: true,
+      message: t(reasonKey),
+      copy: { text: message },
       dismiss: true,
     }).catch((toastErr) => {
       console.error(JSON.stringify({ prefix: '[sidebar]', event: 'fetch_toast_error', error: String(toastErr) }));

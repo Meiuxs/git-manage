@@ -2668,7 +2668,7 @@ describe('commit-list', () => {
     }));
   });
 
-  it('Cherry-pick 失败时应展示错误并保留原文可复制', async () => {
+  it('Cherry-pick 失败时应展示友好错误并把原文保留在复制内容', async () => {
     const commits = setupCommits();
     createPanel();
     const cherryPickMock = vi.mocked(service.cherryPick);
@@ -2680,11 +2680,11 @@ describe('commit-list', () => {
     kitBtn('btn-cherry-pick').click();
     await new Promise(r => setTimeout(r, 0));
 
-    // 回归：此前冲突只打 console，界面无任何反馈
+    // 回归：此前冲突只打 console，界面无任何反馈；现在只展示友好文案，原文放复制内容
     expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
       kind: 'error',
-      copy: true,
-      message: expect.stringContaining('conflict in a.ts'),
+      copy: { text: 'conflict in a.ts' },
+      message: '存在合并冲突',
     }));
   });
 

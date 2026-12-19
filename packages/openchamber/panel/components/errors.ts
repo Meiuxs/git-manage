@@ -10,8 +10,16 @@ import type { HostClient } from '@openchamber/sdk';
 import { host } from '../host';
 import { t } from '../i18n';
 
+/** 操作失败 toast 的展示内容与可复制原文 */
+export interface OperationErrorToast {
+  /** 面向用户的友好提示（已知错误不暴露原始 stderr） */
+  message: string;
+  /** 可复制内容：已知错误仅复制原始输出，未知错误复制完整提示 */
+  copy: true | { text: string };
+}
+
 /**
- * 按错误内容归类 git 操作失败原因
+ * 按错误内容归类 git/远程操作失败原因
  * @param message 原始错误信息
  * @returns 用于提示的文案键；无法归类时返回 null
  */
@@ -19,18 +27,68 @@ export function classifyGitError(message: string): string | null {
   const text = message.toLowerCase();
   if (text.includes('untracked working tree files would be overwritten')) return 'op.untrackedWouldBeOverwritten';
   if (text.includes('conflict') || text.includes('merge conflict')) return 'op.conflict';
+  if (text.includes('update_in_progress') || text.includes('another branch update is already running')) {
+    return 'op.updateInProgress';
+  }
   if (
     text.includes('authentication failed')
     || text.includes('could not read username')
     || text.includes('permission denied')
+    || text.includes('access denied')
+    || text.includes('host key verification failed')
+    || text.includes('401')
+    || text.includes('403')
   ) return 'op.authFailed';
   if (
     text.includes('could not resolve host')
     || text.includes('connection refused')
     || text.includes('connection timed out')
+    || text.includes('network is unreachable')
+    || text.includes('failed to connect')
+    || text.includes('no route to host')
+    || text.includes('operation timed out')
   ) return 'op.unreachable';
+  // SSH/传输层错误：连接被对端关闭、无法访问仓库等（避免把整段 stderr 直接甩给用户）
+  if (
+    text.includes('connection closed')
+    || text.includes('connection reset')
+    || text.includes('connection aborted')
+    || text.includes('could not read from remote repository')
+    || text.includes('kex_exchange_identification')
+    || text.includes('ssh: connect')
+    || text.includes('remote end hung up unexpectedly')
+  ) return 'op.remoteAccessFailed';
+  if (
+    text.includes('does not appear to be a git repository')
+    || text.includes('no such remote')
+    || text.includes('repository not found')
+    || text.includes('repository does not exist')
+    || text.includes('returned error: 404')
+  ) return 'op.remoteNotFound';
   if (text.includes('rejected') || text.includes('non-fast-forward')) return 'op.rejected';
   return null;
+}
+
+/**
+ * 将原始错误格式化为友好的 toast 内容
+ *
+ * 已知错误只展示归类文案，原始输出放入 copy 供排查；未知错误保留兜底前缀与原文。
+ * @param message 原始错误信息
+ * @param fallbackKey 兜底文案键（如操作失败）
+ * @returns 展示文案与可复制原文
+ */
+export function formatOperationError(message: string, fallbackKey: string): OperationErrorToast {
+  const reasonKey = classifyGitError(message);
+  if (reasonKey) {
+    return {
+      message: t(reasonKey),
+      copy: { text: message },
+    };
+  }
+  return {
+    message: `${t(fallbackKey)}: ${message}`,
+    copy: true,
+  };
 }
 
 /**
@@ -96,12 +154,7 @@ export function showOperationError(
   const message = errorText(error);
   console.error(JSON.stringify({ prefix: logPrefix, event, error: message }));
 
-  const reasonKey = classifyGitError(message);
-  const text = reasonKey
-    ? `${t(reasonKey)}: ${message}`
-    : `${t(fallbackKey)}: ${message}`;
-
-  void hostClient.toast({ kind: 'error', message: text, copy: true, dismiss: true })
+  void hostClient.toast({ kind: 'error', ...formatOperationError(message, fallbackKey), dismiss: true })
     ?.catch((toastErr: unknown) => {
       console.error(JSON.stringify({ prefix: logPrefix, event: `${event}_toast_error`, error: String(toastErr) }));
     });

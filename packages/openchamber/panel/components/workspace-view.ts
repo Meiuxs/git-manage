@@ -21,7 +21,7 @@ import type {
 } from '../state';
 import type { ServiceClient } from '../service';
 import { t } from '../i18n';
-import { errorText } from './errors';
+import { errorText, formatOperationError } from './errors';
 import { host } from '../host';
 import { showTextDialog } from './file-dialogs';
 import { createCommitForm } from './commit-form';
@@ -600,7 +600,7 @@ export function createWorkspaceView(
       sync();
       if (next) void loadDiff(next);
     } catch (error) {
-      options.toast('error', errorText(error));
+      options.toast('error', formatOperationError(errorText(error), 'op.failed').message);
       await refreshNow();
     } finally {
       setBusy(false);
@@ -638,7 +638,7 @@ export function createWorkspaceView(
       sync();
       if (next) void loadDiff(next);
     } catch (error) {
-      options.toast('error', errorText(error));
+      options.toast('error', formatOperationError(errorText(error), 'op.failed').message);
       await refreshNow();
     } finally {
       setBusy(false);
@@ -850,8 +850,12 @@ export function createWorkspaceView(
       });
       options.toast('info', t('workspace.pushSuccess', { upstream: `${remote}/${branch}` }));
     } catch (error) {
-      const hint = errorText(error).toLowerCase().includes('rejected') ? `${t('workspace.pushRejected')}\n` : '';
-      options.alert(`${t('workspace.pushFailed')}\n\n${hint}${errorText(error)}`);
+      const raw = errorText(error);
+      console.error(JSON.stringify({ prefix: '[workspace]', event: 'push_error', error: raw }));
+      const rejected = raw.toLowerCase().includes('rejected') || raw.toLowerCase().includes('non-fast-forward');
+      options.alert(rejected
+        ? t('workspace.pushRejected')
+        : formatOperationError(raw, 'workspace.pushFailed').message);
     } finally {
       options.progress.done();
       await refreshNow();

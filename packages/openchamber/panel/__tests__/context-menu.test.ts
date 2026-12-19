@@ -1147,6 +1147,49 @@ describe('context-menu', () => {
       expect(item.classList.contains('gm-ctx-item-disabled')).toBe(true);
       expect(item.title).toBe('当前为分离 HEAD，请先切换到分支');
     });
+    it('更新拉取失败时只展示友好原因，原始 SSH 错误仅保留在复制内容', async () => {
+      const service = createMockService();
+      const local = { ...localWithUpstream, isCurrent: true };
+      setState(s => { s.branches = [local]; });
+      const raw = 'Connection closed by UNKNOWN port 65535\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights';
+      vi.mocked(service.updateBranches).mockResolvedValue({
+        results: [{
+          branch: 'dev',
+          status: 'failed',
+          location: 'current',
+          method: 'merge',
+          reason: 'fetch-failed',
+          message: raw,
+        }],
+      });
+      showContextMenu(createContextMenuEvent(), local, service, DIRECTORY);
+      findMenuItem(getMenu(), '更新分支')!.click();
+      await flush(40);
+      const call = toastMock.mock.calls.find(args => (args[0] as { kind?: string }).kind === 'error');
+      expect(call).toBeTruthy();
+      const toast = call![0] as { message: string; copy: unknown };
+      expect(toast.message).toBe('获取 dev 的远程更新失败: 无法访问远程仓库，请检查网络、SSH 密钥/凭据和仓库地址');
+      expect(toast.message).not.toContain('Connection closed');
+      expect(toast.copy).toEqual({ text: raw });
+    });
+
+    it('并发更新冲突错误返回友好提示而不是原始 JSON', async () => {
+      const service = createMockService();
+      const local = { ...localWithUpstream, isCurrent: true };
+      setState(s => { s.branches = [local]; });
+      vi.mocked(service.updateBranches).mockRejectedValue(new Error(JSON.stringify({
+        code: 'UPDATE_IN_PROGRESS',
+        message: 'Another branch update is already running for this repository.',
+      })));
+      showContextMenu(createContextMenuEvent(), local, service, DIRECTORY);
+      findMenuItem(getMenu(), '更新分支')!.click();
+      await flush(40);
+      expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
+        kind: 'error',
+        message: '该仓库正在执行分支更新，请稍候再试',
+        copy: { text: expect.stringContaining('UPDATE_IN_PROGRESS') },
+      }));
+    });
   });
 
   describe('showCommitContextMenu 单提交菜单', () => {

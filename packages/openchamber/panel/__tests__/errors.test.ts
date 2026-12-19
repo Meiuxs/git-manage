@@ -4,7 +4,14 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { classifyCreateBranchError, classifyGitError, errorText, isTrackedDirtyCheckoutError, showOperationError } from '../components/errors';
+import {
+  classifyCreateBranchError,
+  classifyGitError,
+  errorText,
+  formatOperationError,
+  isTrackedDirtyCheckoutError,
+  showOperationError,
+} from '../components/errors';
 import { setLocale } from '../i18n';
 
 /** 宿主 toast 断言句柄 */
@@ -30,6 +37,26 @@ describe('classifyGitError', () => {
 
   it('网络不可达应归类为不可达', () => {
     expect(classifyGitError('fatal: unable to access: Could not resolve host: github.com')).toBe('op.unreachable');
+  });
+
+  it('SSH/远程访问被关闭应归类为无法访问远程仓库', () => {
+    expect(classifyGitError(
+      'Connection closed by UNKNOWN port 65535\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.',
+    )).toBe('op.remoteAccessFailed');
+    expect(classifyGitError('fatal: unable to access ... Connection reset by peer')).toBe('op.remoteAccessFailed');
+    expect(classifyGitError('ssh: connect to host example.com port 22: Connection refused')).toBe('op.unreachable');
+    expect(classifyGitError('kex_exchange_identification: Connection closed by remote host')).toBe('op.remoteAccessFailed');
+  });
+
+  it('远程仓库不存在/地址无效应归类为 remoteNotFound', () => {
+    expect(classifyGitError("fatal: 'origin' does not appear to be a git repository")).toBe('op.remoteNotFound');
+    expect(classifyGitError('fatal: No such remote origin')).toBe('op.remoteNotFound');
+    expect(classifyGitError('remote: Repository not found.')).toBe('op.remoteNotFound');
+  });
+
+  it('同一仓库并发更新应归类为更新进行中', () => {
+    expect(classifyGitError('409 {"code":"UPDATE_IN_PROGRESS","message":"Another branch update is already running for this repository."}'))
+      .toBe('op.updateInProgress');
   });
 
   it('推送被拒应归类为 rejected', () => {
@@ -87,6 +114,17 @@ describe('classifyCreateBranchError', () => {
   it('其他错误走通用文案', () => {
     expect(classifyCreateBranchError('boom')).toBe('op.branchCreateGeneric');
   });
+  it('formatOperationError 对已知错误只展示友好文案并保留原文供复制', () => {
+    const raw = 'Connection closed by UNKNOWN port 65535\nfatal: Could not read from remote repository.';
+    expect(formatOperationError(raw, 'op.failed')).toEqual({
+      message: '无法访问远程仓库，请检查网络、SSH 密钥/凭据和仓库地址',
+      copy: { text: raw },
+    });
+    expect(formatOperationError('mystery', 'branch.loadFailed')).toEqual({
+      message: '加载分支失败: mystery',
+      copy: true,
+    });
+  });
 });
 
 describe('errorText', () => {
@@ -113,18 +151,30 @@ describe('showOperationError', () => {
     vi.restoreAllMocks();
   });
 
-  it('已知类型应使用归类文案并附带原文', () => {
+  it('已知类型应使用友好归类文案，原文仅放入可复制内容', () => {
     showOperationError(new Error('CONFLICT in a.ts'), 'op.failed', '[test]', 'op_error');
 
     expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
       kind: 'error',
-      copy: true,
+      copy: { text: 'CONFLICT in a.ts' },
       dismiss: true,
-      message: expect.stringContaining('CONFLICT in a.ts'),
+      message: '存在合并冲突',
     }));
-    // 归类文案打头，而不是兜底文案
+    // 归类文案打头，而不是兜底文案；原始 stderr 不再直接展示给用户
     const arg = toastMock.mock.calls.at(-1)![0] as { message: string };
     expect(arg.message).not.toContain('op.failed');
+    expect(arg.message).not.toContain('CONFLICT in a.ts');
+  });
+
+  it('SSH 连接被关闭时展示友好提示，原文仅用于复制', () => {
+    const raw = 'Connection closed by UNKNOWN port 65535\nfatal: Could not read from remote repository.';
+    showOperationError(new Error(raw), 'op.failed', '[test]', 'op_error');
+
+    expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'error',
+      message: '无法访问远程仓库，请检查网络、SSH 密钥/凭据和仓库地址',
+      copy: { text: raw },
+    }));
   });
 
   it('未知类型应使用兜底文案并附带原文', () => {
