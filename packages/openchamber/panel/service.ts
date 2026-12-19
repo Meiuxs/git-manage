@@ -6,12 +6,49 @@
 // SDK 实际导出的宿主类型是 HostClient（含 serviceRequest 方法），不存在 Host 导出
 import type { HostClient } from "@openchamber/sdk";
 import type {
+  Branch,
   CommitInfo,
   FileDiff,
   GitStatusResult,
   WorkspaceDiffSection,
   WorkspaceStatus,
 } from "./state";
+
+/** 更新模式：auto 按 git 配置解析 */
+export type UpdateMode = 'auto' | 'merge' | 'rebase';
+
+/** 实际执行的更新方式 */
+export type ResolvedUpdateMethod = 'merge' | 'rebase';
+
+/** 分支更新失败原因（与 core 对齐） */
+export type BranchUpdateReason =
+  | 'no-upstream'
+  | 'no-branch'
+  | 'fetch-failed'
+  | 'upstream-missing'
+  | 'not-ready'
+  | 'conflict'
+  | 'diverged'
+  | 'local-changes'
+  | 'worktree-missing'
+  | 'failed';
+
+/** 单个分支的更新结果（与 core BranchUpdateResultItem 对齐） */
+export interface BranchUpdateResultItem {
+  branch: string;
+  status: 'updated' | 'up-to-date' | 'failed';
+  location: 'current' | 'worktree' | 'ref';
+  method: ResolvedUpdateMethod;
+  worktreePath?: string;
+  reason?: BranchUpdateReason;
+  message?: string;
+  conflicts?: string[];
+}
+
+/** 批量更新报告 */
+export interface BranchUpdateReport {
+  results: BranchUpdateResultItem[];
+}
 
 /** service 调用结果 */
 export interface ServiceResult<T> {
@@ -180,11 +217,8 @@ export function createServiceClient(host: HostClient) {
   }
 
   /** 获取分支列表 */
-  async function getBranches(directory: string) {
-    return serviceCall<{ name: string; isCurrent: boolean; isRemote: boolean; commit?: string; message?: string }[]>(
-      'git-branches',
-      { directory }
-    );
+  async function getBranches(directory: string): Promise<Branch[]> {
+    return serviceCall<Branch[]>('git-branches', { directory });
   }
 
   /** 切换分支（不改动 stash；工作区改动由 Git 自行携带或拦截） */
@@ -301,6 +335,43 @@ export function createServiceClient(host: HostClient) {
   /** 继续变基 */
   async function rebaseContinue(directory: string) {
     await runJob('git-rebase-continue', { directory });
+  }
+
+  /**
+   * 更新本地分支（fetch 后 merge/rebase；其它 worktree 与未检出分支仅 fast-forward）
+   * @param directory 仓库目录
+   * @param branches 本地分支名列表
+   * @param mode 更新模式，auto 按 git 配置解析
+   */
+  async function updateBranches(
+    directory: string,
+    branches: string[],
+    mode: UpdateMode = 'auto',
+  ): Promise<BranchUpdateReport> {
+    const report = await runJob<BranchUpdateReport>('git-update-branch', { directory, branches, mode });
+    return report ?? { results: [] };
+  }
+
+  /**
+   * 将远程分支以 merge/rebase 方式拉取到当前分支
+   * @param directory 仓库目录
+   * @param remote 远程名
+   * @param branch 远程分支名（不含远程名前缀）
+   * @param mode merge 或 rebase
+   */
+  async function pullIntoCurrent(
+    directory: string,
+    remote: string,
+    branch: string,
+    mode: ResolvedUpdateMethod,
+  ): Promise<BranchUpdateReport> {
+    const report = await runJob<BranchUpdateReport>('git-pull-into-current', {
+      directory,
+      remote,
+      branch,
+      mode,
+    });
+    return report ?? { results: [] };
   }
 
   /** Cherry-pick */
@@ -757,6 +828,8 @@ export function createServiceClient(host: HostClient) {
     rebaseBranch,
     rebaseAbort,
     rebaseContinue,
+    updateBranches,
+    pullIntoCurrent,
     cherryPick,
     stash,
     fetch,

@@ -3,7 +3,7 @@
  * 覆盖分支右键菜单、单提交/批量提交右键菜单与菜单隐藏逻辑
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { showContextMenu, showCommitContextMenu, hideContextMenu, isMergeConflictFailure } from '../components/context-menu';
+import { showContextMenu, showCommitContextMenu, hideContextMenu, isMergeConflictFailure, resolveUpdateTargets } from '../components/context-menu';
 import { host } from '../host';
 import { getState, setState, createInitialState, Branch, CommitInfo, FileDiff, WORKSPACE_REFRESH_EVENT } from '../state';
 import { setLocale, t } from '../i18n';
@@ -79,6 +79,10 @@ function createMockService(): ServiceClient {
       conflicted: [],
     }),
     rebaseBranch: vi.fn().mockResolvedValue(undefined),
+    rebaseAbort: vi.fn().mockResolvedValue(undefined),
+    rebaseContinue: vi.fn().mockResolvedValue(undefined),
+    updateBranches: vi.fn().mockResolvedValue({ results: [] }),
+    pullIntoCurrent: vi.fn().mockResolvedValue({ results: [] }),
     pull: vi.fn().mockResolvedValue(undefined),
     push: vi.fn().mockResolvedValue(undefined),
     saveFavorites: vi.fn().mockResolvedValue(undefined),
@@ -344,7 +348,7 @@ describe('context-menu', () => {
         '重命名分支',
         '合并到当前分支',
         '变基到此分支',
-        '拉取',
+        '更新分支',
         '推送',
         '添加收藏',
         '删除分支',
@@ -510,42 +514,39 @@ describe('context-menu', () => {
       expect(service.rebaseBranch).toHaveBeenCalledWith(DIRECTORY, 'dev');
     });
 
-    it('点击拉取与推送应分别调用 pull 与 push', async () => {
+    it('点击更新分支与推送应分别调用 updateBranches 与 push', async () => {
       const service = createMockService();
+      setState(s => { s.branches = [{ ...branch, upstream: 'origin/dev' }]; });
       showContextMenu(createContextMenuEvent(), branch, service, DIRECTORY);
-      findMenuItem(getMenu(), '拉取')!.click();
+      findMenuItem(getMenu(), '更新分支')!.click();
       await flush();
 
       showContextMenu(createContextMenuEvent(), branch, service, DIRECTORY);
       findMenuItem(getMenu(), '推送')!.click();
       await flush();
 
-      expect(service.pull).toHaveBeenCalledWith(DIRECTORY);
+      expect(service.updateBranches).toHaveBeenCalledWith(DIRECTORY, ['dev'], 'auto');
       expect(service.push).toHaveBeenCalledWith(DIRECTORY);
     });
 
-    it('拉取产生冲突时应弹出冲突文件列表对话框并可放弃合并', async () => {
+    it('更新产生冲突时应弹出冲突文件列表对话框并可放弃合并', async () => {
       const service = createMockService();
-      vi.mocked(service.pull).mockRejectedValue(new Error(
-        'Git 命令执行失败: pull\nerror: CONFLICT (content): Merge conflict in a.ts\nAutomatic merge failed; fix conflicts and then commit the result.',
-      ));
-      vi.mocked(service.getWorkspaceStatus).mockResolvedValue({
-        currentBranch: 'main',
-        hasCommits: true,
-        upstream: 'upstream/main',
-        remotes: ['upstream'],
-        ahead: 1,
-        behind: 1,
-        staged: [],
-        unstaged: [],
-        conflicted: ['a.ts', 'dir/b.ts'],
+      setState(s => { s.branches = [{ ...branch, upstream: 'origin/dev' }]; });
+      vi.mocked(service.updateBranches).mockResolvedValue({
+        results: [{
+          branch: 'dev',
+          status: 'failed',
+          location: 'current',
+          method: 'merge',
+          reason: 'conflict',
+          conflicts: ['a.ts', 'dir/b.ts'],
+        }],
       });
       showContextMenu(createContextMenuEvent(), branch, service, DIRECTORY);
 
-      findMenuItem(getMenu(), '拉取')!.click();
+      findMenuItem(getMenu(), '更新分支')!.click();
       await flush(40);
 
-      expect(service.getWorkspaceStatus).toHaveBeenCalledWith(DIRECTORY);
       const rows = Array.from(document.querySelectorAll('.gm-conflict-row'));
       expect(rows.map(row => row.textContent)).toEqual(['a.ts', 'dir/b.ts']);
 
@@ -583,13 +584,13 @@ describe('context-menu', () => {
 
     it('工作区状态读取失败时应从 git 错误输出解析冲突文件', async () => {
       const service = createMockService();
-      vi.mocked(service.pull).mockRejectedValue(new Error(
+      vi.mocked(service.rebaseBranch).mockRejectedValue(new Error(
         'error: CONFLICT (content): Merge conflict in package.json\nerror: CONFLICT (modify/delete): old.txt deleted in HEAD',
       ));
       vi.mocked(service.getWorkspaceStatus).mockRejectedValue(new Error('status failed'));
       showContextMenu(createContextMenuEvent(), branch, service, DIRECTORY);
 
-      findMenuItem(getMenu(), '拉取')!.click();
+      findMenuItem(getMenu(), '变基到此分支')!.click();
       await flush(40);
 
       expect(document.querySelector('.gm-conflict-row')?.textContent).toBe('package.json');
@@ -1017,6 +1018,137 @@ describe('context-menu', () => {
     });
   });
 
+  describe('分支更新与拉取到当前分支', () => {
+    const localWithUpstream: Branch = {
+      name: 'dev',
+      isCurrent: false,
+      isRemote: false,
+      upstream: 'origin/dev',
+    };
+
+    it('resolveUpdateTargets 多选只保留本地且有 upstream 的分支', () => {
+      const branches: Branch[] = [
+        { name: 'dev', isCurrent: true, isRemote: false, upstream: 'origin/dev' },
+        { name: 'feat', isCurrent: false, isRemote: false, upstream: 'origin/feat' },
+        { name: 'local', isCurrent: false, isRemote: false },
+        { name: 'origin/dev', isCurrent: false, isRemote: true, remote: 'origin' },
+      ];
+      expect(resolveUpdateTargets(branches, branches[0]!, new Set(['feat', 'origin/dev'])))
+        .toMatchObject({ kind: 'ok', targets: [expect.objectContaining({ name: 'feat' })] });
+      expect(resolveUpdateTargets(branches, branches[2]!, new Set()))
+        .toEqual({ kind: 'no-upstream', targets: [] });
+    });
+
+    it('无 upstream 的本地分支更新项禁用并带原因 title，点击不执行', async () => {
+      const service = createMockService();
+      const local: Branch = { name: 'local', isCurrent: false, isRemote: false };
+      setState(s => { s.branches = [local]; });
+      showContextMenu(createContextMenuEvent(), local, service, DIRECTORY);
+      const item = findMenuItem(getMenu(), '更新分支')!;
+      expect(item.classList.contains('gm-ctx-item-disabled')).toBe(true);
+      expect(item.title).toBe('该分支未配置上游分支');
+      item.click();
+      await flush();
+      expect(service.updateBranches).not.toHaveBeenCalled();
+    });
+
+    it('多选批量更新显示数量并传入全部目标', async () => {
+      const service = createMockService();
+      const branches: Branch[] = [
+        { name: 'feat-a', isCurrent: false, isRemote: false, upstream: 'origin/feat-a' },
+        { name: 'feat-b', isCurrent: false, isRemote: false, upstream: 'origin/feat-b' },
+        { name: 'main', isCurrent: true, isRemote: false, upstream: 'origin/main' },
+      ];
+      setState(s => { s.branches = branches; s.selectedBranches = new Set(['feat-a', 'feat-b']); });
+      vi.mocked(service.updateBranches).mockResolvedValue({
+        results: [
+          { branch: 'feat-a', status: 'updated', location: 'ref', method: 'merge' },
+          { branch: 'feat-b', status: 'up-to-date', location: 'ref', method: 'merge' },
+        ],
+      });
+      showContextMenu(createContextMenuEvent(), branches[0]!, service, DIRECTORY);
+      findMenuItem(getMenu(), '更新选中的 2 个分支')!.click();
+      await flush(40);
+      expect(service.updateBranches).toHaveBeenCalledWith(DIRECTORY, ['feat-a', 'feat-b'], 'auto');
+      expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
+        kind: 'success',
+        message: expect.stringContaining('2'),
+      }));
+    });
+
+    it('更新项在其它 worktree 检出时显示路径 title', () => {
+      const service = createMockService();
+      const wtBranch: Branch = {
+        name: 'feature',
+        isCurrent: false,
+        isRemote: false,
+        upstream: 'origin/feature',
+        worktreePath: '/wt/feature',
+      };
+      setState(s => { s.branches = [wtBranch]; });
+      showContextMenu(createContextMenuEvent(), wtBranch, service, DIRECTORY);
+      const item = findMenuItem(getMenu(), '更新分支')!;
+      expect(item.title).toContain('/wt/feature');
+    });
+
+    it('更新结果含 rebase 冲突时显示继续/放弃按钮，继续变基调 rebaseContinue', async () => {
+      const service = createMockService();
+      const local = { ...localWithUpstream, isCurrent: true };
+      setState(s => { s.branches = [local]; });
+      vi.mocked(service.updateBranches).mockResolvedValue({
+        results: [{
+          branch: 'dev',
+          status: 'failed',
+          location: 'current',
+          method: 'rebase',
+          reason: 'conflict',
+          conflicts: ['a.ts'],
+        }],
+      });
+      showContextMenu(createContextMenuEvent(), local, service, DIRECTORY);
+      findMenuItem(getMenu(), '更新分支')!.click();
+      await flush(40);
+      expect(document.querySelector('[data-conflict-continue] .oc-sdk-btn')).toBeTruthy();
+      const continueBtn = document.querySelector('[data-conflict-continue] .oc-sdk-btn') as HTMLButtonElement;
+      continueBtn.click();
+      await flush(40);
+      expect(service.rebaseContinue).toHaveBeenCalledWith(DIRECTORY);
+      expect(document.querySelector('[data-conflict-continue]')).toBeNull();
+    });
+
+    it('远程分支提供 Pull into 当前分支的 Merge/Rebase，点击调用 pullIntoCurrent', async () => {
+      const service = createMockService();
+      const branches: Branch[] = [
+        { name: 'main', isCurrent: true, isRemote: false, upstream: 'origin/main' },
+        { name: 'origin/feature', isCurrent: false, isRemote: true, remote: 'origin' },
+      ];
+      setState(s => { s.branches = branches; });
+      showContextMenu(createContextMenuEvent(), branches[1]!, service, DIRECTORY);
+      const mergeItem = findMenuItem(getMenu(), '使用合并拉取到 main')!;
+      const rebaseItem = findMenuItem(getMenu(), '使用变基拉取到 main')!;
+      expect(mergeItem).toBeTruthy();
+      expect(rebaseItem).toBeTruthy();
+      vi.mocked(service.pullIntoCurrent).mockResolvedValue({
+        results: [{ branch: 'main', status: 'updated', location: 'current', method: 'rebase' }],
+      });
+      rebaseItem.click();
+      await flush(40);
+      expect(service.pullIntoCurrent).toHaveBeenCalledWith(DIRECTORY, 'origin', 'feature', 'rebase');
+    });
+
+    it('分离 HEAD 时远程分支 Pull into 项禁用并带原因 title', () => {
+      const service = createMockService();
+      const remoteBranch: Branch = { name: 'origin/feature', isCurrent: false, isRemote: true, remote: 'origin' };
+      setState(s => {
+        s.branches = [{ name: 'HEAD', isCurrent: false, isRemote: false }, remoteBranch];
+      });
+      showContextMenu(createContextMenuEvent(), remoteBranch, service, DIRECTORY);
+      const item = findMenuItem(getMenu(), '使用合并拉取到 HEAD')!;
+      expect(item.classList.contains('gm-ctx-item-disabled')).toBe(true);
+      expect(item.title).toBe('当前为分离 HEAD，请先切换到分支');
+    });
+  });
+
   describe('showCommitContextMenu 单提交菜单', () => {
     it('应在指针位置渲染单提交菜单项与分隔线', () => {
       const service = createMockService();
@@ -1304,12 +1436,13 @@ describe('context-menu', () => {
         { label: '签出分支', method: 'checkoutBranch', action: 'checkout' },
         { label: '合并到当前分支', method: 'mergeBranch', action: 'merge' },
         { label: '变基到此分支', method: 'rebaseBranch', action: 'rebase' },
-        { label: '拉取', method: 'pull', action: 'pull' },
+        { label: '更新分支', method: 'updateBranches', action: 'branch_update' },
         { label: '推送', method: 'push', action: 'push' },
       ];
 
       for (const c of cases) {
         const service = createMockService();
+        setState(s => { s.branches = [{ ...branch, upstream: 'origin/dev' }]; });
         const failing = vi.fn().mockRejectedValue(err);
         (service as unknown as Record<string, typeof failing>)[c.method] = failing;
         toastMock.mockClear();

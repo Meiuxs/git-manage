@@ -13,6 +13,8 @@ export interface Branch {
   isRemote: boolean;
   remote?: string;
   upstream?: string;
+  /** 该本地分支被检出的 worktree 路径（未检出时为空） */
+  worktreePath?: string;
   commit?: string;
   message?: string;
   hasUnpushed?: boolean;
@@ -100,6 +102,8 @@ export interface WorkspaceStatus {
   currentBranch: string;
   /** 是否已有 HEAD（空仓库为 false，Amend 需禁用） */
   hasCommits: boolean;
+  /** 当前进行中的合并/变基操作（无则为 null） */
+  operation?: 'merge' | 'rebase' | null;
   /** 当前分支的 upstream，如 origin/main；没有则为 null */
   upstream: string | null;
   /** 已配置的远程名，用于无 upstream 时选择推送目标 */
@@ -153,6 +157,8 @@ export interface PanelState {
   selectedBranches: Set<string>;
   /** Fetch 进行中（用于禁用按钮与防重入） */
   fetching: boolean;
+  /** 分支更新/拉取到当前分支进行中（用于禁用菜单与防重入） */
+  updatingBranches: boolean;
   /** 是否只显示我的分支（分支独有提交全部由当前作者创作） */
   showOnlyMyBranches: boolean;
   /** 我的分支名集合（按需异步计算，未启用筛选时为空） */
@@ -220,6 +226,7 @@ export function createInitialState(): PanelState {
     selectedBranch: null,
     selectedBranches: new Set<string>(),
     fetching: false,
+    updatingBranches: false,
     showOnlyMyBranches: false,
     myBranches: new Set<string>(),
     commitDetail: null,

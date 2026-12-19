@@ -7,7 +7,13 @@ import { html } from '../html';
 import { getState, setState, Branch, CommitInfo, WORKSPACE_REFRESH_EVENT } from '../state';
 import { t } from '../i18n';
 import { host } from '../host';
-import { ServiceClient, DeleteBranchResult } from '../service';
+import {
+  ServiceClient,
+  DeleteBranchResult,
+  BranchUpdateReport,
+  BranchUpdateResultItem,
+  ResolvedUpdateMethod,
+} from '../service';
 import { showRenameDialog, showDeleteBranchDialog, parseDeleteBranchError, showRewordCommitDialog, showConfirmDialog, showCreateBranchDialog, showMergeConflictDialog } from './dialogs';
 import { showBranchDeletedNotify } from './notify';
 import { classifyGitError, isTrackedDirtyCheckoutError, showOperationError } from './errors';
@@ -200,11 +206,69 @@ interface MenuItem {
   danger?: boolean;
   /** 禁用态（仅展示，不可点击执行） */
   disabled?: boolean;
+  /** 悬停说明（禁用原因、worktree 位置等） */
+  title?: string;
   action: () => void | Promise<void>;
 }
 
 interface MenuSeparator {
   type: 'separator';
+}
+
+/** 更新目标解析结果 */
+export type UpdateTargetsResult =
+  /** 有可更新的本地分支（本地且配置了 upstream） */
+  | { kind: 'ok'; targets: Branch[] }
+  /** 没有可作用的本地分支（例如多选全是远程分支） */
+  | { kind: 'none'; targets: [] }
+  /** 本地分支未配置 upstream，更新动作不可用 */
+  | { kind: 'no-upstream'; targets: [] };
+
+/**
+ * 解析分支「更新」动作的作用目标
+ *
+ * 有多选时以选中的分支为候选，否则作用于右键的分支；
+ * 只保留本地且配置了 upstream 的分支，全部不满足时禁用动作。
+ * @param branches 当前分支列表
+ * @param branch 右键点击的分支
+ * @param selectedBranches 多选分支名集合
+ * @returns 解析结果
+ */
+export function resolveUpdateTargets(
+  branches: Branch[],
+  branch: Branch,
+  selectedBranches: Set<string>,
+): UpdateTargetsResult {
+  const candidates: Branch[] = selectedBranches.size > 0
+    ? [...selectedBranches]
+        .map((name) => branches.find((b) => b.name === name))
+        .filter((b): b is Branch => b != null)
+    : [branches.find((b) => b.name === branch.name) ?? branch];
+
+  const localCandidates = candidates.filter((b) => !b.isRemote);
+  if (localCandidates.length === 0) {
+    return { kind: candidates.length > 0 ? 'no-upstream' : 'none', targets: [] };
+  }
+  const targets = localCandidates.filter((b) => !!b.upstream);
+  if (targets.length > 0) {
+    return { kind: 'ok', targets };
+  }
+  return { kind: 'no-upstream', targets: [] };
+}
+
+/**
+ * 从远程分支全名中拆分远程名与分支名（兼容远程名含 `/`）
+ * @param branch 分支对象
+ * @returns 远程名与远程分支名；非远程或格式异常返回 null
+ */
+function splitRemoteBranch(branch: Branch): { remote: string; branch: string } | null {
+  if (!branch.isRemote) return null;
+  if (branch.remote && branch.name.startsWith(`${branch.remote}/`) && branch.name.length > branch.remote.length + 1) {
+    return { remote: branch.remote, branch: branch.name.slice(branch.remote.length + 1) };
+  }
+  const separator = branch.name.indexOf('/');
+  if (separator <= 0 || separator === branch.name.length - 1) return null;
+  return { remote: branch.name.slice(0, separator), branch: branch.name.slice(separator + 1) };
 }
 
 /** 显示右键菜单 */
@@ -340,12 +404,15 @@ export function showContextMenu(
     getState().selectedBranches,
   );
 
-  // 远程分支签出：创建并切换到同名本地跟踪分支，而不是把 HEAD 置为 detached
+  // 远程分支前缀拆分：远程名本身可能含 `/`，优先用核心返回的 remote 字段
+  const remoteParts = splitRemoteBranch(branch);
   const remoteLocalName = branch.isRemote
-    ? (branch.remote && branch.name.startsWith(`${branch.remote}/`)
-        ? branch.name.slice(branch.remote.length + 1)
-        : branch.name.slice(branch.name.indexOf('/') + 1))
+    ? (remoteParts?.branch ?? branch.name.slice(branch.name.indexOf('/') + 1))
     : branch.name;
+
+  // 更新目标：多选时作用于全部选中的本地分支；未多选时为右键分支
+  const updateTargets = resolveUpdateTargets(state.branches, branch, state.selectedBranches);
+  const currentBranch = state.branches.find((b) => b.isCurrent)?.name;
 
   const items: (MenuItem | MenuSeparator)[] = [
     {
@@ -379,7 +446,7 @@ export function showContextMenu(
         service, directory, action: 'merge', refreshBranches: true, refreshCommits: true,
         successMessage: t('op.mergeDone', { name: branch.name }),
         run: async () => { await service.mergeBranch(directory, branch.name); },
-        handleError: (message) => handleMergeConflictFailure(service, directory, message),
+        handleError: (message) => handleConflictFailure(service, directory, message, 'merge'),
       }),
     },
     {
@@ -388,18 +455,59 @@ export function showContextMenu(
         service, directory, action: 'rebase', refreshBranches: true, refreshCommits: true,
         successMessage: t('op.rebaseDone', { name: branch.name }),
         run: async () => { await service.rebaseBranch(directory, branch.name); },
+        handleError: (message) => handleConflictFailure(service, directory, message, 'rebase'),
       }),
     },
     { type: "separator" },
-    {
-      label: t('branch.pull'),
-      action: () => runGitAction({
-        service, directory, action: 'pull', refreshBranches: true, refreshCommits: true,
-        successMessage: t('op.pullDone'),
-        run: async () => { await service.pull(directory); },
-        handleError: (message) => handleMergeConflictFailure(service, directory, message),
-      }),
-    },
+  ];
+
+  if (branch.isRemote) {
+    // 远程分支：Pull into <current> using Merge/Rebase
+    const currentLabel = currentBranch ?? 'HEAD';
+    const canPull = !!currentBranch && currentBranch !== 'HEAD' && !state.updatingBranches && !!remoteParts;
+    const detachedTitle = !currentBranch || currentBranch === 'HEAD'
+      ? t('branch.updateDetached')
+      : undefined;
+    const pullMethods: [ResolvedUpdateMethod, string][] = [
+      ['merge', t('branch.pullIntoCurrentMerge', { current: currentLabel })],
+      ['rebase', t('branch.pullIntoCurrentRebase', { current: currentLabel })],
+    ];
+    for (const [method, label] of pullMethods) {
+      items.push({
+        label,
+        disabled: !canPull,
+        ...(detachedTitle ? { title: detachedTitle } : {}),
+        action: () => {
+          if (!remoteParts || !canPull) return;
+          return runPullIntoCurrent(service, directory, remoteParts.remote, remoteParts.branch, method);
+        },
+      });
+    }
+  } else {
+    // 本地分支：Update Branch（支持多选批量；其它 worktree 与未检出分支按 fast-forward）
+    const updateLabel = updateTargets.kind === 'ok' && updateTargets.targets.length > 1
+      ? t('branch.updateSelected', { n: updateTargets.targets.length })
+      : t('branch.update');
+    const onlyTarget = updateTargets.kind === 'ok' && updateTargets.targets.length === 1
+      ? updateTargets.targets[0]
+      : undefined;
+    const updateTitle = updateTargets.kind !== 'ok'
+      ? t('branch.updateNoUpstream')
+      : onlyTarget && !onlyTarget.isCurrent && onlyTarget.worktreePath
+        ? t('branch.updateInWorktree', { path: onlyTarget.worktreePath })
+        : undefined;
+    items.push({
+      label: updateLabel,
+      disabled: state.updatingBranches || updateTargets.kind !== 'ok',
+      ...(updateTitle ? { title: updateTitle } : {}),
+      action: () => {
+        if (updateTargets.kind !== 'ok') return;
+        return runBranchUpdate(service, directory, updateTargets.targets.map((b) => b.name));
+      },
+    });
+  }
+
+  items.push(
     {
       label: t('branch.push'),
       action: () => runGitAction({
@@ -442,7 +550,7 @@ export function showContextMenu(
         setState(s => { s.selectedBranches = new Set<string>(); });
       },
     },
-  ];
+  );
 
   /**
    * 按文案在菜单项列表中查找对应项（分隔线无文案不会命中）
@@ -468,6 +576,7 @@ export function showContextMenu(
       : menuItem.danger
         ? "gm-ctx-item gm-ctx-item-danger"
         : "gm-ctx-item";
+    if (menuItem.title) el.title = menuItem.title;
 
     menu.appendChild(el);
   }
@@ -562,6 +671,7 @@ export function showCommitContextMenu(
       : menuItem.danger
         ? "gm-ctx-item gm-ctx-item-danger"
         : "gm-ctx-item";
+    if (menuItem.title) el.title = menuItem.title;
 
     menu.appendChild(el);
   }
@@ -658,40 +768,216 @@ function parseConflictPaths(message: string): string[] {
 }
 
 /**
- * 合并/拉取冲突的统一处理：弹出冲突文件对话框并提供「放弃合并」
+ * 刷新分支、提交与工作区视图（分支更新/冲突操作后统一调用）
+ * @param service 服务客户端
+ * @param directory 仓库目录
+ */
+async function refreshAfterBranchUpdate(service: ServiceClient, directory: string): Promise<void> {
+  await reloadCommits(service, directory);
+  window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
+}
+
+/**
+ * 按冲突模式打开冲突对话框，并接线放弃/继续回调
+ * @param service 服务客户端
+ * @param directory 仓库目录
+ * @param mode 当前操作模式
+ * @param conflicts 冲突文件列表
+ */
+function showConflictDialog(
+  service: ServiceClient,
+  directory: string,
+  mode: ResolvedUpdateMethod,
+  conflicts: string[],
+): void {
+  showMergeConflictDialog({
+    conflicts,
+    mode,
+    onAbort: async () => {
+      if (mode === 'rebase') await service.rebaseAbort(directory);
+      else await service.abortMerge(directory);
+      await refreshAfterBranchUpdate(service, directory);
+    },
+    ...(mode === 'rebase'
+      ? {
+          onContinue: async () => {
+            try {
+              await service.rebaseContinue(directory);
+            } catch (e) {
+              await refreshAfterBranchUpdate(service, directory);
+              throw e;
+            }
+            await refreshAfterBranchUpdate(service, directory);
+          },
+        }
+      : {}),
+  });
+}
+
+/**
+ * 将更新失败项转成用户可读文案（结构化 reason + 原始 message）
+ * @param item 更新失败项
+ * @returns 提示文案
+ */
+function failureToastText(item: BranchUpdateResultItem): string {
+  const base = t(`update.reason.${item.reason ?? 'failed'}`, {
+    name: item.branch,
+    path: item.worktreePath ?? '',
+  });
+  return item.message ? `${base}: ${item.message}` : base;
+}
+
+/**
+ * 展示分支更新报告：成功/汇总 toast、冲突弹窗、失败详情可复制
+ * @param service 服务客户端
+ * @param directory 仓库目录
+ * @param report 更新报告
+ */
+async function presentUpdateReport(
+  service: ServiceClient,
+  directory: string,
+  report: BranchUpdateReport,
+): Promise<void> {
+  const results = report.results ?? [];
+  if (results.length === 0) return;
+
+  const conflict = results.find((r) => r.reason === 'conflict');
+  const others = results.filter((r) => r.reason !== 'conflict');
+
+  if (others.length > 0) {
+    if (results.length === 1) {
+      const item = others[0]!;
+      if (item.status === 'updated') {
+        const message = item.location === 'worktree' && item.worktreePath
+          ? t('op.updateWorktreeDone', { name: item.branch, path: item.worktreePath })
+          : t('op.updateDone', { name: item.branch });
+        void host.toast({ kind: 'success', message }).catch(() => {});
+      } else if (item.status === 'up-to-date') {
+        void host.toast({ kind: 'success', message: t('op.updateUpToDate', { name: item.branch }) }).catch(() => {});
+      } else {
+        void host.toast({
+          kind: 'error',
+          message: failureToastText(item),
+          copy: true,
+          dismiss: true,
+        }).catch(() => {});
+      }
+    } else {
+      const failed = others.filter((r) => r.status === 'failed');
+      if (failed.length === 0) {
+        void host.toast({ kind: 'success', message: t('op.updateBatchDone', { n: others.length }) }).catch(() => {});
+      } else {
+        const lines = failed.map(failureToastText).join('\n');
+        void host.toast({
+          kind: 'error',
+          message: `${t('op.updateBatchPartial', { ok: others.length - failed.length, failed: failed.length })}\n${lines}`,
+          copy: true,
+          dismiss: true,
+        }).catch(() => {});
+      }
+    }
+  }
+
+  if (conflict) {
+    const mode: ResolvedUpdateMethod = conflict.method === 'rebase' ? 'rebase' : 'merge';
+    const conflicts = conflict.conflicts && conflict.conflicts.length > 0
+      ? conflict.conflicts
+      : parseConflictPaths(conflict.message ?? '');
+    showConflictDialog(service, directory, mode, conflicts);
+  }
+}
+
+/**
+ * 执行分支更新（右键 Update Branch / 多选批量）
+ * @param service 服务客户端
+ * @param directory 仓库目录
+ * @param branches 目标本地分支名列表
+ */
+async function runBranchUpdate(
+  service: ServiceClient,
+  directory: string,
+  branches: string[],
+): Promise<void> {
+  if (getState().updatingBranches) return;
+  setState((s) => { s.updatingBranches = true; });
+  console.debug(JSON.stringify({ prefix: '[context-menu]', event: 'branch_update_start', branches }));
+  try {
+    const report = await service.updateBranches(directory, branches, 'auto');
+    await refreshAfterBranchUpdate(service, directory);
+    await presentUpdateReport(service, directory, report);
+    console.debug(JSON.stringify({ prefix: '[context-menu]', event: 'branch_update_done', count: report.results.length }));
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(JSON.stringify({ prefix: '[context-menu]', event: 'branch_update_error', error: message }));
+    void host.toast({ kind: 'error', message: `${t('op.failed')}: ${message}`, copy: true, dismiss: true }).catch(() => {});
+  } finally {
+    setState((s) => { s.updatingBranches = false; });
+  }
+}
+
+/**
+ * 将远程分支 Pull into 当前分支（merge/rebase）
+ * @param service 服务客户端
+ * @param directory 仓库目录
+ * @param remote 远程名
+ * @param branch 远程分支名
+ * @param mode 合并或变基
+ */
+async function runPullIntoCurrent(
+  service: ServiceClient,
+  directory: string,
+  remote: string,
+  branch: string,
+  mode: ResolvedUpdateMethod,
+): Promise<void> {
+  if (getState().updatingBranches) return;
+  setState((s) => { s.updatingBranches = true; });
+  console.debug(JSON.stringify({ prefix: '[context-menu]', event: 'pull_into_current_start', remote, branch, mode }));
+  try {
+    const report = await service.pullIntoCurrent(directory, remote, branch, mode);
+    await refreshAfterBranchUpdate(service, directory);
+    await presentUpdateReport(service, directory, report);
+    console.debug(JSON.stringify({ prefix: '[context-menu]', event: 'pull_into_current_done', mode }));
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(JSON.stringify({ prefix: '[context-menu]', event: 'pull_into_current_error', error: message }));
+    void host.toast({ kind: 'error', message: `${t('op.failed')}: ${message}`, copy: true, dismiss: true }).catch(() => {});
+  } finally {
+    setState((s) => { s.updatingBranches = false; });
+  }
+}
+
+/**
+ * 合并/变基/拉取冲突的统一处理：根据仓库当前操作状态或触发动作判断 merge/rebase
  * @param service 服务客户端
  * @param directory 仓库目录
  * @param message git 原始错误信息
+ * @param fallbackMode 无法判断仓库状态时的兜底模式
  * @returns 已处理（确认为冲突错误）返回 true，交回通用错误提示返回 false
  */
-async function handleMergeConflictFailure(
+async function handleConflictFailure(
   service: ServiceClient,
   directory: string,
   message: string,
+  fallbackMode: ResolvedUpdateMethod,
 ): Promise<boolean> {
   if (!isMergeConflictFailure(message)) return false;
 
   let conflicts: string[] = [];
+  let mode: ResolvedUpdateMethod = fallbackMode;
   try {
     const status = await service.getWorkspaceStatus(directory);
     conflicts = status.conflicted;
+    if (status.operation === 'merge' || status.operation === 'rebase') {
+      mode = status.operation;
+    }
   } catch (e) {
     console.error(JSON.stringify({ prefix: '[context-menu]', event: 'conflict_status_error', error: String(e) }));
   }
   if (conflicts.length === 0) conflicts = parseConflictPaths(message);
 
-  // 刷新分支/提交与工作区视图，让冲突文件在「本地更改」中可见
-  await reloadCommits(service, directory);
-  window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
-
-  showMergeConflictDialog({
-    conflicts,
-    onAbort: async () => {
-      await service.abortMerge(directory);
-      await reloadCommits(service, directory);
-      window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
-    },
-  });
+  await refreshAfterBranchUpdate(service, directory);
+  showConflictDialog(service, directory, mode, conflicts);
   return true;
 }
 

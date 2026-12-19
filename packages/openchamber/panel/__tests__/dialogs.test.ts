@@ -1957,6 +1957,92 @@ describe('dialogs', () => {
 
       expect(onAbort).not.toHaveBeenCalled();
     });
+
+    it('rebase 模式应展示变基文案与继续/放弃按钮', () => {
+      showMergeConflictDialog({
+        conflicts: ['a.ts'],
+        mode: 'rebase',
+        onAbort: vi.fn(async () => {}),
+        onContinue: vi.fn(async () => {}),
+      });
+
+      const overlay = getOverlay();
+      expect(overlay.textContent).toContain('变基冲突');
+      expect(overlay.textContent).toContain('变基过程中有 1 个文件存在冲突');
+      expect(overlay.textContent).toContain('点击「继续变基」');
+      expect(kitBtn('conflict-continue')?.textContent).toContain('继续变基');
+      expect(kitBtn('conflict-abort')?.textContent).toContain('放弃变基');
+    });
+
+    it('rebase 模式未提供 onContinue 时不显示继续按钮', () => {
+      showMergeConflictDialog({
+        conflicts: ['a.ts'],
+        mode: 'rebase',
+        onAbort: vi.fn(async () => {}),
+      });
+      expect(document.querySelector('[data-conflict-continue]')).toBeNull();
+    });
+
+    it('rebase 模式点击继续变基应调用 onContinue，成功后关闭并提示', async () => {
+      const onContinue = vi.fn(async () => {});
+      showMergeConflictDialog({
+        conflicts: ['a.ts'],
+        mode: 'rebase',
+        onAbort: vi.fn(async () => {}),
+        onContinue,
+      });
+
+      kitBtn('conflict-continue').click();
+      await vi.waitFor(() => {
+        expect(document.querySelector('[data-conflict-continue]')).toBeNull();
+      });
+      expect(onContinue).toHaveBeenCalledTimes(1);
+      expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
+        kind: 'success',
+        message: '已继续变基',
+      }));
+    });
+
+    it('rebase 模式继续失败时应保持对话框打开并提示错误，按钮恢复可点', async () => {
+      const onContinue = vi.fn(async () => { throw new Error('still conflicted'); });
+      showMergeConflictDialog({
+        conflicts: ['a.ts'],
+        mode: 'rebase',
+        onAbort: vi.fn(async () => {}),
+        onContinue,
+      });
+
+      kitBtn('conflict-continue').click();
+      await vi.waitFor(() => {
+        expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
+          kind: 'error',
+          message: expect.stringContaining('继续变基失败'),
+        }));
+      });
+      const continueButton = document.querySelector('[data-conflict-continue] .oc-sdk-btn') as HTMLButtonElement;
+      expect(continueButton).toBeTruthy();
+      await vi.waitFor(() => expect(continueButton.disabled).toBe(false));
+    });
+
+    it('rebase 模式点击放弃变基应使用变基文案并提示', async () => {
+      const onAbort = vi.fn(async () => {});
+      showMergeConflictDialog({
+        conflicts: ['a.ts'],
+        mode: 'rebase',
+        onAbort,
+        onContinue: vi.fn(async () => {}),
+      });
+
+      kitBtn('conflict-abort').click();
+      await vi.waitFor(() => {
+        expect(document.querySelector('[data-conflict-abort]')).toBeNull();
+      });
+      expect(onAbort).toHaveBeenCalledTimes(1);
+      expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
+        kind: 'success',
+        message: '已放弃变基',
+      }));
+    });
   });
 
 });

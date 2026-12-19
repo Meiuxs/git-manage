@@ -427,6 +427,80 @@ describe('service', () => {
     });
   });
 
+  describe('updateBranches', () => {
+    it('应该启动分支更新任务并返回报告', async () => {
+      const report = {
+        results: [
+          { branch: 'main', status: 'updated', location: 'current', method: 'rebase' },
+        ],
+      };
+      mockHost.serviceRequest
+        .mockResolvedValueOnce({ status: 202, body: JSON.stringify({ jobId: 'job-1' }) })
+        .mockResolvedValueOnce({
+          status: 200,
+          body: JSON.stringify({ state: 'done', result: report }),
+        });
+
+      const result = await service.updateBranches('/path/to/repo', ['main', 'dev'], 'rebase');
+
+      expect(mockHost.serviceRequest).toHaveBeenNthCalledWith(1, {
+        method: 'POST',
+        path: '/git-update-branch',
+        body: JSON.stringify({ directory: '/path/to/repo', branches: ['main', 'dev'], mode: 'rebase' }),
+      });
+      expect(result).toEqual(report);
+    });
+
+    it('省略 mode 时应发送 auto', async () => {
+      mockHost.serviceRequest
+        .mockResolvedValueOnce({ status: 202, body: JSON.stringify({ jobId: 'job-1' }) })
+        .mockResolvedValueOnce({ status: 200, body: JSON.stringify({ state: 'done', result: { results: [] } }) });
+
+      await service.updateBranches('/path/to/repo', ['main']);
+
+      expect(mockHost.serviceRequest).toHaveBeenNthCalledWith(1, {
+        method: 'POST',
+        path: '/git-update-branch',
+        body: JSON.stringify({ directory: '/path/to/repo', branches: ['main'], mode: 'auto' }),
+      });
+    });
+
+    it('任务失败时应抛出错误', async () => {
+      mockJob('failed', 'UPDATE_IN_PROGRESS');
+      await expect(service.updateBranches('/path/to/repo', ['main'])).rejects.toThrow('UPDATE_IN_PROGRESS');
+    });
+  });
+
+  describe('pullIntoCurrent', () => {
+    it('应该启动拉取到当前分支任务并返回报告', async () => {
+      const report = {
+        results: [
+          { branch: 'main', status: 'updated', location: 'current', method: 'merge' },
+        ],
+      };
+      mockHost.serviceRequest
+        .mockResolvedValueOnce({ status: 202, body: JSON.stringify({ jobId: 'job-1' }) })
+        .mockResolvedValueOnce({
+          status: 200,
+          body: JSON.stringify({ state: 'done', result: report }),
+        });
+
+      const result = await service.pullIntoCurrent('/path/to/repo', 'origin', 'feature', 'merge');
+
+      expect(mockHost.serviceRequest).toHaveBeenNthCalledWith(1, {
+        method: 'POST',
+        path: '/git-pull-into-current',
+        body: JSON.stringify({
+          directory: '/path/to/repo',
+          remote: 'origin',
+          branch: 'feature',
+          mode: 'merge',
+        }),
+      });
+      expect(result).toEqual(report);
+    });
+  });
+
   describe('pull', () => {
     it('应该启动拉取任务并轮询到完成', async () => {
       mockJob();

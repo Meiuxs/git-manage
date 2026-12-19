@@ -1788,29 +1788,42 @@ export function showAlertDialog(message: string, titleKey = 'dialog.error'): voi
   });
 }
 
-/** 合并冲突对话框参数 */
+/** 合并/变基冲突对话框参数 */
 export interface MergeConflictDialogOptions {
   /** 冲突文件路径列表（仓库相对路径） */
   conflicts: string[];
-  /** 放弃合并回调：执行 git merge --abort 并刷新界面；失败时抛出异常由对话框提示 */
+  /** 冲突来源操作：merge（默认，兼容旧调用）或 rebase */
+  mode?: 'merge' | 'rebase';
+  /** 放弃合并/变基回调：执行 git merge --abort / rebase --abort 并刷新界面；失败时抛出异常由对话框提示 */
   onAbort: () => Promise<void>;
+  /** 继续变基回调：仅 rebase 模式且传入时显示「Continue Rebase」按钮 */
+  onContinue?: () => Promise<void>;
 }
 
 /**
- * 合并冲突对话框
- * 对齐 IDEA 的合并冲突提示：列出具体冲突文件，引导用户解决后提交，
- * 或直接放弃合并（git merge --abort）恢复到操作前状态。
- * @param options 冲突文件与放弃合并回调
+ * 合并/变基冲突对话框
+ * 对齐 IDEA 的冲突提示：列出具体冲突文件，引导用户解决后提交/继续变基，
+ * 或直接放弃合并/变基恢复到操作前状态。
+ * @param options 冲突文件、模式与放弃/继续回调
  */
 export function showMergeConflictDialog(options: MergeConflictDialogOptions): void {
+  const mode = options.mode ?? 'merge';
+  const isRebase = mode === 'rebase';
+  const titleKey = isRebase ? 'conflict.rebaseTitle' : 'conflict.title';
+  const descKey = isRebase ? 'conflict.rebaseDesc' : 'conflict.desc';
+  const hintKey = isRebase ? 'conflict.rebaseHint' : 'conflict.resolveHint';
+  const abortLabelKey = isRebase ? 'conflict.abortRebase' : 'conflict.abort';
+  const abortedKey = isRebase ? 'conflict.abortedRebase' : 'conflict.aborted';
+  const abortFailedKey = isRebase ? 'conflict.abortRebaseFailed' : 'conflict.abortFailed';
+
   const kit = new KitHandles();
   const overlay = html`
     <div class="gm-dialog-overlay gm-dialog-overlay--top">
       <div class="gm-dialog-panel gm-dialog-panel--w480">
-        <div class="gm-dialog-title">${t('conflict.title')}</div>
+        <div class="gm-dialog-title">${t(titleKey)}</div>
         <div id="conflict-desc" class="gm-dialog-desc"></div>
         <div data-conflict-list class="gm-conflict-list"></div>
-        <div class="gm-dialog-note">${t('conflict.resolveHint')}</div>
+        <div class="gm-dialog-note">${t(hintKey)}</div>
         <div class="gm-dialog-actions gm-dialog-actions--top">
           <div data-conflict-close class="gm-dialog-slot"></div>
           <div data-conflict-abort class="gm-dialog-slot"></div>
@@ -1818,7 +1831,7 @@ export function showMergeConflictDialog(options: MergeConflictDialogOptions): vo
       </div>
     </div>
   `;
-  (overlay.querySelector('#conflict-desc') as HTMLElement).textContent = t('conflict.desc', {
+  (overlay.querySelector('#conflict-desc') as HTMLElement).textContent = t(descKey, {
     count: options.conflicts.length,
   });
   const list = overlay.querySelector('[data-conflict-list]') as HTMLElement;
@@ -1837,6 +1850,17 @@ export function showMergeConflictDialog(options: MergeConflictDialogOptions): vo
     list.hidden = true;
   }
   document.body.appendChild(overlay);
+
+  // 变基模式且提供了继续回调时，在「放弃」按钮左侧动态插入「继续变基」
+  let continueSlot: HTMLElement | null = null;
+  if (isRebase && options.onContinue) {
+    const actions = overlay.querySelector('.gm-dialog-actions') as HTMLElement;
+    const abortSlot = overlay.querySelector('[data-conflict-abort]') as HTMLElement;
+    continueSlot = document.createElement('div');
+    continueSlot.className = 'gm-dialog-slot';
+    continueSlot.dataset.conflictContinue = '';
+    actions.insertBefore(continueSlot, abortSlot);
+  }
 
   let closed = false;
   let untrack: (() => void) | null = null;
@@ -1868,31 +1892,69 @@ export function showMergeConflictDialog(options: MergeConflictDialogOptions): vo
 
   let pending = false;
   let abortHandle: ButtonHandle | null = null;
+  let continueHandle: ButtonHandle | null = null;
+  const setPending = (value: boolean): void => {
+    pending = value;
+    abortHandle?.update({ disabled: value });
+    continueHandle?.update({ disabled: value });
+  };
+
+  if (continueSlot && options.onContinue) {
+    const onContinue = options.onContinue;
+    continueHandle = mountBtn(kit, continueSlot, {
+      label: t('conflict.continueRebase'),
+      variant: 'default',
+      onClick: () => {
+        if (pending) return;
+        setPending(true);
+        void onContinue()
+          .then(() => {
+            close();
+            void host.toast({ kind: 'success', message: t('conflict.continuedRebase') }).catch(() => {});
+          })
+          .catch((e: unknown) => {
+            const message = errorText(e);
+            console.error(JSON.stringify({ prefix: '[dialog]', event: 'rebase_continue_error', error: message }));
+            void host.toast({
+              kind: 'error',
+              message: `${t('conflict.continueRebaseFailed')}: ${message}`,
+              copy: true,
+              dismiss: true,
+            }).catch(() => {});
+          })
+          .finally(() => {
+            if (!closed) setPending(false);
+            else pending = false;
+          });
+      },
+    });
+  }
+
   abortHandle = mountBtn(kit, overlay.querySelector('[data-conflict-abort]') as HTMLElement, {
-    label: t('conflict.abort'),
+    label: t(abortLabelKey),
     variant: 'destructive',
     onClick: () => {
       if (pending) return;
-      pending = true;
-      abortHandle?.update({ disabled: true });
+      setPending(true);
+      const errorEvent = isRebase ? 'rebase_abort_error' : 'merge_abort_error';
       void options.onAbort()
         .then(() => {
           close();
-          void host.toast({ kind: 'success', message: t('conflict.aborted') }).catch(() => {});
+          void host.toast({ kind: 'success', message: t(abortedKey) }).catch(() => {});
         })
         .catch((e: unknown) => {
           const message = errorText(e);
-          console.error(JSON.stringify({ prefix: '[dialog]', event: 'merge_abort_error', error: message }));
+          console.error(JSON.stringify({ prefix: '[dialog]', event: errorEvent, error: message }));
           void host.toast({
             kind: 'error',
-            message: `${t('conflict.abortFailed')}: ${message}`,
+            message: `${t(abortFailedKey)}: ${message}`,
             copy: true,
             dismiss: true,
           }).catch(() => {});
         })
         .finally(() => {
-          pending = false;
-          if (!closed) abortHandle?.update({ disabled: false });
+          if (!closed) setPending(false);
+          else pending = false;
         });
     },
   });

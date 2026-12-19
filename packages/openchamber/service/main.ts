@@ -40,6 +40,8 @@ import {
   assertSafeRevision,
   fetch as fetchRemote,
   pull,
+  updateBranches,
+  pullRemoteIntoCurrent,
   push,
   forcePush,
   listTrackedFiles,
@@ -154,6 +156,47 @@ function startJob(run: () => Promise<unknown>): string {
     },
   );
   return id;
+}
+
+/** 正在执行分支更新/拉取到当前分支的仓库目录（防止并发改写同一工作区） */
+const activeBranchUpdates = new Set<string>();
+
+/**
+ * 启动按目录互斥的后台任务：同一仓库同时只允许一个分支更新任务
+ * @param directory 仓库目录
+ * @param run 任务实现
+ * @returns 任务 id；已有任务运行时返回 null
+ */
+function startExclusiveBranchUpdate(
+  directory: string,
+  run: () => Promise<unknown>,
+): string | null {
+  if (activeBranchUpdates.has(directory)) return null;
+  activeBranchUpdates.add(directory);
+  return startJob(() => run().finally(() => {
+    activeBranchUpdates.delete(directory);
+  }));
+}
+
+/**
+ * 解析并校验分支更新请求里的分支名数组
+ * @param value 原始请求值
+ * @returns 去重后的分支名列表；非法返回 null
+ */
+function readBranchUpdateList(value: unknown): string[] | null {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 100) return null;
+  const branches: string[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (typeof item !== "string" || item.length === 0) return null;
+    // 分支名不能以选项前缀开头或包含控制字符
+    if (item.startsWith("-") || /[\0\r\n]/.test(item)) return null;
+    if (!seen.has(item)) {
+      seen.add(item);
+      branches.push(item);
+    }
+  }
+  return branches.length > 0 ? branches : null;
 }
 
 /** 读取路径数组参数：只接受非空字符串，其余过滤 */
@@ -686,6 +729,59 @@ export async function handleRequest(request: Request): Promise<Response> {
       }
       case "/git-pull": {
         const jobId = startJob(() => pull({ cwd: directory, timeout: LONG_OP_TIMEOUT_MS }));
+        return Response.json({ jobId }, { status: 202 });
+      }
+      case "/git-update-branch": {
+        if (typeof directory !== "string" || !directory) {
+          return new Response("Invalid directory", { status: 400 });
+        }
+        const branches = readBranchUpdateList(body.branches);
+        if (!branches) {
+          return new Response("Invalid branches", { status: 400 });
+        }
+        const mode = body.mode === undefined ? "auto" : body.mode;
+        if (mode !== "auto" && mode !== "merge" && mode !== "rebase") {
+          return new Response("Invalid mode", { status: 400 });
+        }
+        const jobId = startExclusiveBranchUpdate(directory, () =>
+          updateBranches(branches, { cwd: directory, mode, timeout: LONG_OP_TIMEOUT_MS })
+        );
+        if (!jobId) {
+          return Response.json(
+            { code: "UPDATE_IN_PROGRESS", message: "Another branch update is already running for this repository." },
+            { status: 409 },
+          );
+        }
+        return Response.json({ jobId }, { status: 202 });
+      }
+      case "/git-pull-into-current": {
+        if (typeof directory !== "string" || !directory) {
+          return new Response("Invalid directory", { status: 400 });
+        }
+        const remote = typeof body.remote === "string" ? body.remote : "";
+        const branch = typeof body.branch === "string" ? body.branch : "";
+        const mode = body.mode;
+        if (!remote || !branch) {
+          return new Response("Invalid remote or branch", { status: 400 });
+        }
+        if (mode !== "merge" && mode !== "rebase") {
+          return new Response("Invalid mode", { status: 400 });
+        }
+        try {
+          assertSafeRevision(remote);
+          assertSafeRevision(branch);
+        } catch {
+          return new Response("Invalid remote or branch", { status: 400 });
+        }
+        const jobId = startExclusiveBranchUpdate(directory, () =>
+          pullRemoteIntoCurrent(remote, branch, mode, { cwd: directory, timeout: LONG_OP_TIMEOUT_MS })
+        );
+        if (!jobId) {
+          return Response.json(
+            { code: "UPDATE_IN_PROGRESS", message: "Another branch update is already running for this repository." },
+            { status: 409 },
+          );
+        }
         return Response.json({ jobId }, { status: 202 });
       }
       case "/git-push": {
