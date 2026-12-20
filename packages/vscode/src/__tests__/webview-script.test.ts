@@ -20,7 +20,10 @@ interface SentMessage {
  * 启动一个带面板脚本的 jsdom 环境
  * @returns 窗口、文档与已发送消息
  */
-function boot() {
+function boot(options: {
+  /** 可选：自定义 getCommitLog 返回，用于分页场景 */
+  getCommitLog?: (params: Record<string, unknown>) => unknown[];
+} = {}) {
   const dom = new JSDOM(
     `<!DOCTYPE html><body><div id="app">
       <div id="content">
@@ -57,6 +60,9 @@ function boot() {
             { name: 'unmerged', isCurrent: false, isRemote: false },
           ];
         } else if (message.method === 'getCommitLog') {
+          if (options.getCommitLog) {
+            reply.data = options.getCommitLog(message.params);
+          } else {
           // 记录最近一次调用的参数，供过滤测试断言
           reply.data = [
             { hash: 'abc123', shortHash: 'abc123', message: 'feat: 第一条', authorName: '张三', date: '2026-01-02 10:00:00 +0800', parents: ['p1'] },
@@ -76,20 +82,20 @@ function boot() {
               parents: ['isoz' + i],
             })),
           ];
+          }
         } else if (message.method === 'getCommitDetail') {
           reply.data = {
             hash: 'abc123', shortHash: 'abc123', message: 'feat: 第一条',
             authorName: '张三', authorEmail: 'z@example.com', date: '2026-01-01', parents: [],
+            diffs: [{
+              path: 'a.ts', additions: 2, deletions: 1,
+              lines: [
+                { type: 'context', content: 'const a = 1;', oldLine: 1, newLine: 1 },
+                { type: 'add', content: 'const b = 2;', newLine: 2 },
+                { type: 'delete', content: 'old();', oldLine: 2 },
+              ],
+            }],
           };
-        } else if (message.method === 'getCommitDiffs') {
-          reply.data = [{
-            path: 'a.ts', additions: 2, deletions: 1,
-            lines: [
-              { type: 'context', content: 'const a = 1;', oldLine: 1, newLine: 1 },
-              { type: 'add', content: 'const b = 2;', newLine: 2 },
-              { type: 'delete', content: 'old();', oldLine: 2 },
-            ],
-          }];
         } else if (message.method === 'getFavorites') {
           reply.data = favorites;
         } else if (message.method === 'saveFavorites') {
@@ -209,7 +215,8 @@ async function ensureExpanded() {
 
     const methods = env.sent.map(m => m.method);
     expect(methods).toContain('getCommitDetail');
-    expect(methods).toContain('getCommitDiffs');
+    // 提交详情已包含 diffs，不再额外请求 getCommitDiffs
+    expect(methods).not.toContain('getCommitDiffs');
 
     const detail = env.document.getElementById('detail')!.textContent ?? '';
     expect(detail).toContain('feat: 第一条');
@@ -1064,13 +1071,42 @@ describe('提交列表交互', () => {
     expect(firstRow.classList.contains('selected')).toBe(true);
   });
 
-  it('请求提交历史时不应使用过小的上限', async () => {
+  it('请求提交历史应使用分页参数而不是一次拉取全量', async () => {
     const local = await newEnv();
 
     const call = local.sent.filter(m => m.method === 'getCommitLog').at(-1)!;
-    const limit = (call.params as { limit?: number }).limit ?? 0;
-    // 原先固定 200 条，现应远大于此
-    expect(limit).toBeGreaterThanOrEqual(10000);
+    const params = call.params as { limit?: number; skip?: number };
+    expect(params.limit).toBe(101);
+    expect(params.skip).toBe(0);
+  });
+
+  it('首屏只渲染一页提交，点击加载更多按 skip 追加下一页', async () => {
+    const total = 250;
+    const local = boot({
+      getCommitLog: (params) => {
+        const skip = Number(params.skip ?? 0);
+        const limit = Number(params.limit ?? 0);
+        const count = Math.max(0, Math.min(limit, total - skip));
+        return Array.from({ length: count }, (_, i) => ({
+          hash: 'h' + (skip + i),
+          shortHash: 'h' + (skip + i),
+          message: 'commit ' + (skip + i),
+          authorName: '作者',
+          date: '2026-01-01 00:00:00 +0800',
+          parents: [],
+        }));
+      },
+    });
+    await settle(150);
+    expect(local.document.querySelectorAll('.commit-item').length).toBe(100);
+    const more = local.document.querySelector('[data-action="load-more"]') as HTMLButtonElement;
+    expect(more).toBeTruthy();
+
+    more.click();
+    await settle(150);
+    expect(local.document.querySelectorAll('.commit-item').length).toBe(200);
+    const calls = local.sent.filter(m => m.method === 'getCommitLog');
+    expect((calls.at(-1)!.params as { skip?: number }).skip).toBe(100);
   });
 
   it('切换选中提交应只更新样式，不改变列表节点', async () => {

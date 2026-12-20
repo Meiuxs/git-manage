@@ -69,10 +69,16 @@ export async function handleRequest(
     case 'getCommitLog': {
       // 路径过滤交给 git，避免只过滤已加载的少量提交
       // limit 为 0 或未指定时取全量（core 在不传 maxCount 时不会加 --max-count）
-      const limit = optionalNonNegativeInt(params.limit, 'limit') ?? 0;
+      const requested = optionalNonNegativeInt(params.limit, 'limit');
+      // 未传或显式传 0 时使用安全默认值，避免一次拉取全量历史
+      const limit = requested === undefined || requested === 0 ? DEFAULT_COMMIT_LOG_LIMIT : requested;
+      const skip = optionalNonNegativeInt(params.skip, 'skip') ?? 0;
+      if (limit > MAX_COMMIT_LOG_LIMIT) {
+        throw new Error(`limit 超过上限：最多 ${MAX_COMMIT_LOG_LIMIT} 条，请使用分页加载`);
+      }
       const branch = optionalString(params.branch, 'branch');
       const paths = optionalStringArray(params.paths, 'paths');
-      return getCommitLog(cwd, limit, branch, paths);
+      return getCommitLog(cwd, limit, branch, paths, skip);
     }
 
     case 'getCommitDetail':
@@ -178,6 +184,11 @@ export async function handleRequest(
   }
   });
 }
+
+/** 单次 getCommitLog 请求上限：防止一次性拉取超大历史撑爆内存/超时 */
+const MAX_COMMIT_LOG_LIMIT = 5000;
+/** 未指定 limit 时的默认条数 */
+const DEFAULT_COMMIT_LOG_LIMIT = 200;
 
 /**
  * 校验必填参数

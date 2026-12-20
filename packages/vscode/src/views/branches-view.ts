@@ -39,8 +39,15 @@ export class BranchesProvider implements vscode.TreeDataProvider<BranchNode> {
   /** 该 provider 绑定的仓库根目录 */
   constructor(private readonly getRoot: () => string | null) {}
 
-  /** 触发刷新 */
+  /** 缓存的分支列表：一次刷新内根层与分组节点共享，refresh() 时清空 */
+  private cachedBranches: Branch[] | null = null;
+  /** 缓存对应的仓库根目录 */
+  private cachedRoot: string | null = null;
+
+  /** 触发刷新（同时清空分支缓存，下一次 getChildren 重新拉取） */
   refresh(): void {
+    this.cachedBranches = null;
+    this.cachedRoot = null;
     this.onDidChangeTreeDataEmitter.fire();
   }
 
@@ -88,9 +95,16 @@ export class BranchesProvider implements vscode.TreeDataProvider<BranchNode> {
     const root = this.getRoot();
     if (!root) return [];
 
+    if (this.cachedRoot !== root) {
+      this.cachedRoot = root;
+      this.cachedBranches = null;
+    }
     let branches: Branch[];
     try {
-      branches = await getBranches(root);
+      if (!this.cachedBranches) {
+        this.cachedBranches = await getBranches(root);
+      }
+      branches = this.cachedBranches;
     } catch (err) {
       void vscode.window.showErrorMessage(`读取分支失败：${err instanceof Error ? err.message : String(err)}`);
       return [];

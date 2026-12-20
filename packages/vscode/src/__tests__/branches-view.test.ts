@@ -133,6 +133,18 @@ describe('BranchesProvider', () => {
     expect(item.tooltip).toContain('origin/feature');
   });
 
+  it('一次刷新内根层与分组复用同一份分支缓存，refresh 后重新拉取', async () => {
+    mockGetBranches.mockResolvedValue([branch('main', { isCurrent: true })]);
+    const roots = await provider.getChildren();
+    await provider.getChildren(roots[0]);
+    await provider.getChildren(roots[1]);
+    expect(mockGetBranches).toHaveBeenCalledTimes(1);
+
+    provider.refresh();
+    await provider.getChildren();
+    expect(mockGetBranches).toHaveBeenCalledTimes(2);
+  });
+
   it('refresh 应触发 onDidChangeTreeData', async () => {
     const listener = vi.fn();
     provider.onDidChangeTreeData(listener);

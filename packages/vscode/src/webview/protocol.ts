@@ -45,6 +45,8 @@ export interface RequestParams {
   branch?: string;
   /** 提交数量上限 */
   limit?: number;
+  /** 跳过的提交数量（分页加载更多） */
+  skip?: number;
   /** 路径过滤（交给 git 的 pathspec，多个为并集） */
   paths?: string[];
   /** 提交哈希 */

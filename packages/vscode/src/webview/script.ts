@@ -28,9 +28,14 @@ export const PANEL_SCRIPT = `
   }
 
   // ---- 状态 ----
+  // 首屏只拉一页提交，底部「加载更多」按需追加，避免上万条一次性拉取/渲染
+  const COMMIT_PAGE_SIZE = 100;
+  let commitQuery = null;
   const state = {
     branches: [],
     commits: [],
+    commitsHasMore: false,
+    commitsLoadingMore: false,
     selectedBranch: null,
     // Cmd/Ctrl 多选的分支集合，删除等批量操作用
     selectedBranches: new Set(),
@@ -661,16 +666,18 @@ export const PANEL_SCRIPT = `
     const box = document.getElementById('commits');
     box.innerHTML = '';
 
+    // 只过滤一次：标题计数、排序与图线共用同一份过滤结果
+    const filtered = filterCommits(state.commits);
     const title = el('div', 'section-title');
     title.appendChild(el('span', '', state.selectedBranch ? '提交 · ' + state.selectedBranch : '提交'));
     title.appendChild(el('span', 'spacer'));
-    title.appendChild(el('span', '', filterCommits(state.commits).length + ' 条'));
+    title.appendChild(el('span', '', filtered.length + ' 条'));
     box.appendChild(title);
 
     const list = el('div', 'list');
     box.appendChild(list);
 
-    const visible = sortCommits(filterCommits(state.commits));
+    const visible = sortCommits(filtered);
     // 记录过滤结果，排查「过滤不生效」时直接看这里
     logDebug('panel', 'render_commits', {
       total: state.commits.length,
@@ -689,6 +696,9 @@ export const PANEL_SCRIPT = `
     updateSearchState();
     if (!visible.length) {
       list.appendChild(el('div', 'empty', state.commits.length ? '没有匹配的提交' : '暂无提交'));
+      if (state.commitsHasMore || state.commitsLoadingMore) {
+        box.appendChild(createLoadMoreButton());
+      }
       return;
     }
 
@@ -724,6 +734,21 @@ export const PANEL_SCRIPT = `
       };
       list.appendChild(row);
     });
+    if (state.commitsHasMore || state.commitsLoadingMore) {
+      box.appendChild(createLoadMoreButton());
+    }
+  }
+
+  /** 创建「加载更多」按钮（追加下一页提交） */
+  function createLoadMoreButton() {
+    const button = el('button', 'load-more', state.commitsLoadingMore ? '加载中…' : '加载更多');
+    button.type = 'button';
+    button.disabled = state.commitsLoadingMore;
+    button.dataset.action = 'load-more';
+    button.onclick = function () {
+      void loadMoreCommits();
+    };
+    return button;
   }
 
   /**
@@ -847,6 +872,9 @@ export const PANEL_SCRIPT = `
     detailSeq += 1;
     state.branches = [];
     state.commits = [];
+    state.commitsHasMore = false;
+    state.commitsLoadingMore = false;
+    commitQuery = null;
     state.selectedBranch = null;
     state.selectedBranches = new Set();
     resetCommitSelection();
@@ -908,29 +936,65 @@ export const PANEL_SCRIPT = `
 
   async function loadCommits(branch) {
     const token = ++commitSeq;
+    state.commitsHasMore = false;
+    state.commitsLoadingMore = false;
     try {
       // 路径为单选，交给 git 的 pathspec
       const paths = state.filterPath ? [state.filterPath] : undefined;
       logDebug('panel', 'load_commits', { branch: branch, paths: paths });
-      // 取全量历史；保留一个很高的安全上限，避免仓库异常大时一次性拉爆内存
-      const loaded = await call('getCommitLog', { branch: branch, limit: 20000, paths: paths });
+      // 多取 1 条判断是否还有下一页；首屏只加载一页提交
+      commitQuery = { branch: branch, paths: paths };
+      const loaded = await call('getCommitLog', {
+        branch: branch,
+        limit: COMMIT_PAGE_SIZE + 1,
+        skip: 0,
+        paths: paths,
+      });
       if (token !== commitSeq) return;
-      state.commits = loaded || [];
-      if (state.commits.length >= 20000) {
-        log('warn', 'panel', 'commit_limit_reached', { count: state.commits.length });
-      }
+      const list = loaded || [];
+      state.commits = list.slice(0, COMMIT_PAGE_SIZE);
+      state.commitsHasMore = list.length > COMMIT_PAGE_SIZE;
       // 当前选中提交已不在新列表中时清空选中与详情
       if (state.selectedCommit && !state.commits.some(function (c) { return c.hash === state.selectedCommit; })) {
         resetCommitSelection();
         detailSeq += 1;
         renderDetail();
       }
-      logDebug('panel', 'load_commits_done', { count: state.commits.length });
+      logDebug('panel', 'load_commits_done', { count: state.commits.length, hasMore: state.commitsHasMore });
       renderCommits();
     } catch (err) {
       if (token !== commitSeq) return;
       logError('panel', 'load_commits_failed', { error: String(err && err.message ? err.message : err) });
       toast('读取提交失败：' + (err.message || err), true);
+    }
+  }
+
+  /** 追加下一页提交（底部「加载更多」） */
+  async function loadMoreCommits() {
+    if (state.commitsLoadingMore || !state.commitsHasMore || !commitQuery) return;
+    const token = commitSeq;
+    state.commitsLoadingMore = true;
+    renderCommits();
+    try {
+      const loaded = await call('getCommitLog', {
+        branch: commitQuery.branch,
+        paths: commitQuery.paths,
+        limit: COMMIT_PAGE_SIZE + 1,
+        skip: state.commits.length,
+      });
+      if (token !== commitSeq) return;
+      const list = loaded || [];
+      const next = list.slice(0, COMMIT_PAGE_SIZE);
+      state.commits = state.commits.concat(next);
+      state.commitsHasMore = list.length > COMMIT_PAGE_SIZE;
+      state.commitsLoadingMore = false;
+      renderCommits();
+    } catch (err) {
+      if (token !== commitSeq) return;
+      state.commitsLoadingMore = false;
+      logError('panel', 'load_more_commits_failed', { error: String(err && err.message ? err.message : err) });
+      renderCommits();
+      toast('加载更多提交失败：' + (err.message || err), true);
     }
   }
 
@@ -941,13 +1005,11 @@ export const PANEL_SCRIPT = `
     state.expandedFiles = new Set();
     renderDetail();
     try {
-      const results = await Promise.all([
-        call('getCommitDetail', { hash: hash }),
-        call('getCommitDiffs', { hash: hash }),
-      ]);
+      // core 的 getCommitDetail 已包含 diffs，复用同一响应，避免重复计算提交差异
+      const detail = await call('getCommitDetail', { hash: hash });
       if (token !== detailSeq) return;
-      state.detail = results[0];
-      state.diffs = results[1] || [];
+      state.detail = detail;
+      state.diffs = detail && detail.diffs ? detail.diffs : [];
       renderDetail();
     } catch (err) {
       if (token !== detailSeq) return;

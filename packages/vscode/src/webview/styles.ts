@@ -231,6 +231,18 @@ html, body {
 }
 .error { color: var(--vscode-errorForeground); }
 
+/* 加载更多提交按钮 */
+.load-more {
+  display: block; width: calc(100% - 16px); margin: 8px auto;
+  padding: 4px 8px; font-size: 12px; cursor: pointer;
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+  border: 1px solid var(--vscode-button-border, transparent);
+  border-radius: 2px;
+}
+.load-more:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
+.load-more:disabled { opacity: 0.6; cursor: default; }
+
 /* 提示条 */
 #toast {
   position: fixed; right: 16px; bottom: 16px; max-width: 420px;
