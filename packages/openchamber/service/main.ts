@@ -93,6 +93,8 @@ const JOB_RETENTION_MS = 10 * 60 * 1000;
 const JOB_MAX_ENTRIES = 32;
 /** 批量仓库探测的目录上限，避免一次请求拉起过多 git 进程 */
 const MAX_CHECK_REPOS = 200;
+/** /git-check-repos 并发探测上限 */
+const CHECK_REPOS_CONCURRENCY = 8;
 /** 单次请求体上限，防止异常请求耗尽内存 */
 const MAX_REQUEST_BODY_BYTES = 1024 * 1024;
 
@@ -172,7 +174,13 @@ class PayloadTooLargeError extends Error {}
  * @param directory 请求传入的仓库目录
  * @returns 互斥 key
  */
+const REPO_LOCK_KEY_CACHE_LIMIT = 64;
+/** directory 原始文本 → 规范化锁 key 的小缓存，避免轮询/并发请求反复 realpath */
+const repoLockKeyCache = new Map<string, string>();
+
 export function repoLockKey(directory: string): string {
+  const cached = repoLockKeyCache.get(directory);
+  if (cached !== undefined) return cached;
   let normalized: string;
   try {
     normalized = realpathSync.native(directory);
@@ -181,13 +189,45 @@ export function repoLockKey(directory: string): string {
   }
   if (process.platform === "win32") normalized = normalized.toLowerCase();
   const trimmed = normalized.replace(/[\\/]+$/, "");
-  return trimmed.length > 0 ? trimmed : normalized;
+  const key = trimmed.length > 0 ? trimmed : normalized;
+  if (repoLockKeyCache.size >= REPO_LOCK_KEY_CACHE_LIMIT) {
+    const oldest = repoLockKeyCache.keys().next().value;
+    if (oldest !== undefined) repoLockKeyCache.delete(oldest);
+  }
+  repoLockKeyCache.set(directory, key);
+  return key;
 }
 
 /** 当前正在执行写操作的仓库 key（同一仓库的写操作串行执行） */
 const activeRepoOps = new Set<string>();
-/** 等待仓库锁的队列：key → 唤醒回调列表 */
-const repoWaiters = new Map<string, Array<() => void>>();
+/** 等待仓库锁的条目 */
+interface RepoWaiter {
+  cancelled: boolean;
+  wake: () => void;
+}
+/** 等待仓库锁的队列：key → 等待条目列表 */
+const repoWaiters = new Map<string, RepoWaiter[]>();
+
+/** 写路由排队默认超时（毫秒）：超时返回 409，避免 HTTP 先超时后操作又延迟生效 */
+const DEFAULT_REPO_LOCK_TIMEOUT_MS = 15000;
+/** 可通过环境变量覆盖排队超时，便于测试与特殊部署 */
+const REPO_LOCK_TIMEOUT_ENV = "GIT_MANAGE_REPO_LOCK_TIMEOUT_MS";
+
+/** 排队等待仓库锁超时错误 */
+export class RepoLockTimeoutError extends Error {
+  readonly directory: string;
+  constructor(directory: string) {
+    super("Timed out waiting for repository lock");
+    this.name = "RepoLockTimeoutError";
+    this.directory = directory;
+  }
+}
+
+/** 读取排队超时（毫秒） */
+function readRepoLockTimeoutMs(): number {
+  const raw = Number(process.env[REPO_LOCK_TIMEOUT_ENV]);
+  return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_REPO_LOCK_TIMEOUT_MS;
+}
 
 /**
  * 释放仓库锁；有等待者时把锁直接转交队首，避免惊群与插队
@@ -195,10 +235,17 @@ const repoWaiters = new Map<string, Array<() => void>>();
  */
 function releaseRepoLock(key: string): void {
   const waiters = repoWaiters.get(key);
-  const next = waiters?.shift();
+  let next: RepoWaiter | undefined;
+  while (waiters && waiters.length > 0) {
+    const candidate = waiters.shift()!;
+    if (!candidate.cancelled) {
+      next = candidate;
+      break;
+    }
+  }
   if (waiters && waiters.length === 0) repoWaiters.delete(key);
   if (next) {
-    next();
+    next.wake();
     return;
   }
   activeRepoOps.delete(key);
@@ -227,9 +274,29 @@ async function acquireRepoLock(directory: string): Promise<() => void> {
     activeRepoOps.add(key);
     return () => releaseRepoLock(key);
   }
-  await new Promise<void>((resolve) => {
+  const timeoutMs = readRepoLockTimeoutMs();
+  await new Promise<void>((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const waiter: RepoWaiter = {
+      cancelled: false,
+      wake: () => {
+        if (timer !== null) clearTimeout(timer);
+        resolve();
+      },
+    };
+    timer = setTimeout(() => {
+      timer = null;
+      waiter.cancelled = true;
+      const list = repoWaiters.get(key);
+      if (list) {
+        const index = list.indexOf(waiter);
+        if (index >= 0) list.splice(index, 1);
+        if (list.length === 0) repoWaiters.delete(key);
+      }
+      reject(new RepoLockTimeoutError(directory));
+    }, timeoutMs);
     const list = repoWaiters.get(key) ?? [];
-    list.push(resolve);
+    list.push(waiter);
     repoWaiters.set(key, list);
   });
   // 锁已由 releaseRepoLock 直接转交，无需再次检查 activeRepoOps
@@ -426,13 +493,17 @@ async function appendDebugLog(line: string): Promise<void> {
  * @param request HTTP 请求
  * @returns 是否通过
  */
+/** 期望 Token 摘要：启动时预计算一次，避免每次请求重复哈希配置值 */
+const EXPECTED_TOKEN_DIGEST = TOKEN
+  ? createHash("sha256").update(`Bearer ${TOKEN}`, "utf8").digest()
+  : null;
+
 function verifyToken(request: Request): boolean {
-  if (!TOKEN) return false;
+  if (!EXPECTED_TOKEN_DIGEST) return false;
   const auth = request.headers.get("Authorization");
   if (!auth) return false;
   const actual = createHash("sha256").update(auth, "utf8").digest();
-  const expected = createHash("sha256").update(`Bearer ${TOKEN}`, "utf8").digest();
-  return timingSafeEqual(actual, expected);
+  return timingSafeEqual(actual, EXPECTED_TOKEN_DIGEST);
 }
 
 /** 不需要 directory 参数的路由 */
@@ -634,7 +705,12 @@ async function dispatchRoute(
         if (section !== "staged" && section !== "unstaged" && section !== "untracked") {
           return new Response("Invalid section", { status: 400 });
         }
-        return Response.json(await getWorkspaceFileDiff(String(body.path ?? ""), section, { cwd: directory }));
+        const oldPath = typeof body.oldPath === "string" && body.oldPath.length > 0 ? body.oldPath : undefined;
+        if (oldPath) {
+          const invalid = invalidRepoPath([oldPath]);
+          if (invalid) return new Response(`Invalid path: ${invalid}`, { status: 400 });
+        }
+        return Response.json(await getWorkspaceFileDiff(String(body.path ?? ""), section, { cwd: directory }, oldPath));
       }
       case "/git-stage": {
         const paths = readPaths(body.paths);
@@ -1182,9 +1258,22 @@ async function dispatchRoute(
           directories.push(dir);
           if (directories.length >= MAX_CHECK_REPOS) break;
         }
-        const entries = await Promise.all(
-          directories.map(async (dir) => [dir, await isRepository(dir)] as const),
+        // 并发池上限：避免一次切换项目向数百个目录同时 spawn git
+        const entries: Array<readonly [string, boolean]> = new Array(directories.length);
+        let nextIndex = 0;
+        const workers = Array.from(
+          { length: Math.min(CHECK_REPOS_CONCURRENCY, directories.length) },
+          async () => {
+            for (;;) {
+              const index = nextIndex;
+              nextIndex += 1;
+              if (index >= directories.length) return;
+              const dir = directories[index]!;
+              entries[index] = [dir, await isRepository(dir)];
+            }
+          },
         );
+        await Promise.all(workers);
         return Response.json(Object.fromEntries(entries));
       }
       default:
@@ -1231,6 +1320,9 @@ export async function handleRequest(request: Request): Promise<Response> {
   } catch (error) {
     if (error instanceof PayloadTooLargeError) {
       return new Response("Payload Too Large", { status: 413 });
+    }
+    if (error instanceof RepoLockTimeoutError) {
+      return repoBusyResponse("REPO_BUSY_TIMEOUT");
     }
     // 只回传错误文本：Error 取 message（不含堆栈），其余值经模板字符串转文本，避免异常细节外泄
     const message = error instanceof Error ? error.message : `Unexpected error: ${error}`;

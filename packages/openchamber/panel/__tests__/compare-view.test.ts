@@ -74,8 +74,9 @@ describe('compare-view', () => {
 
   it('点击提交应该在右侧展示详情与变更文件', async () => {
     const target = commit('aaaaaaa1', 'feat: 分支独有');
-    const getCommitDetail = vi.fn(async () => target);
-    const getCommitDiffs = vi.fn(async () => [fileDiff('src/a.ts'), fileDiff('README.md')]);
+    const diffs = [fileDiff('src/a.ts'), fileDiff('README.md')];
+    const getCommitDetail = vi.fn(async () => ({ ...target, diffs }));
+    const getCommitDiffs = vi.fn(async () => diffs);
     const service = {
       getLog: vi.fn(async (_dir: string, range?: string) => (range === 'main..feature' ? [target] : [])),
       getCommitDetail,
@@ -91,7 +92,8 @@ describe('compare-view', () => {
     await flush();
 
     expect(getCommitDetail).toHaveBeenCalledWith('/repo', 'aaaaaaa1');
-    expect(getCommitDiffs).toHaveBeenCalledWith('/repo', 'aaaaaaa1');
+    // 详情响应已含 diffs，不再重复请求 commit-diffs
+    expect(getCommitDiffs).not.toHaveBeenCalled();
 
     const detail = document.querySelector('#compare-detail')!;
     expect(detail.textContent).toContain('feat: 分支独有');
@@ -118,8 +120,7 @@ describe('compare-view', () => {
     };
     const service = {
       getLog: vi.fn(async (_dir: string, range?: string) => (range === 'main..feature' ? [target] : [])),
-      getCommitDetail: vi.fn(async () => target),
-      getCommitDiffs: vi.fn(async () => [withLines]),
+      getCommitDetail: vi.fn(async () => ({ ...target, diffs: [withLines] })),
     } as unknown as ServiceClient;
 
     const handle = showCompareBranchesView(
@@ -152,7 +153,6 @@ describe('compare-view', () => {
     const service = {
       getLog: vi.fn(async (_dir: string, range?: string) => (range === 'main..feature' ? [target] : [])),
       getCommitDetail: vi.fn(async () => { throw new Error('detail-fail'); }),
-      getCommitDiffs: vi.fn(async () => []),
     } as unknown as ServiceClient;
 
     const handle = showCompareBranchesView(
@@ -227,11 +227,10 @@ describe('compare-view', () => {
         { type: 'add', content: 'const b = 3;', newLine: 2 },
       ],
     };
-    const getCommitDetail = vi.fn(async () => target);
+    const getCommitDetail = vi.fn(async () => ({ ...target, diffs: [withLines] }));
     const service = {
       getLog: vi.fn(async (_dir: string, range?: string) => (range === 'main..feature' ? [target] : [])),
       getCommitDetail,
-      getCommitDiffs: vi.fn(async () => [withLines]),
     } as unknown as ServiceClient;
 
     const handle = showCompareBranchesView(
@@ -274,7 +273,6 @@ describe('compare-view', () => {
     const service = {
       getLog: vi.fn(async (_dir: string, range?: string) => (range === 'main..feature' ? [target] : [])),
       getCommitDetail: vi.fn(() => pendingDetail),
-      getCommitDiffs: vi.fn(async () => [fileDiff('src/a.ts')]),
     } as unknown as ServiceClient;
 
     const handle = showCompareBranchesView(
@@ -308,8 +306,7 @@ describe('compare-view', () => {
     };
     const service = {
       getLog: vi.fn(async (_dir: string, range?: string) => (range === 'main..feature' ? [target] : [])),
-      getCommitDetail: vi.fn(async () => target),
-      getCommitDiffs: vi.fn(async () => [withLines]),
+      getCommitDetail: vi.fn(async () => ({ ...target, diffs: [withLines] })),
     } as unknown as ServiceClient;
 
     const handle = showCompareBranchesView(
@@ -351,8 +348,7 @@ describe('compare-view', () => {
     };
     const service = {
       getLog: vi.fn(async (_dir: string, range?: string) => (range === 'main..feature' ? [target] : [])),
-      getCommitDetail: vi.fn(async () => target),
-      getCommitDiffs: vi.fn(async () => [first, second]),
+      getCommitDetail: vi.fn(async () => ({ ...target, diffs: [first, second] })),
     } as unknown as ServiceClient;
 
     const handle = showCompareBranchesView(

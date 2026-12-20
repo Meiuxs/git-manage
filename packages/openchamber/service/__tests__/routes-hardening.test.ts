@@ -143,6 +143,28 @@ describe('仓库互斥锁', () => {
     }
   });
 
+  it('写路由排队超时返回 409 REPO_BUSY_TIMEOUT，避免超时后延迟执行', async () => {
+    const previous = process.env.GIT_MANAGE_REPO_LOCK_TIMEOUT_MS;
+    process.env.GIT_MANAGE_REPO_LOCK_TIMEOUT_MS = '60';
+    try {
+      const { withRepoLock } = await import('../main');
+      let release!: () => void;
+      const held = withRepoLock(repoDir, () => new Promise<void>((resolve) => { release = resolve; }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const res = await call('git-stage', { directory: repoDir, paths: ['a.txt'] });
+      expect(res.status).toBe(409);
+      expect((res.data as { code?: string }).code).toBe('REPO_BUSY_TIMEOUT');
+      release();
+      await held;
+      // 超时请求没有在释放后被延迟执行
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect((await call('git-status', { directory: repoDir })).data).toMatchObject({ hasStagedChanges: false });
+    } finally {
+      if (previous === undefined) delete process.env.GIT_MANAGE_REPO_LOCK_TIMEOUT_MS;
+      else process.env.GIT_MANAGE_REPO_LOCK_TIMEOUT_MS = previous;
+    }
+  });
+
   it('写路由运行期间，同仓库的写任务返回 409', async () => {
     const { withRepoLock } = await import('../main');
     let release!: () => void;

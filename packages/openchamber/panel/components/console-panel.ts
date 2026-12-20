@@ -16,8 +16,10 @@ import { getIcon } from '../icons';
 import { mountButton, type ButtonHandle } from '@openchamber/sdk/ui';
 import { showConfirmDialog } from './dialogs';
 
-/** 单次轮询窗口大小 */
+/** 轮询基础间隔（有新日志时） */
 const POLL_INTERVAL_MS = 1000;
+/** 空闲退避上限：无新日志时 1s → 2s → 4s → 5s */
+const POLL_IDLE_MAX_INTERVAL_MS = 5000;
 
 /** 控制台面板用到的宿主能力（测试可注入替身） */
 type ConsoleHost = Pick<HostClient, 'toast' | 'writeClipboard'>;
@@ -103,6 +105,8 @@ export function createConsolePanel(
   let disposed = false;
   /** 定时轮询器 */
   let pollTimer: number | null = null;
+  /** 当前轮询间隔（无新日志时退避） */
+  let pollDelay = POLL_INTERVAL_MS;
   /** 已拉取到的最大日志 id，用于增量拉取 */
   let lastId = 0;
   /** 当前展示的日志（旧→新） */
@@ -504,16 +508,19 @@ export function createConsolePanel(
   /**
    * 拉取增量日志
    */
-  const refresh = async (): Promise<void> => {
-    if (disposed || refreshing || clearing) return;
+  /** 拉取增量日志，返回本次新增条数（用于空闲退避） */
+  const refresh = async (): Promise<number> => {
+    if (disposed || refreshing || clearing) return 0;
     refreshing = true;
     const gen = generation;
     const hadError = loadError !== null;
+    let added = 0;
     try {
       const logs = await service.getCommandLogs(directory, lastId);
-      if (disposed || gen !== generation) return;
+      if (disposed || gen !== generation) return 0;
       loadError = null;
       if (logs.length > 0) {
+        added = logs.length;
         const visibleBefore = visibleEntries();
         const newestVisibleBefore = visibleBefore.length > 0
           ? visibleBefore[visibleBefore.length - 1]!.id
@@ -547,14 +554,16 @@ export function createConsolePanel(
         renderList();
         renderOutput();
       }
+      return added;
     } catch (err) {
-      if (disposed || gen !== generation) return;
+      if (disposed || gen !== generation) return 0;
       loadError = err instanceof Error ? err.message : String(err);
       console.error(JSON.stringify({ prefix: '[console]', event: 'load_error', error: loadError }));
       if (entries.length === 0) {
         renderList();
         renderOutput();
       }
+      return 0;
     } finally {
       refreshing = false;
     }
@@ -660,10 +669,31 @@ export function createConsolePanel(
     },
   });
 
-  // 首屏拉全量，之后每秒拉增量（git 命令没有推送通道）
+  /** 安排下一次轮询：有新增恢复基础间隔，空闲按指数退避到上限 */
+  const schedulePoll = (delay: number): void => {
+    if (disposed) return;
+    pollTimer = window.setTimeout(() => {
+      pollTimer = null;
+      if (disposed) return;
+      // 页面不可见时跳过请求，保持当前退避节奏
+      if (document.visibilityState !== 'visible') {
+        schedulePoll(pollDelay);
+        return;
+      }
+      void refresh().then((added) => {
+        if (disposed) return;
+        pollDelay = added > 0
+          ? POLL_INTERVAL_MS
+          : Math.min(pollDelay * 2, POLL_IDLE_MAX_INTERVAL_MS);
+        schedulePoll(pollDelay);
+      });
+    }, delay);
+  };
+
+  // 首屏拉全量，之后拉增量（git 命令没有推送通道；空闲自动退避）
   void refresh().then(() => {
     if (disposed) return;
-    pollTimer = window.setInterval(() => { void refresh(); }, POLL_INTERVAL_MS);
+    schedulePoll(pollDelay);
   });
 
   renderList();
@@ -673,7 +703,7 @@ export function createConsolePanel(
     dispose: () => {
       if (disposed) return;
       disposed = true;
-      if (pollTimer !== null) window.clearInterval(pollTimer);
+      if (pollTimer !== null) window.clearTimeout(pollTimer);
       pollTimer = null;
       clearHandle?.dispose();
       clearHandle = null;

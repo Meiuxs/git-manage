@@ -1083,6 +1083,24 @@ describe('service', () => {
         });
       },
     );
+
+    it('传入 oldPath 时加入请求体，供服务端跳过全量 status 反查重命名来源', async () => {
+      mockHost.serviceRequest.mockResolvedValue({
+        status: 200,
+        body: JSON.stringify({ path: 'src/b.ts', oldPath: 'src/a.ts', additions: 0, deletions: 0, lines: [] }),
+      });
+      await service.getWorkspaceDiff('/path/to/repo', 'src/b.ts', 'staged', 'src/a.ts');
+      expect(mockHost.serviceRequest).toHaveBeenCalledWith({
+        method: 'POST',
+        path: '/git-workspace-diff',
+        body: JSON.stringify({
+          directory: '/path/to/repo',
+          path: 'src/b.ts',
+          section: 'staged',
+          oldPath: 'src/a.ts',
+        }),
+      });
+    });
   });
 
   describe('stageFiles / unstageFiles / discardFiles', () => {
