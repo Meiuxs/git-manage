@@ -234,15 +234,20 @@ async function withTempDir<T>(fn: (dir: string) => Promise<T>): Promise<T> {
 export async function uncommitHead(hash: string, options: GitCommandOptions): Promise<void> {
   await assertWorkingTreeClean(options);
 
-  if (!await isHeadCommit(hash, options)) {
+  // 统一走安全校验与完整哈希解析：拒绝以 - 开头/含特殊字符的输入，并给出可读错误
+  const fullHash = await resolveCommitHash(hash, options);
+  if (!await isHeadCommit(fullHash, options)) {
     throw new Error('只能撤销当前分支的最新提交；请先切换到包含该提交的分支');
   }
-  if (await isMergeCommit(hash, options)) {
+  if (await isMergeCommit(fullHash, options)) {
     throw new Error('无法撤销合并提交，请使用 Reset 指定父提交');
   }
+  if (await parentCount(fullHash, options) === 0) {
+    throw new Error('无法撤销根提交：它没有父提交可回退（可使用交互式变基修改提交信息）');
+  }
 
-  // 用目标 hash 明确指定，避免并发或 HEAD 变动导致撤销错误的提交
-  await gitExecStrict(['reset', '--soft', `${hash}^`], options);
+  // 用解析后的完整 hash 明确指定，避免并发或 HEAD 变动导致撤销错误的提交
+  await gitExecStrict(['reset', '--soft', `${fullHash}^`], options);
 }
 
 /**

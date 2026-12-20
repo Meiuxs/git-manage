@@ -64,3 +64,25 @@ jobs:
 
       - name: 集成测试（真实 VS Code）
         run: xvfb-run -a pnpm --filter git-manager-vscode run test:integration
+
+  # 依赖漏洞审计：仅上报告警、不阻断合并（部分内网/镜像 registry 未实现 audit 接口）
+  # 覆盖率与变异测试（pnpm mutation）因耗时与依赖较重，暂不设为门禁，按需本地执行。
+  audit:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 生产依赖漏洞审计（高危及以上）
+        run: pnpm audit --prod --audit-level=high

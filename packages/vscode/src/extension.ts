@@ -48,7 +48,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<Extens
   initLogger({ debug: true });
   const logChannel = getLogChannel();
   if (logChannel) context.subscriptions.push(logChannel);
-  info('extension', 'activate', { version: '0.0.1' });
+  // 版本号以扩展 package.json 为准，避免升级后日志仍显示旧版本
+  const extensionVersion =
+    (context as unknown as { extension?: { packageJSON?: { version?: string } } })
+      .extension?.packageJSON?.version ?? 'unknown';
+  info('extension', 'activate', { version: extensionVersion });
 
   // GUI 启动的 VS Code 往往找不到用户级安装的 git，先补齐 PATH
   const gitPath = ensureGitAvailable();

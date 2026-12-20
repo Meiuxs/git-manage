@@ -23,6 +23,8 @@ const core = {
   uncommitHead: vi.fn(),
   gitExecStrict: vi.fn(),
   findMyBranches: vi.fn(),
+  getGitCommandLogs: vi.fn(),
+  clearGitCommandLogs: vi.fn(),
 };
 
 vi.mock('@git-manage/core', () => core);
@@ -157,5 +159,54 @@ describe('handleRequest', () => {
     await handleRequest('getCommitLog', { paths: ['src/a.ts', 'src/b.ts'] }, ROOT, store);
 
     expect(core.getCommitLog).toHaveBeenCalledWith(ROOT, 0, undefined, ['src/a.ts', 'src/b.ts']);
+  });
+});
+
+
+describe('handleRequest 参数类型校验', () => {
+  beforeEach(() => {
+    for (const fn of Object.values(core)) fn.mockReset();
+  });
+
+  it('getCommitLog 拒绝非法 limit / branch / paths 类型', async () => {
+    const { handleRequest } = await import('../webview/handler');
+    for (const params of [
+      { limit: -1 },
+      { limit: 1.5 },
+      { limit: '50' },
+      { branch: 123 },
+      { paths: 'a.txt' },
+      { paths: ['a.txt', 1] },
+    ]) {
+      await expect(handleRequest('getCommitLog', params as never, ROOT, store)).rejects.toThrow(/参数类型错误/);
+    }
+    expect(core.getCommitLog).not.toHaveBeenCalled();
+
+    // 合法参数仍透传
+    core.getCommitLog.mockResolvedValue([]);
+    await handleRequest('getCommitLog', { limit: 10, branch: 'main', paths: ['a.txt'] }, ROOT, store);
+    expect(core.getCommitLog).toHaveBeenCalledWith(ROOT, 10, 'main', ['a.txt']);
+  });
+
+  it('saveFavorites 拒绝非字符串数组', async () => {
+    const { handleRequest } = await import('../webview/handler');
+    await expect(handleRequest('saveFavorites', { favorites: 'main' } as never, ROOT, store)).rejects.toThrow(/参数类型错误/);
+    await expect(handleRequest('saveFavorites', { favorites: ['main', 2] } as never, ROOT, store)).rejects.toThrow(/参数类型错误/);
+    expect(store.setFavorites).not.toHaveBeenCalled();
+    await handleRequest('saveFavorites', { favorites: ['main'] }, ROOT, store);
+    expect(store.setFavorites).toHaveBeenCalledWith(['main']);
+  });
+
+  it('getCommandLogs 拒绝非法 since', async () => {
+    const { handleRequest } = await import('../webview/handler');
+    await expect(handleRequest('getCommandLogs', { since: -5 }, ROOT, store)).rejects.toThrow(/参数类型错误/);
+    core.getGitCommandLogs.mockReturnValue([]);
+    await handleRequest('getCommandLogs', { since: 3 }, ROOT, store);
+    expect(core.getGitCommandLogs).toHaveBeenCalledWith(3);
+  });
+
+  it('必填参数为非字符串时同样拒绝', async () => {
+    const { handleRequest } = await import('../webview/handler');
+    await expect(handleRequest('getCommitDetail', { hash: 123 } as never, ROOT, store)).rejects.toThrow('缺少参数：hash');
   });
 });

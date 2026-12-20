@@ -1,6 +1,7 @@
 import { gitExec, gitExecStrict } from './executor.js';
 import { resolveCurrentBranch } from './current-branch.js';
 import { splitNul } from './paths.js';
+import { isRebasing } from './conflict.js';
 import type { GitCommandOptions, SmartCheckoutResult } from './types.js';
 
 /** 智能签出创建的临时 stash 消息前缀 */
@@ -324,9 +325,12 @@ export async function checkoutSmart(
   if (snapshot.unmerged) {
     throw new Error('当前存在未解决的合并冲突，请先解决冲突后再切换分支');
   }
+  // 变基状态用 rebase-merge / rebase-apply 目录判断（Git 2.20 同样可用），
+  // 不依赖 REBASE_HEAD 伪引用：旧版本在部分停顿点（如 edit/刚起步）可能尚未生成，
+  // 且变基结束后 Git 有时会残留该引用导致误判。
   if (
     await refExists('MERGE_HEAD', options)
-    || await refExists('REBASE_HEAD', options)
+    || await isRebasing(options)
     || await refExists('CHERRY_PICK_HEAD', options)
     || await refExists('REVERT_HEAD', options)
   ) {

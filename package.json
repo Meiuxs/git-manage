@@ -5,16 +5,16 @@
   "description": "Git management tool for OpenChamber and VSCode",
   "license": "Apache-2.0",
   "scripts": {
-    "dev": "pnpm --filter git-manager dev",
-    "build": "pnpm --filter @git-manage/core run build && pnpm --filter git-manager run build && pnpm --filter git-manager-vscode run build",
+    "dev": "corepack pnpm --filter git-manager dev",
+    "build": "corepack pnpm --filter @git-manage/core run build && corepack pnpm --filter git-manager run build && corepack pnpm --filter git-manager-vscode run build",
     "prepare": "husky",
     "test": "vitest",
     "mutation": "stryker run",
     "lint": "eslint .",
-    "typecheck": "pnpm -r typecheck",
-    "test:blackbox": "pnpm --filter git-manager run test:blackbox",
-    "test:vscode": "pnpm --filter git-manager-vscode run test",
-    "test:all": "vitest run && pnpm --filter git-manager-vscode run test"
+    "typecheck": "corepack pnpm -r typecheck",
+    "test:blackbox": "corepack pnpm --filter git-manager run test:blackbox",
+    "test:vscode": "corepack pnpm --filter git-manager-vscode run test",
+    "test:all": "vitest run && corepack pnpm --filter git-manager-vscode run test"
   },
   "devDependencies": {
     "@commitlint/cli": "^21.2.4",

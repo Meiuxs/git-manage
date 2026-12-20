@@ -48,6 +48,8 @@ import {
   commit,
   getWorkingDiff,
   listTrackedFiles,
+  getGitCommandLogs,
+  clearGitCommandLogs,
   GitError,
 } from '../index.js';
 
@@ -334,6 +336,27 @@ describe('分支还原数据捕获', () => {
       remote: 'origin',
       branch: 'feature/login',
     });
+  });
+
+  it('getBranchUpstream 不依赖本地化错误文本（非中英文 locale 下未配置上游仍返回 null）', async () => {
+    const saved = { LC_ALL: process.env.LC_ALL, LANG: process.env.LANG, LANGUAGE: process.env.LANGUAGE };
+    try {
+      process.env.LC_ALL = 'de_DE.UTF-8';
+      process.env.LANG = 'de_DE.UTF-8';
+      process.env.LANGUAGE = 'de';
+      clearGitCommandLogs();
+      expect(await getBranchUpstream('main', { cwd: repoDir })).toBeNull();
+      expect(await getBranchUpstream('feature/login', { cwd: repoDir })).toBeNull();
+      // 不再通过 rev-parse @{upstream} 捕获错误文案，改用 for-each-ref 读取上游字段
+      const commands = getGitCommandLogs().map((entry) => entry.command);
+      expect(commands.some((cmd) => cmd.includes('@{upstream}'))).toBe(false);
+      expect(commands.some((cmd) => cmd.includes('for-each-ref') && cmd.includes('upstream:short'))).toBe(true);
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
   });
 
   it('hasOtherLocalBranchTracking 应排除自身后判定其他分支是否跟踪同一上游', async () => {
@@ -704,6 +727,19 @@ describe('差异比较', () => {
     expect(mine).toContain('feature/login');
   });
 
+  it('findMyBranches 一次图扫描完成判定，不再按分支逐个 spawn git log --not', async () => {
+    clearGitCommandLogs();
+    const mine = await findMyBranches({ cwd: repoDir });
+    expect(mine).toContain('feature/login');
+    const logCommands = getGitCommandLogs()
+      .map((entry) => entry.command)
+      .filter((cmd) => cmd.startsWith('git log'));
+    // 只有「全部作者索引」与「一次 --branches --remotes 图扫描」两条 log
+    expect(logCommands.length).toBeLessThanOrEqual(2);
+    expect(logCommands.some((cmd) => cmd.includes(' --not '))).toBe(false);
+    expect(logCommands.some((cmd) => cmd.includes('--branches') && cmd.includes('--remotes'))).toBe(true);
+  });
+
   it('findMyBranches 在没有独有提交的分支上不应包含该分支', async () => {
     // 新建分支但不提交：无独有提交，按 IDEA 语义不算「我的分支」
     await git(['branch', 'no-commit-branch'], repoDir);
@@ -765,6 +801,26 @@ describe('差异比较', () => {
     const oldHash = commits[1].hash;
 
     await expect(uncommitHead(oldHash, { cwd: repoDir })).rejects.toThrow(/只能撤销当前分支的最新提交/);
+  });
+
+  it('uncommitHead 对根提交给出友好提示，且拒绝以 - 开头的非法哈希', async () => {
+    const single = mkdtempSync(join(tmpdir(), 'gm-root-commit-'));
+    try {
+      await git(['init', '-q', '-b', 'main'], single);
+      await git(['config', 'user.name', 'Tester'], single);
+      await git(['config', 'user.email', 'tester@example.com'], single);
+      await git(['config', 'commit.gpgsign', 'false'], single);
+      writeFileSync(join(single, 'a.txt'), 'root\n');
+      await git(['add', 'a.txt'], single);
+      await git(['commit', '-q', '-m', 'root'], single);
+      const rootHash = await git(['rev-parse', 'HEAD'], single);
+
+      await expect(uncommitHead(rootHash, { cwd: single })).rejects.toThrow(/根提交/);
+      // 非法引用在进入 git 前被 assertSafeRevision 拦截
+      await expect(uncommitHead('--hard', { cwd: single })).rejects.toThrow(/不合法/);
+    } finally {
+      rmSync(single, { recursive: true, force: true });
+    }
   });
 
   it('uncommitHead 在工作区不干净时应拒绝执行', async () => {

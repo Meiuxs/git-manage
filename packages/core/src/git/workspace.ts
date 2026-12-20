@@ -1,5 +1,6 @@
-import { readFile, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { constants } from 'node:fs';
+import { lstat, open, readlink, realpath } from 'node:fs/promises';
+import { join, sep } from 'node:path';
 import { gitExec } from './executor.js';
 import { resolveCurrentBranch } from './current-branch.js';
 import { getOperationState } from './conflict.js';
@@ -187,7 +188,13 @@ export async function getWorkspaceStatus(options: GitCommandOptions): Promise<Wo
 }
 
 /**
- * 未跟踪文件合成「全新增」差异；超大或二进制只返回标记
+ * 未跟踪文件合成「全新增」差异；超大、二进制或符号链接只返回标记
+ *
+ * 安全边界：
+ * - 用 lstat 识别符号链接，不跟随读取链接目标（仓库内指向仓库外的链接可能泄露外部文件）；
+ * - 读取前用 realpath 确认目标仍在仓库根目录内（防链接 / 目录替换越界）；
+ * - 读取后按实际字节长度再次校验 UNTRACKED_PREVIEW_LIMIT，避免 stat 与 read 之间文件被替换。
+ *
  * @param path - 文件路径
  * @param options - Git 命令选项
  * @returns 文件差异
@@ -195,23 +202,81 @@ export async function getWorkspaceStatus(options: GitCommandOptions): Promise<Wo
 async function getUntrackedDiff(path: string, options: GitCommandOptions): Promise<FileDiff> {
   assertRepoRelativePath(path);
   const absolute = join(options.cwd, path);
-  const info = await stat(absolute);
-  if (info.size > UNTRACKED_PREVIEW_LIMIT) {
-    return { path, status: 'untracked', additions: 0, deletions: 0, lines: [], truncated: true };
+  const linkInfo = await lstat(absolute);
+
+  // 符号链接：不展开内容，只显示链接指向，避免读取仓库外文件
+  if (linkInfo.isSymbolicLink()) {
+    const target = await readlink(absolute).catch(() => '');
+    return {
+      path,
+      status: 'untracked',
+      additions: 1,
+      deletions: 0,
+      lines: [{ type: 'add', content: `符号链接 → ${target}`, newLine: 1 }],
+    };
   }
-  const buffer = await readFile(absolute);
-  if (buffer.includes(0)) {
+  // 非普通文件（目录、FIFO、设备等）不做内容预览
+  if (!linkInfo.isFile()) {
     return { path, status: 'untracked', additions: 0, deletions: 0, lines: [], binary: true };
   }
-  const rawLines = buffer.toString('utf8').replace(/\r\n/g, '\n').split('\n');
-  if (rawLines[rawLines.length - 1] === '') rawLines.pop();
-  return {
-    path,
-    status: 'untracked',
-    additions: rawLines.length,
-    deletions: 0,
-    lines: rawLines.map((content, index) => ({ type: 'add', content, newLine: index + 1 })),
-  };
+  if (linkInfo.size > UNTRACKED_PREVIEW_LIMIT) {
+    return { path, status: 'untracked', additions: 0, deletions: 0, lines: [], truncated: true };
+  }
+
+  // 读取前确认真实路径仍位于仓库根目录内（防止父级目录被替换成指向外部的链接）
+  const [rootReal, fileReal] = await Promise.all([
+    realpath(options.cwd),
+    realpath(absolute),
+  ]);
+  const normalize = (value: string) => (process.platform === 'win32' ? value.toLowerCase() : value);
+  const rootPrefix = `${normalize(rootReal).replace(/[\\/]+$/, '')}${sep}`;
+  if (normalize(fileReal) !== normalize(rootReal) && !normalize(fileReal).startsWith(rootPrefix)) {
+    throw new Error(`文件路径指向仓库外，已拒绝读取: ${path}`);
+  }
+
+  // O_NOFOLLOW（可用时）防止 realpath 与 open 之间被替换成符号链接
+  const noFollow = (constants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0;
+  let handle;
+  try {
+    handle = await open(absolute, constants.O_RDONLY | noFollow);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ELOOP') {
+      return {
+        path,
+        status: 'untracked',
+        additions: 1,
+        deletions: 0,
+        lines: [{ type: 'add', content: '符号链接（未展开）', newLine: 1 }],
+      };
+    }
+    throw error;
+  }
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size > UNTRACKED_PREVIEW_LIMIT) {
+      return { path, status: 'untracked', additions: 0, deletions: 0, lines: [], truncated: true };
+    }
+    const buffer = await handle.readFile();
+    // 以实际读到的字节数为准，覆盖 stat 之后文件被写大的 TOCTOU 情形
+    if (buffer.byteLength > UNTRACKED_PREVIEW_LIMIT) {
+      return { path, status: 'untracked', additions: 0, deletions: 0, lines: [], truncated: true };
+    }
+    if (buffer.includes(0)) {
+      return { path, status: 'untracked', additions: 0, deletions: 0, lines: [], binary: true };
+    }
+    const rawLines = buffer.toString('utf8').replace(/\r\n/g, '\n').split('\n');
+    if (rawLines[rawLines.length - 1] === '') rawLines.pop();
+    return {
+      path,
+      status: 'untracked',
+      additions: rawLines.length,
+      deletions: 0,
+      lines: rawLines.map((content, index) => ({ type: 'add', content, newLine: index + 1 })),
+    };
+  } finally {
+    await handle.close();
+  }
 }
 
 /**

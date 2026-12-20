@@ -276,51 +276,49 @@ export async function getBranchTip(ref: string, options: GitCommandOptions): Pro
 
 /**
  * 获取本地分支的上游跟踪信息
+ *
+ * 不用 `rev-parse @{upstream}` 后匹配本地化错误文本来判断「未配置上游」：
+ * 中英文以外的 git locale 下错误文案不同，会误抛异常。
+ * 改用 `for-each-ref` 只读取 refs/heads/<branch> 的上游字段，未配置时输出为空，
+ * 结果与 locale 无关（Git 2.20 起支持 upstream:short / upstream:remotename）。
+ *
  * @param branch - 本地分支名称
  * @param options - Git 命令选项
- * @returns 上游 {remote, branch}（如 origin/dev 按第一个 / 切分）；
- *   未配置上游或输出无法解析时返回 null
- * @throws GitError 除"未配置上游"之外的执行错误时抛出
+ * @returns 上游 {remote, branch}；未配置上游或无法解析时返回 null
+ * @throws GitError 读取引用失败时抛出
  */
 export async function getBranchUpstream(
   branch: string,
   options: GitCommandOptions
 ): Promise<{ remote: string; branch: string } | null> {
-  const result = await gitExec(['rev-parse', '--abbrev-ref', `${branch}@{upstream}`], options);
-
-  // 非 0 退出码：未配置上游属正常业务语义返回 null，其余按执行失败抛出。
-  // 本机 git 为中文本地化（"尚未给分支 ... 设置上游"），需同时匹配英文文案
-  if (result.exitCode !== 0) {
-    const missingUpstream =
-      result.stderr.includes('no upstream') ||
-      result.stderr.includes('尚未给分支');
-    if (missingUpstream) {
-      return null;
-    }
-    throw new GitError(
-      `Git 命令执行失败: rev-parse --abbrev-ref ${branch}@{upstream}\n${result.stderr}`,
-      result
-    );
-  }
-
-  // 输出形如 origin/dev；远程名本身可能包含 `/`（如 a/b），单独查询 remotename 再剥离前缀
-  const upstream = result.stdout;
-  const remoteResult = await gitExec(
-    ['for-each-ref', '--format=%(upstream:remotename)', `refs/heads/${branch}`],
+  const result = await gitExecStrict(
+    [
+      'for-each-ref',
+      '--format=%(upstream:short)%09%(upstream:remotename)',
+      `refs/heads/${branch}`,
+    ],
     options
   );
-  const remoteName = remoteResult.stdout.trim();
-  if (remoteName) {
-    const prefix = `${remoteName}/`;
-    if (upstream.startsWith(prefix) && upstream.length > prefix.length) {
-      return { remote: remoteName, branch: upstream.slice(prefix.length) };
+
+  const line = result.stdout.split('\n').find((entry) => entry.trim().length > 0) ?? '';
+  const [upstream = '', remoteName = ''] = line.split('\t');
+  const upstreamName = upstream.trim();
+  const remote = remoteName.trim();
+  if (!upstreamName) return null;
+
+  // 远程名本身可能包含 `/`（如 a/b），用 upstream:remotename 精确剥离前缀
+  if (remote) {
+    const prefix = `${remote}/`;
+    if (upstreamName.startsWith(prefix) && upstreamName.length > prefix.length) {
+      return { remote, branch: upstreamName.slice(prefix.length) };
     }
   }
-  const sepIndex = upstream.indexOf('/');
-  if (sepIndex <= 0 || sepIndex === upstream.length - 1) {
+  // 兜底：按第一个 `/` 切分（remote 含 `/` 时依赖上面的精确匹配）
+  const sepIndex = upstreamName.indexOf('/');
+  if (sepIndex <= 0 || sepIndex === upstreamName.length - 1) {
     return null;
   }
-  return { remote: upstream.slice(0, sepIndex), branch: upstream.slice(sepIndex + 1) };
+  return { remote: upstreamName.slice(0, sepIndex), branch: upstreamName.slice(sepIndex + 1) };
 }
 
 /**
@@ -613,23 +611,33 @@ export async function findMyBranches(options: GitCommandOptions): Promise<string
 
   // 本地分支（严格 refs/heads）与远程分支（refs/remotes，排除 */HEAD）
   const branchResult = await gitExec(
-    ['for-each-ref', '--format=%(refname:short)%09%(refname)', 'refs/heads', 'refs/remotes'],
+    ['for-each-ref', '--format=%(refname:short)%09%(refname)%09%(objectname)', 'refs/heads', 'refs/remotes'],
     options
   );
-  const local: string[] = [];
-  const remote: string[] = [];
+  const local: Array<{ name: string; ref: string; tip: string }> = [];
+  const remote: Array<{ name: string; ref: string; tip: string }> = [];
   for (const line of (branchResult.stdout ?? '').split('\n')) {
-    const separator = line.indexOf('\t');
-    if (separator <= 0) continue;
-    const shortName = line.slice(0, separator);
-    const fullRef = line.slice(separator + 1);
-    if (!shortName || !fullRef) continue;
-    if (fullRef.startsWith('refs/heads/')) local.push(shortName);
-    else if (fullRef.startsWith('refs/remotes/') && !fullRef.endsWith('/HEAD')) remote.push(shortName);
+    const parts = line.split('\t');
+    if (parts.length < 3) continue;
+    const [shortName = '', fullRef = '', tip = ''] = parts;
+    if (!shortName || !fullRef || !tip) continue;
+    if (fullRef.startsWith('refs/heads/')) local.push({ name: shortName, ref: fullRef, tip });
+    else if (fullRef.startsWith('refs/remotes/') && !fullRef.endsWith('/HEAD')) {
+      remote.push({ name: shortName, ref: fullRef, tip });
+    }
   }
   if (local.length === 0 && remote.length === 0) return [];
 
-  // 收集仓库全部提交作者，用于姓名/邮箱口径匹配
+  // 一次 `git log --branches --remotes --topo-order` 拉全部提交的父关系与作者，
+  // 在内存里用位掩码反向传播「哪些分支可达该提交」，替代逐分支 spawn `git log --not`。
+  // `--topo-order` 保证子提交先于父提交出现，掩码从 tip 向根方向累积即可。
+  const graphResult = await gitExec(
+    ['log', '--topo-order', '--format=%H%x09%P%x09%ae%x09%an', '--branches', '--remotes'],
+    options
+  ).catch(() => null);
+  if (!graphResult || graphResult.exitCode !== 0) return [];
+
+  // 收集仓库全部提交作者，用于姓名/邮箱口径匹配（保留 --all 口径，含标签上的历史）
   const allAuthorsResult = await gitExec(
     ['log', '--all', '--format=%ae%n%an'],
     options
@@ -643,41 +651,78 @@ export async function findMyBranches(options: GitCommandOptions): Promise<string
   // 当前用户可能对应的作者集合（姓名/邮箱两种口径，已过滤同名不同人）
   const meKeySet = resolveCurrentUsers(current, index);
 
-  /**
-   * 判断单个 ref 的独有提交是否全部由我创作
-   * @param ref 分支引用
-   * @param excludeRefs 计算独有提交时要排除的其他分支
-   * @returns 是否属于我的分支
-   */
-  const checkRef = async (ref: string, excludeRefs: string[]): Promise<boolean> => {
-    const logArgs = ['log', '--format=%ae%n%an', ref];
-    if (excludeRefs.length > 0) logArgs.push('--not', ...excludeRefs);
-    const logResult = await gitExec(logArgs, options).catch(() => null);
-    if (!logResult) return false;
+  interface GraphNode {
+    parents: string[];
+    authorKey: string;
+    mask: bigint;
+  }
+  const nodes = new Map<string, GraphNode>();
+  const order: string[] = [];
+  for (const line of graphResult.stdout.split('\n')) {
+    if (!line) continue;
+    const tab1 = line.indexOf('\t');
+    const tab2 = tab1 >= 0 ? line.indexOf('\t', tab1 + 1) : -1;
+    const tab3 = tab2 >= 0 ? line.indexOf('\t', tab2 + 1) : -1;
+    if (tab1 <= 0 || tab2 < 0 || tab3 < 0) continue;
+    const hash = line.slice(0, tab1);
+    const parents = line.slice(tab1 + 1, tab2).split(' ').filter(Boolean);
+    const email = line.slice(tab2 + 1, tab3);
+    const name = line.slice(tab3 + 1);
+    nodes.set(hash, {
+      parents,
+      authorKey: `${name}\u0000${email.toLowerCase()}`,
+      mask: 0n,
+    });
+    order.push(hash);
+  }
 
-    const lines = (logResult.stdout ?? '').split('\n').map(l => l.trim()).filter(Boolean);
-    if (lines.length === 0) return false; // 无独有提交 → 不算我的分支
+  // 给每个 ref 分配一个位：本地分支在前，远程分支在后
+  const refs = [...local, ...remote];
+  refs.forEach((entry, bit) => {
+    const node = nodes.get(entry.tip);
+    if (node) node.mask |= (1n << BigInt(bit));
+  });
 
-    for (let i = 0; i < lines.length; i += 2) {
-      const author: Author = { email: lines[i] ?? '', name: lines[i + 1] ?? '' };
-      if (!meKeySet.has(`${author.name}\u0000${author.email.toLowerCase()}`)) return false;
+  // 子 → 父传播可达分支位集合
+  for (const hash of order) {
+    const node = nodes.get(hash)!;
+    if (node.mask === 0n) continue;
+    for (const parent of node.parents) {
+      const parentNode = nodes.get(parent);
+      if (parentNode) parentNode.mask |= node.mask;
     }
-    return true;
+  }
+
+  const localCount = local.length;
+  const remoteMask = ((1n << BigInt(remote.length)) - 1n) << BigInt(localCount);
+  const bitIndex = (single: bigint): number => single.toString(2).length - 1;
+  const stats = refs.map(() => ({ count: 0, allMine: true }));
+  const mark = (bit: number, mine: boolean): void => {
+    const stat = stats[bit]!;
+    stat.count += 1;
+    if (!mine) stat.allMine = false;
   };
 
+  for (const node of nodes.values()) {
+    const { mask } = node;
+    if (mask === 0n) continue;
+    const mine = meKeySet.has(node.authorKey);
+    // 本地分支：相对其他本地分支与全部远程分支独有（仅该位被置位）
+    if ((mask & (mask - 1n)) === 0n) {
+      const bit = bitIndex(mask);
+      if (bit < localCount) mark(bit, mine);
+    }
+    // 远程分支：仅与其他远程分支比较（忽略本地分支位）
+    const remoteBits = mask & remoteMask;
+    if (remoteBits !== 0n && (remoteBits & (remoteBits - 1n)) === 0n) {
+      mark(bitIndex(remoteBits), mine);
+    }
+  }
+
   const result: string[] = [];
-
-  // 本地分支：排除其他本地分支与其他远程分支（远程独有的提交不算本地分支独有）
-  for (const branch of local) {
-    const others = [...local.filter(b => b !== branch), ...remote];
-    if (await checkRef(branch, others)) result.push(branch);
-  }
-
-  // 远程分支：只与其他远程分支比较（与本地分支指向同一提交时仍应判定为独有）
-  for (const branch of remote) {
-    const others = remote.filter(b => b !== branch);
-    if (await checkRef(branch, others)) result.push(branch);
-  }
-
+  refs.forEach((entry, bit) => {
+    const stat = stats[bit]!;
+    if (stat.count > 0 && stat.allMine) result.push(entry.name);
+  });
   return result;
 }

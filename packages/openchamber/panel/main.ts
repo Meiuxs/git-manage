@@ -89,6 +89,10 @@ let bootTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
 let lastProbe: 'repo' | 'not-repo' | 'service-unavailable' | null = null;
 /** clearBranchFilter 进行中标志：清除分支过滤期间重复点击空白直接跳过 */
 let clearingBranchFilter = false;
+/** 提交列表请求序号：分支过滤 / 清除过滤 / 刷新并发时丢弃过期响应 */
+let commitListSeq = 0;
+/** 提交详情请求序号：快速切换选中提交时丢弃过期响应 */
+let commitDetailSeq = 0;
 
 function getDir(): string {
   if (!directory) throw new Error("目录未初始化");
@@ -1103,6 +1107,7 @@ async function runSidebarLocateBranch(): Promise<void> {
 
 async function loadCommitsForBranch(branchName: string): Promise<void> {
   console.debug(JSON.stringify({ prefix: '[main]', event: 'load_branch_start', branchName }));
+  const seq = ++commitListSeq;
   setState(s => {
     s.logBranch = branchName;
     s.selectedCommits = new Set<string>(); // 切换分支过滤时清空多选
@@ -1113,6 +1118,8 @@ async function loadCommitsForBranch(branchName: string): Promise<void> {
       branch: branchName,
       paths: getState().filterPaths.length ? getState().filterPaths : undefined,
     });
+    // 期间又切了分支/清除了过滤/刷新：丢弃过期响应，避免旧列表覆盖新状态
+    if (seq !== commitListSeq) return;
     console.debug(JSON.stringify({ prefix: '[main]', event: 'get_log_done', count: page.commits.length }));
     setState(s => {
       s.allCommits = page.commits;
@@ -1122,6 +1129,7 @@ async function loadCommitsForBranch(branchName: string): Promise<void> {
     filterCommits();
     console.debug(JSON.stringify({ prefix: '[main]', event: 'commits_set', count: page.commits.length }));
   } catch (e) {
+    if (seq !== commitListSeq) return;
     showOperationError(e, 'commit.loadListFailed', '[main]', 'load_branch_error');
   }
 }
@@ -1142,6 +1150,7 @@ async function clearBranchFilter(): Promise<void> {
     return;
   }
   clearingBranchFilter = true;
+  const seq = ++commitListSeq;
   try {
     setState(s => {
       s.selectedBranch = null;
@@ -1152,6 +1161,8 @@ async function clearBranchFilter(): Promise<void> {
     const page = await fetchCommitPage(service, getDir(), {
       paths: getState().filterPaths.length ? getState().filterPaths : undefined,
     });
+    // 期间重新选了分支或触发了刷新：丢弃过期响应
+    if (seq !== commitListSeq) return;
     setState(s => {
       s.allCommits = page.commits;
       s.filteredCommits = page.commits;
@@ -1161,6 +1172,7 @@ async function clearBranchFilter(): Promise<void> {
     filterCommits();
     console.debug(JSON.stringify({ prefix: '[main]', event: 'branch_filter_cleared', count: page.commits.length }));
   } catch (e) {
+    if (seq !== commitListSeq) return;
     showOperationError(e, 'commit.loadListFailed', '[main]', 'clear_branch_filter_error');
   } finally {
     clearingBranchFilter = false;
@@ -1168,14 +1180,19 @@ async function clearBranchFilter(): Promise<void> {
 }
 
 async function loadCommitDetail(hash: string): Promise<void> {
+  const seq = ++commitDetailSeq;
   try {
-    const detail = await service.getCommitDetail(getDir(), hash);
-    const diffs = await service.getCommitDiffs(getDir(), hash);
+    const directory = getDir();
+    const detail = await service.getCommitDetail(directory, hash);
+    const diffs = await service.getCommitDiffs(directory, hash);
+    // 快速连点不同提交：旧请求的响应晚到时丢弃，避免覆盖新选中提交的详情
+    if (seq !== commitDetailSeq) return;
     setState(s => {
       s.commitDetail = detail;
       s.diffs = diffs;
     });
   } catch (e) {
+    if (seq !== commitDetailSeq) return;
     showOperationError(e, 'commit.loadDetailFailed', '[main]', 'load_commit_detail_error');
   }
 }
@@ -1370,6 +1387,9 @@ async function loadData(options: { reset?: boolean } = {}): Promise<void> {
     console.debug(JSON.stringify({ prefix: '[main]', event: 'load_data_start', directory, mode }));
 
     if (reset) {
+      // 切换项目后旧仓库在途的提交/详情请求全部失效
+      commitListSeq += 1;
+      commitDetailSeq += 1;
       // 切换项目时重置旧状态，避免上一个仓库的提交/过滤条件残留
       setState(s => {
         s.branches = [];
@@ -1422,13 +1442,17 @@ async function loadData(options: { reset?: boolean } = {}): Promise<void> {
     const branch = getState().logBranch || undefined;
     // reset 分支已在上方清空 filterPaths，此处取值发生在清空之后（刷新场景保留路径过滤）
     const paths = getState().filterPaths.length ? getState().filterPaths : undefined;
+    const loadSeq = ++commitListSeq;
     const commitTask = fetchCommitPage(service, getDir(), { branch, paths }).catch((e) => {
-      showOperationError(e, 'commit.loadListFailed', '[main]', 'load_data_commits_error');
+      if (loadSeq === commitListSeq) {
+        showOperationError(e, 'commit.loadListFailed', '[main]', 'load_data_commits_error');
+      }
       return null;
     });
     const [, , page] = await Promise.all([loadBranches(), loadFavorites(), commitTask]);
 
-    if (page) {
+    // 加载期间用户选了分支（已发起新的提交列表请求）：丢弃本次刷新结果
+    if (page && loadSeq === commitListSeq) {
       const commits = page.commits;
       console.debug(JSON.stringify({ prefix: '[main]', event: 'load_data_commits', count: commits.length }));
       setState(s => {
@@ -1479,3 +1503,6 @@ void init().catch((error) => {
 
 // 调试日志：页面加载新 bundle 即上报（日志文件中出现此条 = 页面已刷新为新版 JS）
 void service.debugLog('panel-loaded', { ts: new Date().toISOString() });
+
+// 导出内部加载函数供乱序响应单元测试直接驱动
+export { loadCommitDetail, loadCommitsForBranch, clearBranchFilter };

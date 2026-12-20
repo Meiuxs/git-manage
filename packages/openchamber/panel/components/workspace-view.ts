@@ -816,18 +816,21 @@ export function createWorkspaceView(
     let setUpstream = false;
 
     if (status.upstream) {
-      // 按真实 upstream 推送：远程名与远端分支名都可能不等于本地分支名
-      const matched = status.remotes.find(name => (
-        status.upstream === name || status.upstream!.startsWith(`${name}/`)
-      ));
+      // 按真实 upstream 推送：远程名与远端分支名都可能不等于本地分支名。
+      // 远程名本身可能含 `/`（如 origin/team），必须按名称长度降序做边界匹配，
+      // 避免 `origin` 抢先匹配 `origin/team/dev` 导致远程/分支拆错。
+      const upstream = status.upstream;
+      const matched = [...status.remotes]
+        .sort((a, b) => b.length - a.length)
+        .find(name => upstream === name || upstream.startsWith(`${name}/`));
       if (matched) {
         remote = matched;
-        branch = status.upstream.slice(matched.length + 1);
+        branch = upstream.slice(matched.length + (upstream === matched ? 0 : 1));
       } else {
-        const slash = status.upstream.indexOf('/');
+        const slash = upstream.indexOf('/');
         if (slash > 0) {
-          remote = status.upstream.slice(0, slash);
-          branch = status.upstream.slice(slash + 1);
+          remote = upstream.slice(0, slash);
+          branch = upstream.slice(slash + 1);
         }
       }
     } else {
