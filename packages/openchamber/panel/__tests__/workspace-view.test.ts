@@ -240,6 +240,115 @@ describe('createWorkspaceView', () => {
     view.setActive(false);
   });
 
+  it('状态无变化时轮询指数退避（最长 30s），有变化恢复 3s', async () => {
+    vi.useFakeTimers();
+    const service = createService();
+    service.getWorkspaceStatus.mockResolvedValue(baseStatus);
+    const { view } = setup(service);
+
+    view.setActive(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(service.getWorkspaceStatus).toHaveBeenCalledTimes(1);
+
+    // 第一次轮询（3s）无变化：下一次退避到 6s
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(service.getWorkspaceStatus).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(5999);
+    expect(service.getWorkspaceStatus).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(service.getWorkspaceStatus).toHaveBeenCalledTimes(3);
+
+    // 第三次轮询后间隔已退避到 12s；此时状态变化，下一次刷新后恢复 3s
+    service.getWorkspaceStatus.mockResolvedValue({ ...baseStatus, ahead: 1 });
+    await vi.advanceTimersByTimeAsync(12000);
+    expect(service.getWorkspaceStatus).toHaveBeenCalledTimes(4);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(service.getWorkspaceStatus).toHaveBeenCalledTimes(5);
+    view.setActive(false);
+  });
+
+  it('窗口失焦时暂停轮询，重新聚焦后立即刷新', async () => {
+    vi.useFakeTimers();
+    const service = createService();
+    service.getWorkspaceStatus.mockResolvedValue(baseStatus);
+    const { view } = setup(service);
+
+    view.setActive(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(service.getWorkspaceStatus).toHaveBeenCalledTimes(1);
+
+    window.dispatchEvent(new Event('blur'));
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(service.getWorkspaceStatus).toHaveBeenCalledTimes(1);
+
+    window.dispatchEvent(new Event('focus'));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(service.getWorkspaceStatus).toHaveBeenCalledTimes(2);
+    view.setActive(false);
+  });
+
+  it('首屏探测刚刷新过状态时 setActive 复用结果，不重复请求', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+    const service = createService();
+    service.getWorkspaceStatus.mockResolvedValue(baseStatus);
+    const { view } = setup(service);
+
+    await view.refreshNow();
+    expect(service.getWorkspaceStatus).toHaveBeenCalledTimes(1);
+    view.setActive(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(service.getWorkspaceStatus).toHaveBeenCalledTimes(1);
+    // 3s 后正常进入轮询
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(service.getWorkspaceStatus).toHaveBeenCalledTimes(2);
+    view.setActive(false);
+  });
+
+  it('大改动集条目缺省统计时，打开差异后回填列表与合计', async () => {
+    const service = createService();
+    service.getWorkspaceStatus.mockResolvedValue({
+      ...baseStatus,
+      staged: [],
+      unstaged: [{ path: 'u1.ts', status: 'modified' }],
+    });
+    service.getWorkspaceDiff.mockResolvedValue({
+      path: 'u1.ts',
+      status: 'modified',
+      additions: 5,
+      deletions: 2,
+      lines: [],
+    });
+    const { view } = setup(service);
+    await view.refreshNow();
+    await vi.waitFor(() => {
+      expect(getState().workspace.status?.unstaged[0]?.additions).toBe(5);
+    });
+    expect(getState().workspace.status?.unstaged[0]?.deletions).toBe(2);
+  });
+
+  it('重命名条目加载 staged 差异时透传 oldPath，避免全量 status 反查', async () => {
+    const service = createService();
+    service.getWorkspaceStatus.mockResolvedValue({
+      ...baseStatus,
+      staged: [{ path: 'renamed.txt', oldPath: 'a.txt', status: 'renamed' }],
+      unstaged: [],
+    });
+    service.getWorkspaceDiff.mockResolvedValue({
+      path: 'renamed.txt',
+      oldPath: 'a.txt',
+      status: 'renamed',
+      additions: 0,
+      deletions: 0,
+      lines: [],
+    });
+    const { view } = setup(service);
+    await view.refreshNow();
+    await vi.waitFor(() => {
+      expect(service.getWorkspaceDiff).toHaveBeenCalledWith('/repo', 'renamed.txt', 'staged', 'a.txt');
+    });
+  });
+
   it('提交成功后清空表单并刷新历史', async () => {
     const service = createService();
     const { view, options } = setup(service);

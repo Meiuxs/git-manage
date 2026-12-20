@@ -527,13 +527,12 @@ export function showCompareBranchesView(
     rendered = null;
     detailEl.innerHTML = `<div class="gm-compare-error">${t('compare.loading')}</div>`;
     try {
-      const [detail, diffs] = await Promise.all([
-        service.getCommitDetail(directory, commit.hash),
-        service.getCommitDiffs(directory, commit.hash),
-      ]);
+      // core 的 git-commit-detail 已同时计算并返回 diffs，直接复用，省掉一次重复的差异计算
+      const detail = await service.getCommitDetail(directory, commit.hash);
+      const diffs = detail?.diffs ?? [];
       if (closed || selectedHash !== commit.hash) return;
-      rendered = { commit, detail, diffs: diffs ?? [] };
-      renderDetail(commit, detail, diffs ?? []);
+      rendered = { commit, detail, diffs };
+      renderDetail(commit, detail, diffs);
     } catch (e) {
       if (closed || selectedHash !== commit.hash) return;
       console.error(JSON.stringify({

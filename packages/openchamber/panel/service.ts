@@ -437,9 +437,9 @@ export function createServiceClient(host: HostClient) {
     );
   }
 
-  /** 获取提交详情 */
+  /** 获取提交详情（core 同时返回 diffs，面板直接复用，不再额外请求 git-commit-diffs） */
   async function getCommitDetail(directory: string, hash: string) {
-    return serviceCall<CommitInfo>('git-commit-detail', { directory, hash });
+    return serviceCall<CommitInfo & { diffs?: FileDiff[] }>('git-commit-detail', { directory, hash });
   }
 
   /** 获取提交差异 */
@@ -738,8 +738,11 @@ export function createServiceClient(host: HostClient) {
     directory: string,
     path: string,
     section: WorkspaceDiffSection,
+    oldPath?: string,
   ): Promise<FileDiff> {
-    return serviceCall<FileDiff>('git-workspace-diff', { directory, path, section });
+    // oldPath 只在重命名条目上传，避免改变普通请求体形状与多余校验
+    const body = oldPath ? { directory, path, section, oldPath } : { directory, path, section };
+    return serviceCall<FileDiff>('git-workspace-diff', body);
   }
 
   /** 暂存文件，返回操作后的最新工作区状态 */

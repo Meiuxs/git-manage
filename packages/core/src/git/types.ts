@@ -40,6 +40,13 @@ export interface GitCommandOptions {
    * 判为损坏；普通命令保留默认的 trimEnd 行为。
    */
   rawOutput?: boolean;
+  /**
+   * 子进程 stdout/stderr 缓冲上限（字节，默认 10 MB）
+   *
+   * 仅用于输出可能超过默认上限的只读全量扫描（如大仓库提交图）；超限时
+   * gitExec 会返回带明确提示的非零结果，不会静默当作空输出。
+   */
+  maxBuffer?: number;
 }
 
 /**

@@ -532,6 +532,18 @@ describe('提交历史', () => {
     expect(blankArrayLog).toHaveLength(4);
   });
 
+  it('getCommitDetail 用 show -s 取元信息，不重复输出/统计 --stat', async () => {
+    clearGitCommandLogs();
+    const head = (await git(['rev-parse', 'HEAD'], repoDir)).trim();
+    const detail = await getCommitDetail(repoDir, head);
+    expect(detail?.diffs).toBeTruthy();
+    const commands = getGitCommandLogs().map((entry) => entry.command);
+    const showCommands = commands.filter((cmd) => cmd.startsWith('git show'));
+    expect(showCommands).toHaveLength(1);
+    expect(showCommands[0]).toContain('-s');
+    expect(commands.some((cmd) => cmd.includes('--stat'))).toBe(false);
+  });
+
   it('getCommitDetail 应返回提交详情与差异', async () => {
     const mainTip = await hashOf('main', repoDir);
     const parent = await hashOf('main~1', repoDir);
@@ -734,10 +746,10 @@ describe('差异比较', () => {
     const logCommands = getGitCommandLogs()
       .map((entry) => entry.command)
       .filter((cmd) => cmd.startsWith('git log'));
-    // 只有「全部作者索引」与「一次 --branches --remotes 图扫描」两条 log
-    expect(logCommands.length).toBeLessThanOrEqual(2);
+    // 单次 --all 图扫描完成作者索引与分支判定，不再按分支 / 旧/新引用集合多次 spawn
+    expect(logCommands.length).toBe(1);
     expect(logCommands.some((cmd) => cmd.includes(' --not '))).toBe(false);
-    expect(logCommands.some((cmd) => cmd.includes('--branches') && cmd.includes('--remotes'))).toBe(true);
+    expect(logCommands[0]).toContain(' --all ');
   });
 
   it('findMyBranches 在没有独有提交的分支上不应包含该分支', async () => {

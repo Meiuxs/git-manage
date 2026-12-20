@@ -13,7 +13,6 @@
 import { existsSync } from 'node:fs';
 import { gitExec, gitExecStrict } from './executor.js';
 import { resolveCurrentBranch } from './current-branch.js';
-import { getBranchUpstream } from './branches.js';
 import { getOperationState } from './conflict.js';
 import { listWorktrees } from './worktree.js';
 import { assertSafeRevision } from './file-ops.js';
@@ -455,11 +454,152 @@ interface TargetState {
   earlyResult?: BranchUpdateResultItem;
 }
 
+/** 本地分支的 ref 快照信息 */
+interface LocalHeadInfo {
+  oid: string;
+  upstreamRef: string;
+  upstreamShort: string;
+  upstreamRemote: string;
+}
+
+/** 批量读取的更新策略配置 */
+interface UpdateConfigMap {
+  branchRebase: Map<string, ResolvedUpdateMethod>;
+  pullRebase?: ResolvedUpdateMethod;
+}
+
+/**
+ * 一次 `config --get-regexp` 读取全部 branch.<name>.rebase 与 pull.rebase
+ * @param options Git 命令选项
+ * @returns 配置映射（未知取值按未配置忽略）
+ */
+async function readUpdateConfigMap(options: GitCommandOptions): Promise<UpdateConfigMap> {
+  const result = await gitExec(
+    ['config', '--get-regexp', '^(branch\\..*\\.rebase|pull\\.rebase)$'],
+    options
+  ).catch(() => null);
+  const branchRebase = new Map<string, ResolvedUpdateMethod>();
+  let pullRebase: ResolvedUpdateMethod | undefined;
+  for (const line of (result?.stdout ?? '').split('\n')) {
+    const space = line.indexOf(' ');
+    if (space <= 0) continue;
+    const key = line.slice(0, space);
+    const value = line.slice(space + 1).trim().toLowerCase();
+    let method: ResolvedUpdateMethod | undefined;
+    if (REBASE_CONFIG_VALUES.has(value)) method = 'rebase';
+    else if (MERGE_CONFIG_VALUES.has(value)) method = 'merge';
+    if (!method) continue;
+    if (key.toLowerCase() === 'pull.rebase') {
+      pullRebase = method;
+      continue;
+    }
+    if (key.startsWith('branch.') && key.endsWith('.rebase')) {
+      // 分支名可能包含点，只能剥离固定前后缀
+      branchRebase.set(key.slice('branch.'.length, key.length - '.rebase'.length), method);
+    }
+  }
+  return { branchRebase, pullRebase };
+}
+
+/**
+ * 按已读取的配置解析更新策略（优先级与 resolveBranchUpdateMethod 一致）
+ * @param branch 分支名
+ * @param mode 显式模式
+ * @param config 批量配置映射
+ * @returns 更新方式
+ */
+function resolveMethodFromConfig(
+  branch: string,
+  mode: UpdateMode,
+  config: UpdateConfigMap,
+): ResolvedUpdateMethod {
+  if (mode === 'merge' || mode === 'rebase') return mode;
+  return config.branchRebase.get(branch) ?? config.pullRebase ?? 'merge';
+}
+
+/**
+ * 一次 for-each-ref 读取全部本地分支 tip、上游引用与上游简称
+ * @param options Git 命令选项
+ * @returns 分支名 → 引用信息
+ */
+async function readLocalHeads(options: GitCommandOptions): Promise<Map<string, LocalHeadInfo>> {
+  const result = await gitExecStrict(
+    [
+      'for-each-ref',
+      '--format=%(refname:short)%09%(objectname)%09%(upstream)%09%(upstream:short)%09%(upstream:remotename)',
+      'refs/heads',
+    ],
+    options,
+  );
+  const heads = new Map<string, LocalHeadInfo>();
+  for (const line of result.stdout.split('\n')) {
+    if (!line.trim()) continue;
+    const parts = line.split('\t');
+    const name = parts[0] ?? '';
+    if (!name) continue;
+    heads.set(name, {
+      oid: parts[1] ?? '',
+      upstreamRef: (parts[2] ?? '').trim(),
+      upstreamShort: (parts[3] ?? '').trim(),
+      upstreamRemote: (parts[4] ?? '').trim(),
+    });
+  }
+  return heads;
+}
+
+/**
+ * 把 upstream 简称与远程名解析为 remote/branch（与 getBranchUpstream 规则一致）
+ * @param upstreamShort 上游简称（remote/branch）
+ * @param remoteName 上游所属远程名
+ * @returns 上游 {remote, branch}；未配置或无法解析返回 null
+ */
+function parseUpstreamInfo(
+  upstreamShort: string,
+  remoteName: string,
+): { remote: string; branch: string } | null {
+  if (!upstreamShort) return null;
+  const remote = remoteName.trim();
+  if (remote) {
+    const prefix = `${remote}/`;
+    if (upstreamShort.startsWith(prefix) && upstreamShort.length > prefix.length) {
+      return { remote, branch: upstreamShort.slice(prefix.length) };
+    }
+  }
+  const sepIndex = upstreamShort.indexOf('/');
+  if (sepIndex <= 0 || sepIndex === upstreamShort.length - 1) return null;
+  return { remote: upstreamShort.slice(0, sepIndex), branch: upstreamShort.slice(sepIndex + 1) };
+}
+
+/**
+ * 一次 for-each-ref 读取全部本地与远程引用的 objectname
+ * @param options Git 命令选项
+ * @returns 完整引用名 → 提交哈希
+ */
+async function readRefOids(options: GitCommandOptions): Promise<Map<string, string>> {
+  const result = await gitExec(
+    ['for-each-ref', '--format=%(refname)%09%(objectname)', 'refs/heads', 'refs/remotes'],
+    options,
+  );
+  const map = new Map<string, string>();
+  if (result.exitCode !== 0) return map;
+  for (const line of result.stdout.split('\n')) {
+    const tab = line.indexOf('\t');
+    if (tab <= 0) continue;
+    const ref = line.slice(0, tab);
+    const oid = line.slice(tab + 1).trim();
+    if (ref && oid) map.set(ref, oid);
+  }
+  return map;
+}
+
 /**
  * 更新一个或多个本地分支
  *
  * 单个分支失败不会中断其它分支，结果按输入顺序返回；当前分支最后处理，
  * 避免当前工作区进入冲突状态后影响后续其它分支更新。
+ *
+ * 性能口径：只读阶段全部批量化——一次 for-each-ref 读分支/上游、一次 config --get-regexp
+ * 读策略、fetch 后一次 for-each-ref 解析上游 oid；写阶段（fetch/merge/rebase/update-ref）保持顺序。
  *
  * @param branches 本地分支名列表
  * @param options 更新选项（cwd/mode/timeout 等）
@@ -479,20 +619,22 @@ export async function updateBranches(
     return { results: [] };
   }
 
-  // 读取一次本地分支全集 + 当前分支 + worktree 列表
-  let localNames = new Set<string>();
+  // 只读准备并行：本地分支全集 + 当前分支 + worktree 列表 + 更新策略配置
+  let localHeads: Map<string, LocalHeadInfo>;
   let currentBranch = 'HEAD';
   let worktrees: Awaited<ReturnType<typeof listWorktrees>> = [];
+  let configMap: UpdateConfigMap = { branchRebase: new Map() };
   try {
-    const localResult = await gitExecStrict(
-      ['for-each-ref', '--format=%(refname:short)', 'refs/heads'],
-      gitOptions,
-    );
-    localNames = new Set(
-      localResult.stdout.split('\n').map((line) => line.trim()).filter(Boolean),
-    );
-    currentBranch = await resolveCurrentBranch(gitOptions);
-    worktrees = await listWorktrees(gitOptions).catch(() => []);
+    const [heads, current, worktreeList, config] = await Promise.all([
+      readLocalHeads(gitOptions),
+      resolveCurrentBranch(gitOptions),
+      listWorktrees(gitOptions).catch(() => []),
+      readUpdateConfigMap(gitOptions),
+    ]);
+    localHeads = heads;
+    currentBranch = current;
+    worktrees = worktreeList;
+    configMap = config;
   } catch (error) {
     const message = errorMessage(error);
     return {
@@ -526,14 +668,10 @@ export async function updateBranches(
     return { location: 'ref' };
   };
 
-  // 第一阶段：校验分支、解析上游与策略（不执行任何写操作）
+  // 第一阶段：校验分支、解析上游与策略（全部来自批量读取结果，不再逐分支 spawn）
   const states: TargetState[] = [];
   for (const branch of uniqueBranches) {
-    const resolved = await resolveBranchUpdateMethod(branch, gitOptions, mode).catch(() => ({
-      method: mode === 'rebase' ? 'rebase' as const : 'merge' as const,
-      source: 'default' as const,
-    }));
-    const method = resolved.method;
+    const method = resolveMethodFromConfig(branch, mode, configMap);
     const located = locate(branch);
 
     const makeEarlyFailure = (
@@ -553,26 +691,19 @@ export async function updateBranches(
       },
     });
 
-    if (!localNames.has(branch)) {
+    const head = localHeads.get(branch);
+    if (!head) {
       states.push(makeEarlyFailure('no-branch'));
       continue;
     }
 
-    let upstreamInfo: Awaited<ReturnType<typeof getBranchUpstream>>;
-    try {
-      upstreamInfo = await getBranchUpstream(branch, gitOptions);
-    } catch (error) {
-      // 上游配置指向的远程引用不存在（已被删除/尚未 fetch）时按上游缺失处理
-      states.push(makeEarlyFailure('upstream-missing', { message: errorMessage(error) }));
-      continue;
-    }
+    const upstreamInfo = parseUpstreamInfo(head.upstreamShort, head.upstreamRemote);
     if (!upstreamInfo) {
       states.push(makeEarlyFailure('no-upstream'));
       continue;
     }
 
-    const branchOid = await revParseOid(`refs/heads/${branch}`, gitOptions).catch(() => null);
-    if (!branchOid) {
+    if (!head.oid) {
       states.push(makeEarlyFailure('no-branch'));
       continue;
     }
@@ -582,7 +713,8 @@ export async function updateBranches(
       method,
       ...located,
       remote: upstreamInfo.remote,
-      branchOid,
+      branchOid: head.oid,
+      upstreamRef: head.upstreamRef || undefined,
     });
   }
 
@@ -611,10 +743,10 @@ export async function updateBranches(
     }
   }
 
-  // 第三阶段：解析 fetch 后的完整上游引用，准备执行更新
+  // 第三阶段：fetch 后批量解析上游 ref 对应的对象哈希
+  const upstreamCandidates: TargetState[] = [];
   for (const state of states) {
     if (state.earlyResult) continue;
-
     if (state.remote && fetchErrors.has(state.remote)) {
       state.earlyResult = {
         branch: state.branch,
@@ -627,14 +759,14 @@ export async function updateBranches(
       };
       continue;
     }
+    upstreamCandidates.push(state);
+  }
 
-    try {
-      const symbolic = await gitExec(
-        ['rev-parse', '--symbolic-full-name', `${state.branch}@{upstream}`],
-        gitOptions,
-      );
-      const upstreamRef = symbolic.exitCode === 0 ? symbolic.stdout.trim() : '';
-      const upstreamOid = upstreamRef ? await revParseOid(upstreamRef, gitOptions) : null;
+  if (upstreamCandidates.length > 0) {
+    const refOids = await readRefOids(gitOptions);
+    for (const state of upstreamCandidates) {
+      const upstreamRef = state.upstreamRef ?? '';
+      const upstreamOid = upstreamRef ? refOids.get(upstreamRef) : undefined;
       if (!upstreamRef || !upstreamOid) {
         state.earlyResult = {
           branch: state.branch,
@@ -648,16 +780,6 @@ export async function updateBranches(
       }
       state.upstreamRef = upstreamRef;
       state.upstreamOid = upstreamOid;
-    } catch (error) {
-      state.earlyResult = {
-        branch: state.branch,
-        status: 'failed',
-        location: state.location,
-        ...(state.worktreePath ? { worktreePath: state.worktreePath } : {}),
-        method: state.method,
-        reason: 'failed',
-        message: errorMessage(error),
-      };
     }
   }
 

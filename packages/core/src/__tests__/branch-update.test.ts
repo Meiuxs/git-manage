@@ -421,6 +421,26 @@ describe('updateBranches 批量与错误处理', () => {
     });
   });
 
+  it('只读阶段批量化：for-each-ref 与 config 不随分支数增长', async () => {
+    const branches = ['main'];
+    for (let i = 0; i < 6; i += 1) {
+      const name = `topic-${i}`;
+      await git(['branch', name], repoDir);
+      await git(['push', '-q', '-u', 'origin', name], repoDir);
+      branches.push(name);
+    }
+    await pushFromOther('b.txt', 'remote\n', 'remote change');
+
+    clearGitCommandLogs();
+    const report = await updateBranches(branches, { cwd: repoDir });
+    expect(report.results).toHaveLength(branches.length);
+    const commands = getGitCommandLogs().map((entry) => entry.command);
+    const refCommands = commands.filter((cmd) => cmd.startsWith('git for-each-ref'));
+    expect(refCommands.length).toBeLessThanOrEqual(2);
+    const configRegexp = commands.filter((cmd) => cmd.startsWith('git config') && cmd.includes('--get-regexp'));
+    expect(configRegexp).toHaveLength(1);
+  });
+
   it('同一 remote 只 fetch 一次，且不依赖 git 2.22+ / 新命令', async () => {
     await git(['checkout', '-q', '-b', 'topic'], repoDir);
     await git(['push', '-q', '-u', 'origin', 'topic'], repoDir);

@@ -436,24 +436,38 @@ describe('提交加载乱序响应（请求序号）', () => {
   it('loadCommitDetail 慢请求晚到时不得覆盖后选中提交的详情', async () => {
     const { main, state } = await setup();
     const slowDetail = deferred<unknown>();
-    const slowDiffs = deferred<unknown[]>();
     serviceMock.getCommitDetail.mockImplementation((_dir: string, hash: string) =>
-      hash === 'A' ? slowDetail.promise : Promise.resolve({ hash: 'B', message: 'B' }));
-    serviceMock.getCommitDiffs.mockImplementation((_dir: string, hash: string) =>
-      hash === 'A' ? slowDiffs.promise : Promise.resolve([{ path: 'b.txt' }]));
+      hash === 'A'
+        ? slowDetail.promise
+        : Promise.resolve({ hash: 'B', message: 'B', diffs: [{ path: 'b.txt' }] }));
+    // diffs 随详情返回，不再单独请求 commit-diffs
+    serviceMock.getCommitDiffs.mockResolvedValue([]);
 
     const first = main.loadCommitDetail('A');
     const second = main.loadCommitDetail('B');
     await second;
-    expect(state.getState().commitDetail).toEqual({ hash: 'B', message: 'B' });
+    expect(state.getState().commitDetail).toEqual({ hash: 'B', message: 'B', diffs: [{ path: 'b.txt' }] });
 
     // A 的响应晚到：应被序号丢弃
-    slowDetail.resolve({ hash: 'A', message: 'A' });
+    slowDetail.resolve({ hash: 'A', message: 'A', diffs: [{ path: 'a.txt' }] });
     await new Promise((r) => setTimeout(r, 0));
-    slowDiffs.resolve([{ path: 'a.txt' }]);
     await first;
-    expect(state.getState().commitDetail).toEqual({ hash: 'B', message: 'B' });
+    expect(state.getState().commitDetail).toEqual({ hash: 'B', message: 'B', diffs: [{ path: 'b.txt' }] });
     expect(state.getState().diffs).toEqual([{ path: 'b.txt' }]);
+    expect(serviceMock.getCommitDiffs).not.toHaveBeenCalled();
+  });
+
+  it('重复开启「只看我的分支」时复用同项目缓存，不重复扫描', async () => {
+    const { main, state } = await setup();
+    serviceMock.getMyBranches.mockResolvedValue(['dev']);
+    await main.toggleMyBranches();
+    expect(state.getState().showOnlyMyBranches).toBe(true);
+    expect(state.getState().myBranches.has('dev')).toBe(true);
+    await main.toggleMyBranches();
+    expect(state.getState().showOnlyMyBranches).toBe(false);
+    await main.toggleMyBranches();
+    expect(state.getState().showOnlyMyBranches).toBe(true);
+    expect(serviceMock.getMyBranches).toHaveBeenCalledTimes(1);
   });
 
   it('loadCommitsForBranch 慢请求晚到时不得覆盖后选分支的提交列表', async () => {

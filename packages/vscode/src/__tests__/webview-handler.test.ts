@@ -63,7 +63,7 @@ describe('handleRequest', () => {
 
     await handleRequest('getCommitLog', { branch: 'dev', limit: 50 }, ROOT, store);
 
-    expect(core.getCommitLog).toHaveBeenCalledWith(ROOT, 50, 'dev', undefined);
+    expect(core.getCommitLog).toHaveBeenCalledWith(ROOT, 50, 'dev', undefined, 0);
   });
 
   it('未指定数量上限时应使用默认值 200', async () => {
@@ -72,8 +72,8 @@ describe('handleRequest', () => {
 
     await handleRequest('getCommitLog', {}, ROOT, store);
 
-    // 未指定时传 0，core 视为不限制
-    expect(core.getCommitLog).toHaveBeenCalledWith(ROOT, 0, undefined, undefined);
+    // 未指定时使用默认 200，避免一次拉取全量历史
+    expect(core.getCommitLog).toHaveBeenCalledWith(ROOT, 200, undefined, undefined, 0);
   });
 
   it('创建分支默认检出，显式传 false 时只创建', async () => {
@@ -158,7 +158,7 @@ describe('handleRequest', () => {
 
     await handleRequest('getCommitLog', { paths: ['src/a.ts', 'src/b.ts'] }, ROOT, store);
 
-    expect(core.getCommitLog).toHaveBeenCalledWith(ROOT, 0, undefined, ['src/a.ts', 'src/b.ts']);
+    expect(core.getCommitLog).toHaveBeenCalledWith(ROOT, 200, undefined, ['src/a.ts', 'src/b.ts'], 0);
   });
 });
 
@@ -185,7 +185,23 @@ describe('handleRequest 参数类型校验', () => {
     // 合法参数仍透传
     core.getCommitLog.mockResolvedValue([]);
     await handleRequest('getCommitLog', { limit: 10, branch: 'main', paths: ['a.txt'] }, ROOT, store);
-    expect(core.getCommitLog).toHaveBeenCalledWith(ROOT, 10, 'main', ['a.txt']);
+    expect(core.getCommitLog).toHaveBeenCalledWith(ROOT, 10, 'main', ['a.txt'], 0);
+  });
+
+  it('getCommitLog 透传 skip 并拒绝超过安全上限的 limit', async () => {
+    const { handleRequest } = await import('../webview/handler');
+    core.getCommitLog.mockResolvedValue([]);
+    await handleRequest('getCommitLog', { limit: 101, skip: 100 }, ROOT, store);
+    expect(core.getCommitLog).toHaveBeenCalledWith(ROOT, 101, undefined, undefined, 100);
+
+    core.getCommitLog.mockClear();
+    await expect(
+      handleRequest('getCommitLog', { limit: 5001 }, ROOT, store),
+    ).rejects.toThrow(/上限/);
+    await expect(
+      handleRequest('getCommitLog', { skip: -1 } as never, ROOT, store),
+    ).rejects.toThrow(/参数类型错误/);
+    expect(core.getCommitLog).not.toHaveBeenCalled();
   });
 
   it('saveFavorites 拒绝非字符串数组', async () => {

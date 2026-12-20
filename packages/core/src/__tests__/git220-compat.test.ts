@@ -173,7 +173,6 @@ describe('Git 2.20 静态兼容扫描', () => {
     { name: 'init --initial-branch', since: '2.28', pattern: /--initial-branch/g },
     { name: 'log --remerge-diff', since: '2.30', pattern: /--remerge-diff/g },
     { name: 'log --since-as-filter', since: '2.26', pattern: /--since-as-filter/g },
-    { name: 'status --porcelain=v2', since: '2.11', pattern: /--porcelain=v2/g },
   ];
 
   const collect = (): Array<{ file: string; source: string }> => {

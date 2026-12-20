@@ -304,21 +304,33 @@ async function findStagedRenameSource(
 /**
  * 获取单个文件的已暂存差异（索引 vs HEAD）
  *
- * 重命名文件只给新路径时 git 无法关联旧路径（会当成新增），
- * 因此命中「新增」时再从实时 status 找回旧路径重取一次。
+ * 重命名文件只给新路径时 git 无法关联旧路径（会当成新增）。
+ * 优先复用调用方传入的 `oldPathHint`（来自工作区状态快照），避免再跑一次全量 status；
+ * 未提供时（兼容旧调用）再从实时 status 找回旧路径重取一次。
  *
  * @param path - 文件路径
  * @param options - Git 命令选项
+ * @param oldPathHint - 可选：已暂存重命名/复制的旧路径
  * @returns 文件差异
  */
-export async function getStagedFileDiff(path: string, options: GitCommandOptions): Promise<FileDiff> {
+export async function getStagedFileDiff(
+  path: string,
+  options: GitCommandOptions,
+  oldPathHint?: string
+): Promise<FileDiff> {
   assertRepoRelativePath(path);
   const result = await gitExec(['diff', '--cached', '--', path], { ...options, rawOutput: true });
   const diff = parseFilePatch(path, result.stdout);
   if (diff.status !== 'added') return diff;
-  const oldPath = await findStagedRenameSource(path, options);
+  let oldPath: string | undefined;
+  if (oldPathHint) {
+    assertRepoRelativePath(oldPathHint);
+    oldPath = oldPathHint;
+  } else {
+    oldPath = await findStagedRenameSource(path, options);
+  }
   if (!oldPath) return diff;
-  // 旧路径来自 git status 输出（放在 `--` 之后），合法文件名可能以 `-` 开头，不再做相对路径校验
+  // 旧路径来自 status 输出（放在 `--` 之后），合法文件名可能以 `-` 开头，不再做相对路径校验
   const renameResult = await gitExec(['diff', '--cached', '--', oldPath, path], { ...options, rawOutput: true });
   return parseFilePatch(path, renameResult.stdout);
 }

@@ -31,8 +31,12 @@ import { hideWorkspaceContextMenu, showWorkspaceContextMenu } from './workspace-
 import { bindResizer } from './resizer';
 import { getStatusLabel } from './file-status';
 
-/** 轮询间隔 */
+/** 轮询基础间隔 */
 const POLL_INTERVAL_MS = 3000;
+/** 状态无变化时轮询退避的上限（3s → 6s → 12s → 24s → 30s） */
+const POLL_MAX_INTERVAL_MS = 30000;
+/** 首屏探测结果复用窗口：setActive 紧跟 refreshNow 时不再重复请求状态 */
+const RECENT_STATUS_REUSE_MS = 1000;
 /** 连续失败多少次后显示刷新失败条 */
 const REFRESH_FAILURE_THRESHOLD = 3;
 /** 窗口 focus 后的刷新去抖 */
@@ -118,6 +122,26 @@ function sameDiffContent(a: FileDiff, b: FileDiff): boolean {
 }
 
 /**
+ * 计算状态快照指纹：字段等价则视为工作区没有变化（用于轮询退避）
+ * @param status 工作区状态
+ * @returns 稳定字符串指纹
+ */
+function statusSignature(status: WorkspaceStatus): string {
+  return JSON.stringify([
+    status.currentBranch,
+    status.hasCommits,
+    status.operation ?? null,
+    status.upstream,
+    status.remotes,
+    status.ahead,
+    status.behind,
+    status.staged,
+    status.unstaged,
+    status.conflicted,
+  ]);
+}
+
+/**
  * 创建工作区视图
  * @param center 中栏容器
  * @param preview 右栏预览容器
@@ -141,6 +165,14 @@ export function createWorkspaceView(
   let failureCount = 0;
   let pollTimer: number | null = null;
   let focusTimer: number | null = null;
+  /** 无变化时轮询退避的当前间隔 */
+  let pollDelay = POLL_INTERVAL_MS;
+  /** 最近一次成功刷新状态的时间，用于复用首屏探测结果 */
+  let lastStatusAt = 0;
+  /** 上次状态快照指纹，用于判断工作区是否发生变化 */
+  let lastStatusSignature = '';
+  /** 窗口聚焦状态：失焦时暂停自动轮询 */
+  let windowFocused = true;
   /** 上一次通知给外层的干净状态（初始为非干净，避免构造期回调外层尚未初始化的 setView） */
   let lastClean = false;
   /** 未暂存分区占列表区域高度的比例（拖动分隔条时更新，会话内保持） */
@@ -383,19 +415,28 @@ export function createWorkspaceView(
       const section: WorkspaceDiffSection = selection.section === 'staged'
         ? 'staged'
         : (entry?.status === 'untracked' || entry?.status === 'conflicted') ? 'untracked' : 'unstaged';
-      const fetched = await options.service.getWorkspaceDiff(options.directory, selection.path, section);
+      // 重命名条目把 oldPath 一起带给 service，避免 staged 侧再跑全量 status 反查来源
+      const fetched = entry?.oldPath
+        ? await options.service.getWorkspaceDiff(options.directory, selection.path, section, entry.oldPath)
+        : await options.service.getWorkspaceDiff(options.directory, selection.path, section);
       if (disposed || seq !== diffSeq) return;
       const workspaceNow = getState().workspace;
       const statusNow = workspaceNow.status;
       const previousDiff = workspaceNow.diff;
       const diff = previousDiff && sameDiffContent(previousDiff, fetched) ? previousDiff : fetched;
+      // 未跟踪/冲突文件没有 numstat；大改动集（超过 core 阈值）条目也会缺省 additions/deletions，
+      // 打开差异后按条目所在分区回填，列表与合计不再显示未知
+      const statsUnknown = entry !== null && (
+        entry.additions === undefined || entry.deletions === undefined
+      );
       const needsStatsBackfill = Boolean(
-        statusNow && (entry?.status === 'untracked' || entry?.status === 'conflicted'),
+        statusNow && (entry?.status === 'untracked' || entry?.status === 'conflicted' || statsUnknown),
       );
       if (silent && diff === previousDiff && !needsStatsBackfill) return;
-      // 未跟踪/冲突文件首次打开差异后回填行数统计，列表与合计不再显示未知
       if (statusNow && needsStatsBackfill) {
-        const target = statusNow.unstaged.find(item => item.path === selection.path);
+        const sectionKey: WorkspaceSection = selection.section;
+        const targetList = statusNow[sectionKey];
+        const target = targetList.find(item => item.path === selection.path);
         const statsChanged = !target
           || target.additions !== diff.additions
           || target.deletions !== diff.deletions;
@@ -403,7 +444,7 @@ export function createWorkspaceView(
           patchWorkspace({
             status: {
               ...statusNow,
-              unstaged: statusNow.unstaged.map(item => item.path === selection.path
+              [sectionKey]: targetList.map(item => item.path === selection.path
                 ? { ...item, additions: diff.additions, deletions: diff.deletions }
                 : item),
             },
@@ -440,28 +481,37 @@ export function createWorkspaceView(
   };
 
   /**
-   * 把上一轮已回填的未跟踪/冲突文件统计合并进新状态
-   * 轮询每次拿到的这类条目都没有 numstat，直接替换会让已打开文件的统计闪回未知
+   * 把上一轮已回填的统计合并进新状态
+   * 轮询每次拿到的未跟踪/冲突文件与大改动集条目都没有 numstat，
+   * 直接替换会让已打开文件的统计闪回未知
    */
   const mergeKnownStats = (incoming: WorkspaceStatus, previous: WorkspaceStatus | null): WorkspaceStatus => {
     if (!previous) return incoming;
-    const known = new Map<string, { additions: number; deletions: number }>();
-    for (const entry of previous.unstaged) {
-      if (entry.additions !== undefined && entry.deletions !== undefined) {
-        known.set(entry.path, { additions: entry.additions, deletions: entry.deletions });
+    const mergeList = (
+      incomingList: WorkspaceFileEntry[],
+      previousList: WorkspaceFileEntry[],
+    ): { list: WorkspaceFileEntry[]; changed: boolean } => {
+      const known = new Map<string, { additions: number; deletions: number }>();
+      for (const entry of previousList) {
+        if (entry.additions !== undefined && entry.deletions !== undefined) {
+          known.set(entry.path, { additions: entry.additions, deletions: entry.deletions });
+        }
       }
-    }
-    if (known.size === 0) return incoming;
-    let changed = false;
-    const unstaged = incoming.unstaged.map((entry) => {
-      if (entry.additions !== undefined) return entry;
-      if (entry.status !== 'untracked' && entry.status !== 'conflicted') return entry;
-      const cached = known.get(entry.path);
-      if (!cached) return entry;
-      changed = true;
-      return { ...entry, additions: cached.additions, deletions: cached.deletions };
-    });
-    return changed ? { ...incoming, unstaged } : incoming;
+      if (known.size === 0) return { list: incomingList, changed: false };
+      let changed = false;
+      const list = incomingList.map((entry) => {
+        if (entry.additions !== undefined && entry.deletions !== undefined) return entry;
+        const cached = known.get(entry.path);
+        if (!cached) return entry;
+        changed = true;
+        return { ...entry, additions: cached.additions, deletions: cached.deletions };
+      });
+      return { list, changed };
+    };
+    const unstaged = mergeList(incoming.unstaged, previous.unstaged);
+    const staged = mergeList(incoming.staged, previous.staged);
+    if (!unstaged.changed && !staged.changed) return incoming;
+    return { ...incoming, unstaged: unstaged.list, staged: staged.list };
   };
 
   /** 应用新状态并尽量保持选中 */
@@ -525,6 +575,15 @@ export function createWorkspaceView(
     }
     if (disposed || seq !== statusSeq) return null;
     failureCount = 0;
+    // 无变化时指数退避（上限 30s），有变化立即恢复 3s 基础节奏
+    const signature = statusSignature(status);
+    if (signature === lastStatusSignature) {
+      pollDelay = Math.min(pollDelay * 2, POLL_MAX_INTERVAL_MS);
+    } else {
+      lastStatusSignature = signature;
+      pollDelay = POLL_INTERVAL_MS;
+    }
+    lastStatusAt = Date.now();
     applyStatus(status);
     return status;
   };
@@ -865,34 +924,61 @@ export function createWorkspaceView(
     }
   };
 
+  /** 安排下一次轮询（递归 setTimeout，便于按状态变化动态退避） */
+  const schedulePoll = (delay: number): void => {
+    if (!active || disposed) return;
+    pollTimer = window.setTimeout(() => {
+      pollTimer = null;
+      if (!active || disposed) return;
+      // 标签页隐藏、窗口失焦或操作进行中：跳过本次请求，按当前节奏继续等待
+      if (busy || document.visibilityState !== 'visible' || !windowFocused) {
+        schedulePoll(pollDelay);
+        return;
+      }
+      void refreshNow().finally(() => {
+        if (active && !disposed) schedulePoll(pollDelay);
+      });
+    }, delay);
+  };
+
   /** 开始轮询 */
   const startPolling = (): void => {
     stopPolling();
-    pollTimer = window.setInterval(() => {
-      if (!active || busy || document.visibilityState !== 'visible') return;
-      void refreshNow();
-    }, POLL_INTERVAL_MS);
+    schedulePoll(pollDelay);
   };
 
   /** 停止轮询 */
   const stopPolling = (): void => {
     if (pollTimer !== null) {
-      window.clearInterval(pollTimer);
+      window.clearTimeout(pollTimer);
       pollTimer = null;
     }
   };
 
+  const onBlur = (): void => {
+    windowFocused = false;
+  };
+
   const onFocus = (): void => {
+    windowFocused = true;
     if (!active || busy) return;
     if (focusTimer !== null) window.clearTimeout(focusTimer);
     focusTimer = window.setTimeout(() => {
       focusTimer = null;
-      if (active) void refreshNow();
+      if (!active) return;
+      pollDelay = POLL_INTERVAL_MS;
+      void refreshNow();
+      // 退避期间（最长 30s）回到窗口时立即恢复轮询节奏
+      startPolling();
     }, FOCUS_DEBOUNCE_MS);
   };
 
   const onVisibilityChange = (): void => {
-    if (active && !busy && document.visibilityState === 'visible') void refreshNow();
+    if (active && !busy && document.visibilityState === 'visible') {
+      pollDelay = POLL_INTERVAL_MS;
+      void refreshNow();
+      startPolling();
+    }
   };
 
   /** 其他组件（如分支签出）完成操作后请求刷新工作区 */
@@ -901,6 +987,7 @@ export function createWorkspaceView(
   };
 
   window.addEventListener('focus', onFocus);
+  window.addEventListener('blur', onBlur);
   document.addEventListener('visibilitychange', onVisibilityChange);
   window.addEventListener(WORKSPACE_REFRESH_EVENT, onRefreshRequest);
 
@@ -908,7 +995,11 @@ export function createWorkspaceView(
     if (active === value) return;
     active = value;
     if (active) {
-      void refreshNow();
+      // 首屏探测刚刷新过状态：直接复用，避免进入工作区视图时再请求一次
+      const recentlyRefreshed = lastStatusAt > 0
+        && Date.now() - lastStatusAt < RECENT_STATUS_REUSE_MS
+        && getState().workspace.status !== null;
+      if (!recentlyRefreshed) void refreshNow();
       startPolling();
     } else {
       stopPolling();
@@ -926,6 +1017,7 @@ export function createWorkspaceView(
       hideWorkspaceContextMenu();
       stopPolling();
       window.removeEventListener('focus', onFocus);
+      window.removeEventListener('blur', onBlur);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener(WORKSPACE_REFRESH_EVENT, onRefreshRequest);
       if (focusTimer !== null) window.clearTimeout(focusTimer);

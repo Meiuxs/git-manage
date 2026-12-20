@@ -201,6 +201,35 @@ describe('console-panel', () => {
     expect(getCommandLogs).toHaveBeenLastCalledWith('/repo', 1);
   });
 
+  it('空闲轮询指数退避，有新日志后恢复 1s 间隔', async () => {
+    vi.useFakeTimers();
+    const getCommandLogs = vi.fn()
+      .mockResolvedValueOnce([log({ id: 1 })])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([log({ id: 2, command: 'git fetch' })])
+      .mockResolvedValue([]);
+    create({ getCommandLogs });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getCommandLogs).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(getCommandLogs).toHaveBeenCalledTimes(2);
+    // 第 2 次无新增：下一次间隔退避到 2s
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(getCommandLogs).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(getCommandLogs).toHaveBeenCalledTimes(3);
+    // 第 3 次仍无新增：下一次间隔退避到 4s
+    await vi.advanceTimersByTimeAsync(3999);
+    expect(getCommandLogs).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(getCommandLogs).toHaveBeenCalledTimes(4);
+    // 有新日志：恢复 1s 间隔
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(getCommandLogs).toHaveBeenCalledTimes(5);
+  });
+
   it('停留在最新命令时跟随新日志，查看历史命令时不打断', async () => {
     vi.useFakeTimers();
     const getCommandLogs = vi.fn()

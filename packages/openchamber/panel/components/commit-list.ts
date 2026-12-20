@@ -1121,21 +1121,30 @@ export function createCommitListPanel(
       return;
     }
 
-    // 收集所有分支引用映射
-    // 分支数据的 commit 是短哈希，提交为完整哈希：按前缀索引，避免永远匹配不上
-    const branchMap = new Map<string, string[]>();
+    // 收集所有分支引用映射：分支数据的 commit 是短哈希，提交为完整哈希。
+    // 按短哈希长度分桶，每个提交只做 O(不同短哈希长度数) 次 O(1) 查找，避免 O(commits × branches)
+    const bucketsByLength = new Map<number, Map<string, string[]>>();
     for (const branch of state.branches) {
       if (!branch.commit) continue;
-      const existing = branchMap.get(branch.commit) ?? [];
+      const length = branch.commit.length;
+      let bucket = bucketsByLength.get(length);
+      if (!bucket) {
+        bucket = new Map<string, string[]>();
+        bucketsByLength.set(length, bucket);
+      }
+      const existing = bucket.get(branch.commit) ?? [];
       existing.push(branch.name);
-      branchMap.set(branch.commit, existing);
+      bucket.set(branch.commit, existing);
     }
+    const bucketEntries = [...bucketsByLength.entries()];
 
     for (const commit of commits) {
-      // 短哈希可能为 7 位，用前缀比对（提交完整哈希以分支短哈希开头）
+      // 短哈希可能为 7 位或其它长度：按长度截取提交哈希前缀直接查桶
       const branches: string[] = [];
-      for (const [shortHash, names] of branchMap) {
-        if (commit.hash.startsWith(shortHash)) branches.push(...names);
+      for (const [length, bucket] of bucketEntries) {
+        if (commit.hash.length < length) continue;
+        const names = bucket.get(commit.hash.slice(0, length));
+        if (names) branches.push(...names);
       }
       const item = createCommitItem(commit, branches, badgeHandles);
       listContainer.appendChild(item);

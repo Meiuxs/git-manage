@@ -93,6 +93,8 @@ let clearingBranchFilter = false;
 let commitListSeq = 0;
 /** 提交详情请求序号：快速切换选中提交时丢弃过期响应 */
 let commitDetailSeq = 0;
+/** 「我的分支」结果缓存对应的目录：同一项目重复切换筛选时复用，切换项目时清空 */
+let myBranchesLoadedFor: string | null = null;
 
 function getDir(): string {
   if (!directory) throw new Error("目录未初始化");
@@ -1184,7 +1186,8 @@ async function loadCommitDetail(hash: string): Promise<void> {
   try {
     const directory = getDir();
     const detail = await service.getCommitDetail(directory, hash);
-    const diffs = await service.getCommitDiffs(directory, hash);
+    // core 的 git-commit-detail 已带回 diffs，复用同一响应，不再重复计算一次提交差异
+    const diffs = detail?.diffs ?? [];
     // 快速连点不同提交：旧请求的响应晚到时丢弃，避免覆盖新选中提交的详情
     if (seq !== commitDetailSeq) return;
     setState(s => {
@@ -1220,10 +1223,17 @@ async function toggleMyBranches(): Promise<void> {
     return;
   }
 
+  const currentDir = getDir();
+  // 同一项目已查询过「我的分支」：直接复用缓存，避免每次开启重复扫描提交图
+  if (myBranchesLoadedFor === currentDir) {
+    setState(s => { s.showOnlyMyBranches = true; });
+    return;
+  }
   // 开启：先标记开启（空集合会短暂把所有分支过滤掉），再异步填充
   setState(s => { s.showOnlyMyBranches = true; });
   try {
-    const mine = await service.getMyBranches(getDir());
+    const mine = await service.getMyBranches(currentDir);
+    myBranchesLoadedFor = currentDir;
     console.debug(JSON.stringify({ prefix: '[sidebar]', event: 'my_branches_loaded', count: mine.length, names: mine }));
     setState(s => {
       s.myBranches = new Set(mine);
@@ -1391,6 +1401,7 @@ async function loadData(options: { reset?: boolean } = {}): Promise<void> {
       commitListSeq += 1;
       commitDetailSeq += 1;
       // 切换项目时重置旧状态，避免上一个仓库的提交/过滤条件残留
+      myBranchesLoadedFor = null;
       setState(s => {
         s.branches = [];
         s.allCommits = [];
@@ -1505,4 +1516,4 @@ void init().catch((error) => {
 void service.debugLog('panel-loaded', { ts: new Date().toISOString() });
 
 // 导出内部加载函数供乱序响应单元测试直接驱动
-export { loadCommitDetail, loadCommitsForBranch, clearBranchFilter };
+export { loadCommitDetail, loadCommitsForBranch, clearBranchFilter, toggleMyBranches };

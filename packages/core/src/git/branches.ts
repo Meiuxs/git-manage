@@ -4,40 +4,115 @@ import { listWorktrees } from './worktree.js';
 import { splitNul } from './paths.js';
 import { GitError, type GitCommandOptions, type Branch } from './types.js';
 
+/** 单个本地分支的上游差距（ahead = 未推送，behind = 未拉取） */
+type BranchTrack = {
+  unpushedCount: number;
+  unpulledCount: number;
+};
+
+/** ahead/behind 结果缓存上限（按仓库 + ref 快照指纹命中） */
+const TRACK_CACHE_LIMIT = 4;
+/** 仓库 refs 快照 → 本地分支 ahead/behind 缓存 */
+const trackCache = new Map<string, Map<string, BranchTrack>>();
+
 /**
- * 判断分支简称是否为远程符号引用（如 refs/remotes/origin/HEAD 会显示为裸的 "origin"）
- * 通过远程 HEAD 的简称集合精确判定，避免误伤同名本地分支
- * @param name 分支简称
- * @param headAliases 远程 HEAD 简称集合
- * @returns 是远程符号引用返回 true
+ * 从 base for-each-ref 输出里按制表符切出固定数量字段与剩余文本
+ * @param line 单行输出
+ * @param fixedCount 固定字段数
+ * @returns 固定字段数组（最后一项为剩余文本）；字段不足返回 null
  */
-function isRemoteHeadAlias(name: string, headAliases: Set<string>): boolean {
-  return headAliases.has(name);
+function splitTabFields(line: string, fixedCount: number): string[] | null {
+  const fields: string[] = [];
+  let pos = 0;
+  for (let i = 0; i < fixedCount; i += 1) {
+    const tab = line.indexOf('\t', pos);
+    if (tab < 0) return null;
+    fields.push(line.slice(pos, tab));
+    pos = tab + 1;
+  }
+  fields.push(line.slice(pos));
+  return fields;
+}
+
+/**
+ * 解析 `for-each-ref --format=%(refname:short)%09%(upstream:track,nobracket) refs/heads` 的输出
+ * @param stdout 多行文本（无差距的分支不会写入，按 0 处理）
+ * @returns 本地分支名 → ahead/behind 数量
+ */
+function parseBranchTracks(stdout: string): Map<string, BranchTrack> {
+  const tracks = new Map<string, BranchTrack>();
+  for (const line of stdout.split('\n')) {
+    if (!line) continue;
+    const tab = line.indexOf('\t');
+    if (tab <= 0) continue;
+    const name = line.slice(0, tab);
+    const track = line.slice(tab + 1);
+    const ahead = /ahead (\d+)/.exec(track);
+    const behind = /behind (\d+)/.exec(track);
+    const unpushedCount = ahead ? Number(ahead[1]) : 0;
+    const unpulledCount = behind ? Number(behind[1]) : 0;
+    if (unpushedCount > 0 || unpulledCount > 0) {
+      tracks.set(name, { unpushedCount, unpulledCount });
+    }
+  }
+  return tracks;
+}
+
+/**
+ * 读取本地分支 ahead/behind（带 refs 快照缓存）
+ *
+ * `%(upstream:track)` 需要为每个本地分支计算与上游的领先/落后提交数，
+ * 数百分支时是最贵的分支列表步骤。缓存以完整 ref 列表（含各 ref oid 与上游）为 key：
+ * 任何分支或远程引用变化都会生成新 key 自动失效，未变化时重复刷新不再执行该命令。
+ * @param options Git 命令选项
+ * @param refsFingerprint 来自 base for-each-ref 的完整输出
+ * @returns 本地分支名 → ahead/behind
+ */
+async function readBranchTracks(
+  options: GitCommandOptions,
+  refsFingerprint: string,
+): Promise<Map<string, BranchTrack>> {
+  const cacheKey = `${options.cwd}\u0000${refsFingerprint}`;
+  const cached = trackCache.get(cacheKey);
+  if (cached) return cached;
+  const trackResult = await gitExec(
+    ['for-each-ref', '--format=%(refname:short)%09%(upstream:track,nobracket)', 'refs/heads'],
+    options,
+  ).catch(() => null);
+  const tracks = parseBranchTracks(trackResult?.stdout ?? '');
+  if (trackCache.size >= TRACK_CACHE_LIMIT) {
+    const oldest = trackCache.keys().next().value;
+    if (oldest !== undefined) trackCache.delete(oldest);
+  }
+  trackCache.set(cacheKey, tracks);
+  return tracks;
 }
 
 /**
  * 获取所有分支列表
+ *
+ * 一次 `for-each-ref refs/heads refs/remotes` 同时拿到本地/远程分支、当前提交、
+ * subject 与上游简称（替代 `branch -a` + 两次 `for-each-ref` + 当前分支判定），
+ * 与 `git remote`、`worktree list`、`symbolic-ref` 并行；ahead/behind 单独走带缓存的查询。
  * @param options - Git 命令选项
  * @returns 分支列表
  */
 export async function listBranches(options: GitCommandOptions): Promise<Branch[]> {
-  // 四次查询互不依赖，并行执行：分支列表、当前分支、远程 HEAD 别名、ahead/behind。
-  // ahead/behind 用一次 for-each-ref 取全部本地分支的上游差距，
-  // 不再逐分支 spawn `git rev-list --count`（分支多时首屏会慢上几秒）。
-  const [result, currentBranch, remotesResult, remoteNamesResult, tracks, worktrees] = await Promise.all([
-    gitExecStrict('branch -a --format=%(refname:short)%09%(objectname:short)%09%(subject)', options),
+  const baseFormat = [
+    '%(refname)',
+    '%(refname:short)',
+    '%(objectname:short)',
+    '%(upstream:short)',
+    '%(subject)',
+  ].join('%09');
+  const [baseResult, currentBranch, remotesResult, worktrees] = await Promise.all([
+    gitExecStrict(['for-each-ref', `--format=${baseFormat}`, 'refs/heads', 'refs/remotes'], options),
     getCurrentBranch(options),
-    gitExec(['for-each-ref', '--format=%(refname)%09%(refname:short)', 'refs/remotes'], options).catch(() => null),
     gitExec(['remote'], options).catch(() => null),
-    gitExec(
-      ['for-each-ref', '--format=%(refname:short)%09%(upstream:track,nobracket)%09%(upstream:short)', 'refs/heads'],
-      options,
-    )
-      .then((trackResult) => parseBranchTracks(trackResult.stdout))
-      .catch(() => new Map<string, BranchTrack>()),
     // worktree 列表失败不影响分支列表展示，仅缺少检出位置信息
     listWorktrees(options).catch(() => []),
   ]);
+  const tracks = await readBranchTracks(options, baseResult.stdout);
 
   // 本地分支 → 检出它的 worktree 路径（branch 为 refs/heads/<name>，detached 为 null）
   const worktreeByBranch = new Map<string, string>();
@@ -49,127 +124,71 @@ export async function listBranches(options: GitCommandOptions): Promise<Branch[]
   const branches: Branch[] = [];
   const seen = new Set<string>();
 
-  // 远程名与远程跟踪分支映射：远程名本身可能包含 `/`，不能按第一个 / 切分
-  const remoteNames = (remoteNamesResult?.stdout ?? '')
+  // 远程名本身可能包含 `/`，不能按第一个 / 切分；按名称长度降序做最长前缀匹配
+  const remoteNames = (remotesResult?.stdout ?? '')
     .split('\n')
     .map((name) => name.trim())
     .filter(Boolean)
     .sort((a, b) => b.length - a.length);
-  const remoteByShortName = new Map<string, string>();
-  // 远程 HEAD 简称集合：refs/remotes/origin/HEAD → "origin"（远程名含 / 时同样适用）
-  const headAliases = new Set<string>();
-  for (const line of (remotesResult?.stdout ?? '').split('\n')) {
+
+  for (const line of (baseResult.stdout ?? '').split('\n')) {
     if (!line.trim()) continue;
-    const separator = line.indexOf('\t');
-    if (separator <= 0) continue;
-    const fullRef = line.slice(0, separator).trim();
-    const shortName = line.slice(separator + 1).trim();
-    if (!shortName) continue;
-    if (fullRef.endsWith('/HEAD')) {
-      headAliases.add(shortName);
-      continue;
+    const fields = splitTabFields(line, 4);
+    if (!fields) continue;
+    const [fullRef, name, commit, upstreamShort, message] = fields as [string, string, string, string, string];
+    if (!fullRef || !name) continue;
+
+    const isRemote = fullRef.startsWith('refs/remotes/');
+    // 跳过远程符号引用 refs/remotes/<remote>/HEAD（简称可能是裸的 <remote>）
+    if (isRemote && fullRef.endsWith('/HEAD')) continue;
+
+    let remote: string | undefined;
+    if (isRemote) {
+      const matchedRemote = remoteNames.find((candidate) => name.startsWith(`${candidate}/`));
+      remote = matchedRemote ?? name.split('/')[0];
+      if (!remote) continue;
     }
-    const matchedRemote = remoteNames.find((remote) => shortName.startsWith(`${remote}/`));
-    const remote = matchedRemote ?? shortName.split('/')[0];
-    if (remote) remoteByShortName.set(shortName, remote);
+
+    const isCurrent = name === currentBranch;
+    const upstream = !isRemote ? (upstreamShort.trim() || undefined) : undefined;
+    const track = tracks.get(name);
+
+    branches.push({
+      name,
+      isCurrent,
+      isRemote,
+      remote,
+      upstream,
+      worktreePath: !isRemote ? worktreeByBranch.get(name) : undefined,
+      commit: commit || undefined,
+      message: message || undefined,
+      hasUnpushed: (track?.unpushedCount ?? 0) > 0,
+      unpushedCount: track?.unpushedCount ?? 0,
+      hasUnpulled: (track?.unpulledCount ?? 0) > 0,
+      unpulledCount: track?.unpulledCount ?? 0,
+    });
+    seen.add(name);
   }
 
-  // 解析 git branch 输出（用制表符分隔：分支名与 subject 都可能包含 `|`）
-  if (result.stdout) {
-    for (const line of result.stdout.split('\n')) {
-      if (!line.trim()) continue;
-
-      const firstTab = line.indexOf('\t');
-      const secondTab = firstTab >= 0 ? line.indexOf('\t', firstTab + 1) : -1;
-      if (firstTab <= 0 || secondTab < 0) continue;
-      const name = line.slice(0, firstTab);
-      const commit = line.slice(firstTab + 1, secondTab);
-      const message = line.slice(secondTab + 1);
-      if (!name) continue;
-      // 跳过远程符号引用：git 会把 refs/remotes/<remote>/HEAD 简称为裸的 <remote>
-      // （例如 "origin"），它不是真实分支，显示出来会误导
-      if (isRemoteHeadAlias(name, headAliases)) continue;
-
-      const isCurrent = name === currentBranch;
-      const isRemote = remoteByShortName.has(name);
-      const remote = isRemote ? remoteByShortName.get(name) : undefined;
-      
-      // 上游差距（单次 for-each-ref 的结果）
-      const track = tracks.get(name);
-
-      branches.push({
-        name,
-        isCurrent,
-        isRemote,
-        remote,
-        upstream: !isRemote ? track?.upstream : undefined,
-        worktreePath: !isRemote ? worktreeByBranch.get(name) : undefined,
-        commit,
-        message,
-        hasUnpushed: (track?.unpushedCount ?? 0) > 0,
-        unpushedCount: track?.unpushedCount ?? 0,
-        hasUnpulled: (track?.unpulledCount ?? 0) > 0,
-        unpulledCount: track?.unpulledCount ?? 0,
-      });
-      seen.add(name);
-    }
-  }
-
-  // 处理没有提交的分支（orphan branch）
-  // 当分支没有任何提交时，git branch 不会显示它，但 HEAD 可能指向它
+  // 未出生分支（orphan branch）：HEAD 指向它但 refs/heads 下还没有引用，
+  // 直接由 symbolic-ref 的结果（currentBranch）补出，无需额外 spawn
   if (currentBranch && !seen.has(currentBranch) && !currentBranch.startsWith('HEAD')) {
-    // 从 HEAD 文件读取分支信息
-    const headContent = await gitExec('symbolic-ref HEAD', options);
-    if (headContent.stdout) {
-      branches.unshift({
-        name: currentBranch,
-        isCurrent: true,
-        isRemote: false,
-        upstream: tracks.get(currentBranch)?.upstream,
-        worktreePath: worktreeByBranch.get(currentBranch),
-        commit: undefined,
-        message: undefined,
-        hasUnpushed: false,
-        unpushedCount: 0,
-      });
-    }
+    branches.unshift({
+      name: currentBranch,
+      isCurrent: true,
+      isRemote: false,
+      upstream: undefined,
+      worktreePath: worktreeByBranch.get(currentBranch),
+      commit: undefined,
+      message: undefined,
+      hasUnpushed: false,
+      unpushedCount: 0,
+      hasUnpulled: false,
+      unpulledCount: 0,
+    });
   }
 
   return branches;
-}
-
-/** 单个分支的上游差距（ahead = 未推送，behind = 未拉取）与上游简称 */
-type BranchTrack = {
-  unpushedCount: number;
-  unpulledCount: number;
-  upstream?: string;
-};
-
-/**
- * 解析 `for-each-ref --format=%(refname:short)%09%(upstream:track,nobracket)%09%(upstream:short)` 的输出
- * @param stdout 形如 `main|ahead 2, behind 1|origin/main` 的多行文本（无上游时后两列为空）
- * @returns 本地分支名 → ahead/behind 数量与 upstream 简称
- */
-function parseBranchTracks(stdout: string): Map<string, BranchTrack> {
-  const tracks = new Map<string, BranchTrack>();
-  for (const line of stdout.split('\n')) {
-    if (!line) continue;
-    const parts = line.split('\t');
-    const name = parts[0];
-    if (!name) continue;
-    const track = parts[1] ?? '';
-    // 兼容旧格式（仅两列？第三列可能不存在于异常输出），空值保留为 undefined
-    const upstream = parts[2]?.trim() || undefined;
-    const ahead = /ahead (\d+)/.exec(track);
-    const behind = /behind (\d+)/.exec(track);
-    const unpushedCount = ahead ? Number(ahead[1]) : 0;
-    const unpulledCount = behind ? Number(behind[1]) : 0;
-    // 即使没有 ahead/behind 差距也要记录 upstream，供分支更新菜单/上游解析使用
-    if (unpushedCount > 0 || unpulledCount > 0 || upstream) {
-      tracks.set(name, { unpushedCount, unpulledCount, upstream });
-    }
-  }
-  return tracks;
 }
 
 /**
@@ -458,18 +477,30 @@ export async function getBranchDiff(
 
 /**
  * 获取当前 Git 作者的名称与邮箱（git config user.name / user.email）
+ *
+ * 用一次 `config --get-regexp '^user\.(name|email)$'` 同时取两个键，替代两次串行 config；
+ * 仓库未配置时回退到 git 的全局/系统配置合并结果（与 `git config user.name` 一致）。
  * @param options - Git 命令选项
  * @returns 作者信息；未配置时对应字段为空字符串
  */
 export async function getCurrentAuthor(
   options: GitCommandOptions
 ): Promise<{ name: string; email: string }> {
-  const name = await gitExec('config user.name', options).catch(() => null);
-  const email = await gitExec('config user.email', options).catch(() => null);
-  return {
-    name: (name?.stdout ?? '').trim(),
-    email: (email?.stdout ?? '').trim(),
-  };
+  const result = await gitExec(
+    ['config', '--get-regexp', '^user\\.(name|email)$'],
+    options
+  ).catch(() => null);
+  let name = '';
+  let email = '';
+  for (const line of (result?.stdout ?? '').split('\n')) {
+    const space = line.indexOf(' ');
+    if (space <= 0) continue;
+    const key = line.slice(0, space).toLowerCase();
+    const value = line.slice(space + 1).trim();
+    if (key === 'user.name') name = value;
+    else if (key === 'user.email') email = value;
+  }
+  return { name, email };
 }
 
 /**
@@ -605,6 +636,27 @@ function resolveCurrentUsers(
  * @param options - Git 命令选项
  * @returns 属于当前作者的分支名列表（本地为短名，远程为 remote/name 形式）
  */
+/** 我的分支结果缓存上限 */
+const MY_BRANCHES_CACHE_LIMIT = 8;
+/** findMyBranches 提交图输出上限（100k 提交约 11 MB，留足余量） */
+const MY_BRANCHES_MAX_BUFFER = 64 * 1024 * 1024;
+/** 仓库目录 → 最近一次「我的分支」结果（按 refs 与作者配置指纹命中） */
+const myBranchesCache = new Map<string, { fingerprint: string; result: string[] }>();
+
+/**
+ * 找出「我的分支」：分支的独有提交全部由当前作者创作，且至少有一条独有提交
+ * 独有提交指该分支相对其他本地分支独有的提交（对齐 IDEA Show My Branches 语义）
+ * 本地与远程分支都参与判定；远程分支按 upstream 归属关系独立计算
+ *
+ * 性能口径：
+ * - 单次 `git log --all --topo-order` 同时收集提交图与全部作者（原先图扫描 + 作者索引两次全量扫描）；
+ * - 紧凑数据结构：提交按行号编号，父索引/作者 id 用 TypedArray，仅位掩码保留 BigInt；
+ * - 单条 log 使用更大的 maxBuffer（64 MB）；仍失败时抛出明确 GitError，绝不静默返回空；
+ * - 结果按 ref 快照 + 作者配置指纹缓存，refs/作者不变时直接命中。
+ *
+ * @param options - Git 命令选项
+ * @returns 属于当前作者的分支名列表（本地为短名，远程为 remote/name 形式）
+ */
 export async function findMyBranches(options: GitCommandOptions): Promise<string[]> {
   const current = await getCurrentAuthor(options);
   if (!current.email && !current.name) return [];
@@ -628,68 +680,106 @@ export async function findMyBranches(options: GitCommandOptions): Promise<string
   }
   if (local.length === 0 && remote.length === 0) return [];
 
-  // 一次 `git log --branches --remotes --topo-order` 拉全部提交的父关系与作者，
-  // 在内存里用位掩码反向传播「哪些分支可达该提交」，替代逐分支 spawn `git log --not`。
-  // `--topo-order` 保证子提交先于父提交出现，掩码从 tip 向根方向累积即可。
+  const fingerprint = `${current.name}\u0000${current.email}\u0000${branchResult.stdout}`;
+  const cached = myBranchesCache.get(options.cwd);
+  if (cached && cached.fingerprint === fingerprint) return [...cached.result];
+
+  // 一次 `git log --all --topo-order` 拉全部提交（含标签可达历史）的父关系与作者：
+  // 图用 --all 是 --branches --remotes 的超集，仅被标签可达的提交掩码为 0 会被忽略，
+  // 作者索引口径也与原先 `log --all` 完全一致；`--topo-order` 保证子提交先于父提交，
+  // 掩码从 tip 向根方向累积即可。
   const graphResult = await gitExec(
-    ['log', '--topo-order', '--format=%H%x09%P%x09%ae%x09%an', '--branches', '--remotes'],
-    options
-  ).catch(() => null);
-  if (!graphResult || graphResult.exitCode !== 0) return [];
-
-  // 收集仓库全部提交作者，用于姓名/邮箱口径匹配（保留 --all 口径，含标签上的历史）
-  const allAuthorsResult = await gitExec(
-    ['log', '--all', '--format=%ae%n%an'],
-    options
-  ).catch(() => null);
-  const authorLines = (allAuthorsResult?.stdout ?? '').split('\n').map(l => l.trim()).filter(Boolean);
-  const allAuthors: Author[] = [];
-  for (let i = 0; i < authorLines.length; i += 2) {
-    allAuthors.push({ email: authorLines[i] ?? '', name: authorLines[i + 1] ?? '' });
+    ['log', '--all', '--topo-order', '--format=%H%x09%P%x09%ae%x09%an'],
+    { ...options, maxBuffer: MY_BRANCHES_MAX_BUFFER }
+  );
+  if (graphResult.exitCode !== 0) {
+    throw new GitError(
+      `读取提交图失败（可能仓库历史过大或输出超过上限）: ${graphResult.stderr || `退出码 ${graphResult.exitCode}`}`,
+      graphResult
+    );
   }
-  const index = buildAuthorIndex(allAuthors);
-  // 当前用户可能对应的作者集合（姓名/邮箱两种口径，已过滤同名不同人）
-  const meKeySet = resolveCurrentUsers(current, index);
 
-  interface GraphNode {
-    parents: string[];
-    authorKey: string;
-    mask: bigint;
-  }
-  const nodes = new Map<string, GraphNode>();
-  const order: string[] = [];
-  for (const line of graphResult.stdout.split('\n')) {
+  const lines = graphResult.stdout ? graphResult.stdout.split('\n') : [];
+  const hashIndex = new Map<string, number>();
+  const authorIdByKey = new Map<string, number>();
+  const authorKeys: string[] = [];
+  const uniqueAuthors: Author[] = [];
+  let count = 0;
+
+  // 第一遍：提交 hash → 行号、作者 → id（紧凑索引）
+  for (const line of lines) {
     if (!line) continue;
     const tab1 = line.indexOf('\t');
     const tab2 = tab1 >= 0 ? line.indexOf('\t', tab1 + 1) : -1;
     const tab3 = tab2 >= 0 ? line.indexOf('\t', tab2 + 1) : -1;
     if (tab1 <= 0 || tab2 < 0 || tab3 < 0) continue;
     const hash = line.slice(0, tab1);
-    const parents = line.slice(tab1 + 1, tab2).split(' ').filter(Boolean);
+    if (hashIndex.has(hash)) continue;
+    hashIndex.set(hash, count);
+    count += 1;
+
     const email = line.slice(tab2 + 1, tab3);
     const name = line.slice(tab3 + 1);
-    nodes.set(hash, {
-      parents,
-      authorKey: `${name}\u0000${email.toLowerCase()}`,
-      mask: 0n,
-    });
-    order.push(hash);
+    const authorKey = `${name}\u0000${email.toLowerCase()}`;
+    if (!authorIdByKey.has(authorKey)) {
+      authorIdByKey.set(authorKey, authorKeys.length);
+      authorKeys.push(authorKey);
+      uniqueAuthors.push({ name, email });
+    }
   }
+
+  const index = buildAuthorIndex(uniqueAuthors);
+  // 当前用户可能对应的作者集合（姓名/邮箱两种口径，已过滤同名不同人）
+  const meKeySet = resolveCurrentUsers(current, index);
+  const meIdSet = new Set<number>();
+  for (let id = 0; id < authorKeys.length; id += 1) {
+    if (meKeySet.has(authorKeys[id]!)) meIdSet.add(id);
+  }
+
+  // 第二遍：解析父提交索引与作者 id
+  const parentStart = new Uint32Array(count + 1);
+  const parentIdx: number[] = [];
+  const authorIds = new Uint32Array(count);
+  for (const line of lines) {
+    if (!line) continue;
+    const tab1 = line.indexOf('\t');
+    const tab2 = tab1 >= 0 ? line.indexOf('\t', tab1 + 1) : -1;
+    const tab3 = tab2 >= 0 ? line.indexOf('\t', tab2 + 1) : -1;
+    if (tab1 <= 0 || tab2 < 0 || tab3 < 0) continue;
+    const hash = line.slice(0, tab1);
+    const idx = hashIndex.get(hash);
+    if (idx === undefined) continue;
+    parentStart[idx] = parentIdx.length;
+    const parentsText = line.slice(tab1 + 1, tab2);
+    if (parentsText) {
+      for (const parentHash of parentsText.split(' ')) {
+        if (!parentHash) continue;
+        const parent = hashIndex.get(parentHash);
+        if (parent !== undefined) parentIdx.push(parent);
+      }
+    }
+    const email = line.slice(tab2 + 1, tab3);
+    const name = line.slice(tab3 + 1);
+    authorIds[idx] = authorIdByKey.get(`${name}\u0000${email.toLowerCase()}`) ?? 0;
+  }
+  parentStart[count] = parentIdx.length;
 
   // 给每个 ref 分配一个位：本地分支在前，远程分支在后
   const refs = [...local, ...remote];
+  const masks: bigint[] = new Array<bigint>(count).fill(0n);
   refs.forEach((entry, bit) => {
-    const node = nodes.get(entry.tip);
-    if (node) node.mask |= (1n << BigInt(bit));
+    const idx = hashIndex.get(entry.tip);
+    if (idx !== undefined) masks[idx] = masks[idx]! | (1n << BigInt(bit));
   });
 
-  // 子 → 父传播可达分支位集合
-  for (const hash of order) {
-    const node = nodes.get(hash)!;
-    if (node.mask === 0n) continue;
-    for (const parent of node.parents) {
-      const parentNode = nodes.get(parent);
-      if (parentNode) parentNode.mask |= node.mask;
+  // 子 → 父传播可达分支位集合（topo-order 保证父提交行号更大，正序扫描即可）
+  for (let i = 0; i < count; i += 1) {
+    const mask = masks[i]!;
+    if (mask === 0n) continue;
+    const end = parentStart[i + 1]!;
+    for (let p = parentStart[i]!; p < end; p += 1) {
+      const parent = parentIdx[p]!;
+      masks[parent] = masks[parent]! | mask;
     }
   }
 
@@ -703,10 +793,10 @@ export async function findMyBranches(options: GitCommandOptions): Promise<string
     if (!mine) stat.allMine = false;
   };
 
-  for (const node of nodes.values()) {
-    const { mask } = node;
+  for (let i = 0; i < count; i += 1) {
+    const mask = masks[i]!;
     if (mask === 0n) continue;
-    const mine = meKeySet.has(node.authorKey);
+    const mine = meIdSet.has(authorIds[i]!);
     // 本地分支：相对其他本地分支与全部远程分支独有（仅该位被置位）
     if ((mask & (mask - 1n)) === 0n) {
       const bit = bitIndex(mask);
@@ -724,5 +814,11 @@ export async function findMyBranches(options: GitCommandOptions): Promise<string
     const stat = stats[bit]!;
     if (stat.count > 0 && stat.allMine) result.push(entry.name);
   });
-  return result;
+
+  if (myBranchesCache.size >= MY_BRANCHES_CACHE_LIMIT) {
+    const oldest = myBranchesCache.keys().next().value;
+    if (oldest !== undefined) myBranchesCache.delete(oldest);
+  }
+  myBranchesCache.set(options.cwd, { fingerprint, result });
+  return [...result];
 }

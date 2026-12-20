@@ -177,6 +177,27 @@ describe('service 工作区路由', () => {
     expect(invalid.status).toBe(400);
   });
 
+  it('staged 重命名可传 oldPath 取到重命名差异，非法 oldPath 返回 400', async () => {
+    await git(['mv', 'a.txt', 'renamed.txt']);
+    const renamed = await call<FileDiffLike>('git-workspace-diff', {
+      directory: repoDir,
+      path: 'renamed.txt',
+      section: 'staged',
+      oldPath: 'a.txt',
+    });
+    expect(renamed.status).toBe(200);
+    expect(renamed.data.status).toBe('renamed');
+    expect(renamed.data.path).toBe('renamed.txt');
+
+    const bad = await call('git-workspace-diff', {
+      directory: repoDir,
+      path: 'renamed.txt',
+      section: 'staged',
+      oldPath: '../outside.txt',
+    });
+    expect(bad.status).toBe(400);
+  });
+
   it('变更路由只接受字符串路径，非字符串与空串被过滤；空 paths 幂等', async () => {
     writeFileSync(join(repoDir, 'a.txt'), 'two\n');
     writeFileSync(join(repoDir, 'b.txt'), 'b\n');
