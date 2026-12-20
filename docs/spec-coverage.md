@@ -1,8 +1,8 @@
 # 规格覆盖盘点（当前）
 
-> 盘点日期：2026-12-18 · 基线：`main`（提交 `bcfcfbe`，产品版本 0.0.11）
+> 盘点日期：2026-12-20 · 基线：`main`（提交 `3393cde`，产品版本 0.0.11）
 > 对照文档：`docs/git-ide-feature-spec.md`（IntelliJ IDEA 功能清单）、`docs/ux-design-rules.md`（当前视觉/交互规范）
-> 说明：2026-10-23 的旧版逐项表基于 `f4a2ec9`，0.0.6–0.0.11 已补齐大量功能，旧统计与「缺口」结论均已失效，故本文件重做盘点；旧表可在 git 历史中查阅。当前能力以源码与 `CHANGELOG.md` 为准。
+> 说明：2026-10-23 的旧版逐项表基于 `f4a2ec9`；本文件持续按「功能域 + 关键缺口」维护，当前能力以源码与 `CHANGELOG.md` 为准。总览表为概览计数，细项以各章节勾选项为准。
 
 ## 状态判定
 
@@ -30,18 +30,17 @@
 ### 分支面板与侧栏工具栏（§2.1 / §2.6）
 
 - ✅ 收起/展开分支面板（收起时整个左栏隐藏，保留视图导航入口）
-- ✅ 新建分支（名称 + 基于当前 HEAD）、重命名、切换（含 IDEA 风格智能签出：工作区有改动时可选携带或暂存）
-- ✅ 删除分支（单删 + 侧栏删除所选；未合并时二次确认；删除前记录位置，可从通知一键还原）
-- 🟡 批量删除：`batch-delete.ts` 支持多选批量删除，但入口在分支树多选而非侧栏「删除所选」的确认流
+- ✅ 新建分支（名称 + 基于当前 HEAD 或提交右键指定的起点）、重命名、切换（含 IDEA 风格智能签出：工作区有改动时可选携带或暂存）
+- ✅ 删除分支（单删 + 侧栏删除所选；未合并时二次确认；删除前记录位置，可从通知一键还原）；批量删除入口已接入侧栏删除流（`batch-delete.ts`），支持多选分支一次确认删除
 - ✅ 与当前分支比较（`compare-view.ts`，拖动调整左右栏宽）
-- ✅ 只显示我的分支（按作者过滤，`findMyBranches`）
+- ✅ 只显示我的分支（按作者过滤，`findMyBranches`，单次图扫描判定）
 - ✅ 更新所选（fetch）、获取所有远程（`fetch --all`）
-- ✅ 收藏/取消收藏（持久化到 `.git/git-manager-favorites.json`）
+- ✅ 收藏/取消收藏（持久化到宿主扩展存储，旧版 `.git/git-manager-favorites.json` 读取时一次性迁移）
 - ✅ 在提交日志中定位所选分支 HEAD
 - ✅ 展开全部 / 折叠全部
 - ✅ 分支右键：Checkout、Rename、Merge、Rebase、Update Branch（单/多选；其它 worktree 与未检出分支仅 fast-forward）、Pull into Current（Merge/Rebase，远程分支）、Push、Delete、Favorite、Compare、New Branch From（部分）、New Worktree
 - ✅ Pull 的 merge/rebase 模式选择：远程分支右键 Pull into Current；Update Branch 默认按 `branch.<name>.rebase` → `pull.rebase` → merge 解析，冲突对话框支持合并/变基分派与继续变基
-- 🟡 新建分支/从提交新建：实际起点仍为当前 HEAD，未提供任意起点选择
+- ✅ 新建分支/从提交新建：默认以当前 HEAD 为起点，提交右键 New Branch 以选中提交为起点（`startPoint` 传入服务路由）
 - ❌ Checkout and Rebase onto current
 - ❌ 分支拖拽 merge/rebase
 - ❌ Tags 分组与标签操作（New Tag 菜单项为占位）
@@ -53,7 +52,7 @@
 - ✅ 分区/文件夹折叠（`aria-expanded`）、分组计数（统一 `.gm-branch-group-count`）
 - ✅ 搜索框实时过滤（分支名与 worktree 路径）
 - ✅ 左栏顶部项目切换条（宿主已登记 Git 项目、分组、搜索、覆盖态提示与返回）
-- ✅ Worktrees 分组（顶部、折叠、计数、右键新建/刷新/清理/移除，移除保留未提交确认）
+- ✅ Worktrees 分组（顶部、折叠、计数、右键新建/刷新/清理/移除，移除保留未提交确认）；工作树两行展示、绑定分支可手动折叠且默认展开
 - ✅ 视图导航「本地更改 / 所有提交」；空态、加载态、错误重试
 - 🟡 分支搜索：无防抖、无多词/模糊匹配、无上下键选择、无 X 清空/Esc
 - 🟡 「面板设置」仅列显示开关（作者/日期/哈希），无单击行为/分组/标签设置
@@ -77,8 +76,9 @@
 ### 提交右键操作（§3.6）
 
 - ✅ Copy Revision Number、Compare with Local、Cherry-pick、Revert、Reset（soft/mixed/hard 三选）、Reword（edit message）、Uncommit（undo commit）、Drop Commit、Push up to Here
-- ✅ 从提交新建分支（起点实现待修正，见上）
-- 🟡 失败反馈：冲突/拒绝有 toast 与错误文案，但无独立冲突处理对话框
+- ✅ 从提交新建分支（以所选提交为起点）
+- ✅ 冲突处理：rebase / merge / cherry-pick 冲突弹出对话框，可查看冲突文件并继续、跳过或中止（放弃合并/变基、继续变基）
+- 🟡 失败反馈：非冲突错误以 toast 与错误文案提示；冲突统一进入冲突对话框
 - 🟡 提交多选批量操作仅 cherry-pick / 复制哈希
 - ❌ Checkout Revision、Interactive Rebase、Fixup/Squash、Go to Parent/Child、View in Browser
 - ❌ Create Patch（提交级；文件级已支持）
@@ -112,7 +112,7 @@
 
 ### 底部栏、快捷键与可访问性（§6 / §7 / §9）
 
-- ✅ 底部 Git / 控制台页签；控制台命令日志（选择命令、清空、失败重试）
+- ✅ 底部 Git / 控制台页签；控制台命令日志（搜索、仅失败筛选、键盘导航、清空确认、输出分区、选择命令、失败重试）
 - ✅ 控制台面板高度可拖动（120px–60vh）、双击/Home 复位、方向键微调
 - ✅ 浮层 Esc 关闭、菜单方向键导航、对话框焦点约束
 - ✅ 关键控件 `aria-label` / `aria-expanded` / `aria-pressed` / `role="separator"`，焦点环与 reduced-motion 生效
@@ -124,11 +124,9 @@
 
 ### P0/P1（影响核心工作流）
 
-1. 新建分支/从提交新建分支的可选起点（基线与 spec 要求仍有偏差）
-2. IDEA 全局快捷键体系（至少刷新、搜索聚焦、复制、显示差异、删除还原）
-3. Tags 浏览与标签检出/创建
-4. 冲突处理（rebase/merge/cherry-pick 冲突的继续/中止入口）
-5. 文件系统 watcher 自动刷新（当前依赖轮询 + 聚焦/操作后刷新）
+1. IDEA 全局快捷键体系（至少刷新、搜索聚焦、复制、显示差异、删除还原）
+2. Tags 浏览与标签检出/创建
+3. 文件系统 watcher 自动刷新（当前依赖轮询 + 聚焦/操作后刷新）
 
 ### P2（体验完善）
 

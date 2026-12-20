@@ -91,3 +91,37 @@ npx vitest run packages/openchamber/service
 | core 类型检查 `tsc --noEmit` | 通过 |
 | 全量 `vitest run` | 480 通过 / 4 失败（3 个面板 Kit 用例缺 `@openchamber/sdk`、1 个盘符大小写；均为环境/既有问题） |
 | git 2.20.1 端到端 | 40/41 通过，唯一失败是改写历史后 `push` 被拒（正确行为） |
+
+## 7. 2026-12-20 复检（分支更新、Pull into Current、历史优化后）
+
+**扫描范围**（代码去注释后按禁用 token 静态匹配，并由 `git220-compat.test.ts` 固化）：
+`packages/core/src`、`packages/openchamber/service`、`packages/openchamber/panel`、`packages/vscode/src`。
+
+**禁用 token 清单**：`--path-format=absolute`(2.31)、`--end-of-options`(2.24)、`--pathspec-from-file` / `--pathspec-file-nul`(2.25)、
+`--diff-merges`(2.31)、`--show-scope`(2.26)、`--no-object-names`(2.31)、`--no-write-fetch-head` / `--show-object-format`(2.29)、
+`fetch --atomic`(2.31)、`stash show --include-untracked`(2.32)、`git restore` / `git switch`(2.23)、
+`branch --show-current`(2.22)、`REBASE_HEAD` 伪引用(2.22+ 才稳定提供)、`merge-tree --write-tree`(2.38)、
+`init --initial-branch`(2.28)、`status --porcelain=v2`(2.11，但未采用，统一 v1)。
+
+**本轮发现并修复的不兼容/健壮性问题**：
+
+| 位置 | 问题 | 修复 |
+|------|------|------|
+| `packages/core/src/git/smart-checkout.ts` | 冲突状态通过 `refExists('REBASE_HEAD')` 判断，2.20 实时依赖 2.22+ 伪引用 | 改 `isRebasing(options)` 检查 rebase-merge / rebase-apply 目录 |
+| `packages/core/src/git/branches.ts` `getBranchUpstream` | 解析 `branch -vv` 本地化输出/错误文本，非中英文 locale 失效 | 改 `for-each-ref --format=%(upstream:short)%09%(upstream:remotename) refs/heads/<branch>`，输出与 locale 无关（2.20.1 实测支持） |
+| `packages/core/src/git/branches.ts` `findMyBranches` | 逐分支 spawn `git log <branch> --not <others>` 判定独有提交，分支多时 O(N) 进程 | 改为单次 `git log --topo-order --format=%H%x09%P%x09%ae%x09%an --branches --remotes` 构图 + BigInt 位掩码向上传播，选项在 2.20.1 实测可用；另保留 `git log --all --format=%ae%n%an` 取作者索引 |
+
+其余扫描到的命令选项逐条核对均 ≤ 2.20，包括：`status --porcelain=v1 -z`、`rebase --autostash`、`stash list --format`、
+`log --format=%cI`、`worktree list --porcelain`、`symbolic-ref --short HEAD`、`rev-list --count`、`show :2:/:3:`、
+`for-each-ref --format=%(upstream:track,nobracket)`、`pull --rebase/--no-rebase`、`branch --format`。
+
+**防回归措施**：
+
+- `packages/core/src/__tests__/git220-compat.test.ts` 新增 `Git 2.20 静态兼容扫描`：剥离 `//` 与 `/* */` 注释后扫描四个源码目录，命中禁用 token 即失败（含 `REBASE_HEAD` / `--show-current` 的独立断言）。
+- `packages/core/src/__tests__/integration.test.ts` 新增：`getBranchUpstream 不依赖本地化错误文本（非中英文 locale 下未配置上游仍返回 null）`、`findMyBranches 一次图扫描完成判定，不再按分支逐个 spawn git log --not`、`uncommitHead 对根提交给出友好提示，且拒绝以 - 开头的非法哈希`。
+- `packages/core/src/__tests__/smart-checkout.test.ts` 覆盖 rebase 目录检测与内嵌 `REBASE_HEAD` 不再依赖。
+
+**实测（PortableGit 2.20.1.windows.1，PATH 指向 `D:\Code\.git2201\portable\cmd`）**：
+
+- 用工作区 `packages/core/dist/index.js` 跑分支更新、Pull into Current、冲突对话框、worktree、stash、rebase、for-each-ref 图扫描等 17 项 API 端到端流程：**17/17 通过**（对照宿主 Git 2.55 同样全部通过）。
+- 已知未覆盖：真实 VS Code 集成测试（`test:integration`）需桌面环境与下载 VS Code，未在本机执行；依赖内网私有 registry 时 `pnpm audit` 接口不可用，CI 审计 job 已设为非阻断。
