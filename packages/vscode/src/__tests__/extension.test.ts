@@ -70,6 +70,7 @@ describe('扩展入口', () => {
       'gitManager.deleteBranch',
       'gitManager.renameBranch',
       'gitManager.openPanel',
+      'gitManager.showLogs',
     ]) {
       expect(registeredCommands.has(id), `应注册命令 ${id}`).toBe(true);
     }
@@ -135,5 +136,21 @@ describe('扩展入口', () => {
     await activate(fakeContext() as never);
 
     expect(() => deactivate()).not.toThrow();
+  });
+});
+
+
+describe('扩展清单', () => {
+  it('contributes.commands 应声明代码里注册的 showLogs 命令', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const pkg = JSON.parse(readFileSync(join(__dirname, '..', '..', 'package.json'), 'utf8')) as {
+      version: string;
+      contributes: { commands: Array<{ command: string }> };
+    };
+    const ids = pkg.contributes.commands.map((c) => c.command);
+    expect(ids).toContain('gitManager.showLogs');
+    // 版本号以 package.json 为唯一来源，日志不再硬编码 0.0.1
+    expect(pkg.version).not.toBe('0.0.1');
   });
 });

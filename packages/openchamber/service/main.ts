@@ -1,3 +1,6 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import { realpathSync } from "node:fs";
+import { resolve as resolvePath } from "node:path";
 import {
   getBranches,
   getCommitLog,
@@ -158,24 +161,165 @@ function startJob(run: () => Promise<unknown>): string {
   return id;
 }
 
-/** 正在执行分支更新/拉取到当前分支的仓库目录（防止并发改写同一工作区） */
-const activeBranchUpdates = new Set<string>();
+/** 请求体超过上限（统一转 413） */
+class PayloadTooLargeError extends Error {}
 
 /**
- * 启动按目录互斥的后台任务：同一仓库同时只允许一个分支更新任务
+ * 计算仓库互斥锁 key：规范化路径，避免同一仓库因路径别名绕过互斥
+ * - realpath 解析符号链接；路径不存在时回退到 resolve
+ * - Windows 下大小写不敏感，统一小写
+ * - 去掉尾部路径分隔符（保留根目录）
+ * @param directory 请求传入的仓库目录
+ * @returns 互斥 key
+ */
+export function repoLockKey(directory: string): string {
+  let normalized: string;
+  try {
+    normalized = realpathSync.native(directory);
+  } catch {
+    normalized = resolvePath(directory);
+  }
+  if (process.platform === "win32") normalized = normalized.toLowerCase();
+  const trimmed = normalized.replace(/[\\/]+$/, "");
+  return trimmed.length > 0 ? trimmed : normalized;
+}
+
+/** 当前正在执行写操作的仓库 key（同一仓库的写操作串行执行） */
+const activeRepoOps = new Set<string>();
+/** 等待仓库锁的队列：key → 唤醒回调列表 */
+const repoWaiters = new Map<string, Array<() => void>>();
+
+/**
+ * 释放仓库锁；有等待者时把锁直接转交队首，避免惊群与插队
+ * @param key 仓库互斥 key
+ */
+function releaseRepoLock(key: string): void {
+  const waiters = repoWaiters.get(key);
+  const next = waiters?.shift();
+  if (waiters && waiters.length === 0) repoWaiters.delete(key);
+  if (next) {
+    next();
+    return;
+  }
+  activeRepoOps.delete(key);
+}
+
+/**
+ * 非阻塞尝试获取仓库锁
+ * @param directory 仓库目录
+ * @returns 释放函数；已有操作进行中返回 null
+ */
+function tryAcquireRepoLock(directory: string): (() => void) | null {
+  const key = repoLockKey(directory);
+  if (activeRepoOps.has(key)) return null;
+  activeRepoOps.add(key);
+  return () => releaseRepoLock(key);
+}
+
+/**
+ * 等待并获取仓库锁（先到先得）
+ * @param directory 仓库目录
+ * @returns 释放函数
+ */
+async function acquireRepoLock(directory: string): Promise<() => void> {
+  const key = repoLockKey(directory);
+  if (!activeRepoOps.has(key)) {
+    activeRepoOps.add(key);
+    return () => releaseRepoLock(key);
+  }
+  await new Promise<void>((resolve) => {
+    const list = repoWaiters.get(key) ?? [];
+    list.push(resolve);
+    repoWaiters.set(key, list);
+  });
+  // 锁已由 releaseRepoLock 直接转交，无需再次检查 activeRepoOps
+  return () => releaseRepoLock(key);
+}
+
+/**
+ * 在仓库互斥锁内执行异步写操作（等待前一个写操作完成后再执行）
+ * @param directory 仓库目录
+ * @param run 操作实现
+ * @returns 操作结果
+ */
+export async function withRepoLock<T>(directory: string, run: () => Promise<T>): Promise<T> {
+  const release = await acquireRepoLock(directory);
+  try {
+    return await run();
+  } finally {
+    release();
+  }
+}
+
+/**
+ * 启动按仓库互斥的后台任务：同一仓库同时只允许一个写操作任务
  * @param directory 仓库目录
  * @param run 任务实现
  * @returns 任务 id；已有任务运行时返回 null
  */
-function startExclusiveBranchUpdate(
+function startExclusiveRepoJob(
   directory: string,
   run: () => Promise<unknown>,
 ): string | null {
-  if (activeBranchUpdates.has(directory)) return null;
-  activeBranchUpdates.add(directory);
-  return startJob(() => run().finally(() => {
-    activeBranchUpdates.delete(directory);
-  }));
+  const release = tryAcquireRepoLock(directory);
+  if (!release) return null;
+  return startJob(() => run().finally(release));
+}
+
+/** 仓库忙时统一 409 响应 */
+function repoBusyResponse(code = "REPO_BUSY"): Response {
+  return Response.json(
+    {
+      code,
+      message: "Another git operation is already running for this repository.",
+    },
+    { status: 409 },
+  );
+}
+
+/**
+ * 带体积上限读取请求体并解析为 JSON
+ * 不依赖 Content-Length（chunked / 无该头也能拦截），Node 与 Bun 路径行为一致。
+ * @param request HTTP 请求
+ * @returns 解析后的 JSON 对象；空请求体返回 {}
+ * @throws PayloadTooLargeError 超过 MAX_REQUEST_BODY_BYTES 时抛出
+ */
+async function readJsonBody(request: Request): Promise<Record<string, unknown>> {
+  const contentLength = Number(request.headers.get("Content-Length") ?? "");
+  if (Number.isFinite(contentLength) && contentLength > MAX_REQUEST_BODY_BYTES) {
+    throw new PayloadTooLargeError();
+  }
+  if (!request.body) return {};
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    total += value.byteLength;
+    if (total > MAX_REQUEST_BODY_BYTES) {
+      try {
+        await reader.cancel();
+      } catch {
+        // 取消失败不影响拒绝结果
+      }
+      throw new PayloadTooLargeError();
+    }
+    chunks.push(value);
+  }
+  if (total === 0) return {};
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  const text = new TextDecoder().decode(combined);
+  if (!text.trim()) return {};
+  const parsed: unknown = JSON.parse(text);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+  return parsed as Record<string, unknown>;
 }
 
 /**
@@ -275,10 +419,148 @@ async function appendDebugLog(line: string): Promise<void> {
   }
 }
 
-/** 验证请求 Token */
+/**
+ * 验证请求 Token
+ * - TOKEN 未配置/为空时拒绝所有请求（避免空 token 被 `Bearer ` 绕过）
+ * - 用 SHA-256 摘要 + timingSafeEqual 做恒定时间比较，避免逐字节比较泄露前缀
+ * @param request HTTP 请求
+ * @returns 是否通过
+ */
 function verifyToken(request: Request): boolean {
+  if (!TOKEN) return false;
   const auth = request.headers.get("Authorization");
-  return auth === `Bearer ${TOKEN}`;
+  if (!auth) return false;
+  const actual = createHash("sha256").update(auth, "utf8").digest();
+  const expected = createHash("sha256").update(`Bearer ${TOKEN}`, "utf8").digest();
+  return timingSafeEqual(actual, expected);
+}
+
+/** 不需要 directory 参数的路由 */
+const NO_DIRECTORY_ROUTES = new Set([
+  "/git-job-status",
+  "/git-debug-log",
+  "/git-command-logs",
+  "/git-command-logs-clear",
+  "/git-check-repos",
+]);
+
+/** 需要串行执行的写路由（同步等待结果，共享仓库互斥锁） */
+const LOCKED_WRITE_ROUTES = new Set([
+  "/git-stage",
+  "/git-unstage",
+  "/git-discard",
+  "/git-checkout",
+  "/git-checkout-smart",
+  "/git-checkout-new",
+  "/git-stash",
+  "/git-stash-now",
+  "/git-merge",
+  "/git-delete-branch",
+  "/git-create-branch",
+  "/git-restore-branch",
+  "/git-delete-remote-branch",
+  "/git-rename-branch",
+  "/git-rebase-abort",
+  "/git-merge-abort",
+  "/git-merge-continue",
+  "/git-cherry-pick",
+  "/git-file-checkout",
+  "/git-file-revert",
+  "/git-file-apply",
+  "/git-reset",
+  "/git-reword-commit",
+  "/git-drop-commit",
+  "/git-push-up-to",
+  "/git-worktree-add",
+  "/git-worktree-remove",
+  "/git-worktree-prune",
+  "/git-revert",
+  "/git-undo-commit",
+]);
+
+/** 需要引用安全校验的路由字段：值会作为 revision/分支名传给 git */
+const REVISION_FIELDS: Record<string, string[]> = {
+  "/git-checkout": ["branch"],
+  "/git-checkout-smart": ["branch"],
+  "/git-checkout-new": ["name", "startPoint"],
+  "/git-merge": ["branch"],
+  "/git-rebase": ["branch"],
+  "/git-delete-branch": ["branch"],
+  "/git-create-branch": ["name", "startPoint"],
+  "/git-restore-branch": ["branch", "tip"],
+  "/git-delete-remote-branch": ["remote", "branch"],
+  "/git-rename-branch": ["oldName", "newName"],
+  "/git-cherry-pick": ["hash"],
+  "/git-reset": ["hash"],
+  "/git-commit-edit-info": ["hash"],
+  "/git-reword-commit": ["hash"],
+  "/git-drop-commit": ["hash"],
+  "/git-push-up-to": ["hash", "branch"],
+  "/git-revert": ["hash"],
+  "/git-undo-commit": ["hash"],
+  "/git-branch-diff": ["from", "to"],
+  "/git-log": ["branch"],
+  "/git-show": ["hash"],
+  "/git-commit-detail": ["hash"],
+  "/git-diff": ["hash"],
+  "/git-commit-diffs": ["hash"],
+  "/git-diff-vs-local": ["hash"],
+  "/git-file-diff": ["from", "to"],
+  "/git-file-patch": ["from", "to"],
+  "/git-file-content": ["revision"],
+  "/git-file-checkout": ["revision"],
+  "/git-file-history": ["revision"],
+  "/git-file-revert": ["hash"],
+  "/git-file-apply": ["hash"],
+  "/git-worktree-add": ["branch", "startPoint"],
+  "/git-push": ["remote", "branch", "localBranch"],
+  "/git-pull-into-current": ["remote", "branch"],
+};
+
+/**
+ * 校验路由的引用字段：非空字符串必须通过 assertSafeRevision
+ * @param path 路由路径
+ * @param body 请求体
+ * @returns 第一个非法字段名；全部合法返回 null
+ */
+function invalidRevisionField(path: string, body: Record<string, unknown>): string | null {
+  const fields = REVISION_FIELDS[path];
+  if (fields) {
+    for (const field of fields) {
+      const value = body[field];
+      if (value === undefined || value === null || value === "") continue;
+      if (typeof value !== "string") return field;
+      try {
+        assertSafeRevision(value);
+      } catch {
+        return field;
+      }
+    }
+  }
+  if (path === "/git-restore-branch" && body.upstream && typeof body.upstream === "object") {
+    const upstream = body.upstream as Record<string, unknown>;
+    for (const field of ["remote", "branch"]) {
+      const value = upstream[field];
+      if (value === undefined || value === null || value === "") continue;
+      if (typeof value !== "string") return `upstream.${field}`;
+      try {
+        assertSafeRevision(value);
+      } catch {
+        return `upstream.${field}`;
+      }
+    }
+  }
+  if (path === "/git-update-branch" && Array.isArray(body.branches)) {
+    for (const item of body.branches) {
+      if (typeof item !== "string") return "branches";
+      try {
+        assertSafeRevision(item);
+      } catch {
+        return "branches";
+      }
+    }
+  }
+  return null;
 }
 
 /**
@@ -305,35 +587,18 @@ async function captureLocalRestoreData(
   return { tip, upstream, canDeleteTracking };
 }
 
-/** 处理请求 */
 /**
- * 处理一次 service 请求
- * 导出以便单元测试直接调用，无需启动真实服务器
- * @param request HTTP 请求
+ * 执行具体路由逻辑（请求体解析、参数校验与仓库互斥锁由 handleRequest 统一处理）
+ * @param path 路由路径
+ * @param body 已解析的请求体
+ * @param directory 仓库目录（不需要目录的路由为空串）
  * @returns HTTP 响应
  */
-export async function handleRequest(request: Request): Promise<Response> {
-  if (!verifyToken(request)) {
-    return new Response("Unauthorized", { status: 401 });
-  }
-
-  const url = new URL(request.url);
-  const path = url.pathname;
-
-  // 健康检查
-  if (path === "/health") {
-    return new Response("ok", { status: 200 });
-  }
-
-  const contentLength = Number(request.headers.get("Content-Length") ?? "");
-  if (Number.isFinite(contentLength) && contentLength > MAX_REQUEST_BODY_BYTES) {
-    return new Response("Payload Too Large", { status: 413 });
-  }
-
-  try {
-    const body = await request.json();
-    const directory = body.directory as string;
-
+async function dispatchRoute(
+  path: string,
+  body: Record<string, unknown>,
+  directory: string,
+): Promise<Response> {
     switch (path) {
       case "/git-job-status": {
         // 长耗时任务的轮询入口：未知任务按失败处理，避免面板一直等到超时
@@ -401,7 +666,7 @@ export async function handleRequest(request: Request): Promise<Response> {
         return Response.json({ success: true, status: await getWorkspaceStatus({ cwd: directory }) });
       }
       case "/git-commit": {
-        const jobId = startJob(async () => {
+        const jobId = startExclusiveRepoJob(directory, async () => {
           const hash = await createCommit(
             {
               subject: String(body.subject ?? ""),
@@ -412,6 +677,7 @@ export async function handleRequest(request: Request): Promise<Response> {
           );
           return { hash };
         });
+        if (!jobId) return repoBusyResponse();
         return Response.json({ jobId }, { status: 202 });
       }
       case "/git-branches": {
@@ -578,7 +844,8 @@ export async function handleRequest(request: Request): Promise<Response> {
         return Response.json({ success: true });
       }
       case "/git-rebase": {
-        const jobId = startJob(() => rebase(body.branch as string, { cwd: directory, timeout: LONG_OP_TIMEOUT_MS }));
+        const jobId = startExclusiveRepoJob(directory, () => rebase(body.branch as string, { cwd: directory, timeout: LONG_OP_TIMEOUT_MS }));
+        if (!jobId) return repoBusyResponse();
         return Response.json({ jobId }, { status: 202 });
       }
       case "/git-rebase-abort": {
@@ -586,7 +853,8 @@ export async function handleRequest(request: Request): Promise<Response> {
         return Response.json({ success: true });
       }
       case "/git-rebase-continue": {
-        const jobId = startJob(() => rebaseContinue({ cwd: directory, timeout: LONG_OP_TIMEOUT_MS }));
+        const jobId = startExclusiveRepoJob(directory, () => rebaseContinue({ cwd: directory, timeout: LONG_OP_TIMEOUT_MS }));
+        if (!jobId) return repoBusyResponse();
         return Response.json({ jobId }, { status: 202 });
       }
       case "/git-merge-abort": {
@@ -619,12 +887,12 @@ export async function handleRequest(request: Request): Promise<Response> {
       }
       case "/git-show":
       case "/git-commit-detail": {
-        const detail = await getCommitDetail(directory, body.hash);
+        const detail = await getCommitDetail(directory, body.hash as string);
         return Response.json(detail);
       }
       case "/git-diff":
       case "/git-commit-diffs": {
-        const diffs = await getCommitFileDiffs(directory, body.hash);
+        const diffs = await getCommitFileDiffs(directory, body.hash as string);
         return Response.json(diffs);
       }
       case "/git-diff-vs-local": {
@@ -728,7 +996,8 @@ export async function handleRequest(request: Request): Promise<Response> {
         return Response.json({ success: true });
       }
       case "/git-pull": {
-        const jobId = startJob(() => pull({ cwd: directory, timeout: LONG_OP_TIMEOUT_MS }));
+        const jobId = startExclusiveRepoJob(directory, () => pull({ cwd: directory, timeout: LONG_OP_TIMEOUT_MS }));
+        if (!jobId) return repoBusyResponse();
         return Response.json({ jobId }, { status: 202 });
       }
       case "/git-update-branch": {
@@ -743,7 +1012,7 @@ export async function handleRequest(request: Request): Promise<Response> {
         if (mode !== "auto" && mode !== "merge" && mode !== "rebase") {
           return new Response("Invalid mode", { status: 400 });
         }
-        const jobId = startExclusiveBranchUpdate(directory, () =>
+        const jobId = startExclusiveRepoJob(directory, () =>
           updateBranches(branches, { cwd: directory, mode, timeout: LONG_OP_TIMEOUT_MS })
         );
         if (!jobId) {
@@ -773,7 +1042,7 @@ export async function handleRequest(request: Request): Promise<Response> {
         } catch {
           return new Response("Invalid remote or branch", { status: 400 });
         }
-        const jobId = startExclusiveBranchUpdate(directory, () =>
+        const jobId = startExclusiveRepoJob(directory, () =>
           pullRemoteIntoCurrent(remote, branch, mode, { cwd: directory, timeout: LONG_OP_TIMEOUT_MS })
         );
         if (!jobId) {
@@ -796,11 +1065,13 @@ export async function handleRequest(request: Request): Promise<Response> {
         const target = branch && localBranch && localBranch !== branch
           ? `${localBranch}:${branch}`
           : branch;
-        const jobId = startJob(() => push({ cwd: directory, timeout: LONG_OP_TIMEOUT_MS }, remote, target, setUpstream));
+        const jobId = startExclusiveRepoJob(directory, () => push({ cwd: directory, timeout: LONG_OP_TIMEOUT_MS }, remote, target, setUpstream));
+        if (!jobId) return repoBusyResponse();
         return Response.json({ jobId }, { status: 202 });
       }
       case "/git-force-push": {
-        const jobId = startJob(() => forcePush({ cwd: directory, timeout: LONG_OP_TIMEOUT_MS }));
+        const jobId = startExclusiveRepoJob(directory, () => forcePush({ cwd: directory, timeout: LONG_OP_TIMEOUT_MS }));
+        if (!jobId) return repoBusyResponse();
         return Response.json({ jobId }, { status: 202 });
       }
       case "/git-favorites-get": {
@@ -821,7 +1092,8 @@ export async function handleRequest(request: Request): Promise<Response> {
       }
       case "/git-fetch": {
         // 不写死 origin：按当前分支 upstream 所属远程解析（fork 工作流可能只有 upstream/fork/gitlab）
-        const jobId = startJob(() => fetchRemote({ cwd: directory, timeout: LONG_OP_TIMEOUT_MS }, undefined, undefined, true));
+        const jobId = startExclusiveRepoJob(directory, () => fetchRemote({ cwd: directory, timeout: LONG_OP_TIMEOUT_MS }, undefined, undefined, true));
+        if (!jobId) return repoBusyResponse();
         return Response.json({ jobId }, { status: 202 });
       }
       case "/git-reset": {
@@ -918,7 +1190,48 @@ export async function handleRequest(request: Request): Promise<Response> {
       default:
         return new Response("Not Found", { status: 404 });
     }
+}
+
+/**
+ * 处理一次 service 请求
+ * 导出以便单元测试直接调用，无需启动真实服务器
+ * @param request HTTP 请求
+ * @returns HTTP 响应
+ */
+export async function handleRequest(request: Request): Promise<Response> {
+  if (!verifyToken(request)) {
+    return new Response("Unauthorized", { status: 401 });
+  }
+
+  const url = new URL(request.url);
+  const path = url.pathname;
+
+  // 健康检查
+  if (path === "/health") {
+    return new Response("ok", { status: 200 });
+  }
+
+  try {
+    // 流式限制请求体（不依赖 Content-Length，Node / Bun 行为一致）
+    const body = await readJsonBody(request);
+    const rawDirectory = body.directory;
+    if (!NO_DIRECTORY_ROUTES.has(path) && (typeof rawDirectory !== "string" || rawDirectory.length === 0)) {
+      return new Response("Invalid directory", { status: 400 });
+    }
+    const directory = typeof rawDirectory === "string" ? rawDirectory : "";
+    const invalidField = invalidRevisionField(path, body);
+    if (invalidField) {
+      return new Response(`Invalid ${invalidField}`, { status: 400 });
+    }
+    if (LOCKED_WRITE_ROUTES.has(path)) {
+      // 同一仓库的写操作串行执行；等待期间不阻塞事件循环
+      return await withRepoLock(directory, () => dispatchRoute(path, body, directory));
+    }
+    return await dispatchRoute(path, body, directory);
   } catch (error) {
+    if (error instanceof PayloadTooLargeError) {
+      return new Response("Payload Too Large", { status: 413 });
+    }
     // 只回传错误文本：Error 取 message（不含堆栈），其余值经模板字符串转文本，避免异常细节外泄
     const message = error instanceof Error ? error.message : `Unexpected error: ${error}`;
     return new Response(message, { status: 500 });

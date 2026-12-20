@@ -94,6 +94,11 @@
         "command": "gitManager.renameBranch",
         "title": "重命名分支",
         "category": "Git Manager"
+      },
+      {
+        "command": "gitManager.showLogs",
+        "title": "显示日志",
+        "category": "Git Manager"
       }
     ],
     "menus": {

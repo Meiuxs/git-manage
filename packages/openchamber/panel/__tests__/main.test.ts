@@ -38,6 +38,8 @@ const {
     getBranches: vi.fn().mockResolvedValue([]),
     getLegacyFavorites: vi.fn().mockResolvedValue([]),
     getLog: vi.fn().mockResolvedValue([]),
+    getCommitDetail: vi.fn().mockResolvedValue(null),
+    getCommitDiffs: vi.fn().mockResolvedValue([]),
     getMyBranches: vi.fn().mockResolvedValue([]),
     debugLog: vi.fn().mockResolvedValue(undefined),
   };
@@ -407,5 +409,86 @@ describe('main 底部页签（Kit mountTabs）', () => {
 
     action?.click();
     expect(showProjectMenuMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+
+describe('提交加载乱序响应（请求序号）', () => {
+  /** 构造一个可手动决定完成时机的 Promise */
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((r) => { resolve = r; });
+    return { promise, resolve };
+  }
+
+  const setup = async () => {
+    document.body.innerHTML = '<div id="root"></div>';
+    vi.resetModules();
+    await import('../main');
+    await new Promise((r) => setTimeout(r, 0));
+    hostHooks.onDirectory?.('/repo');
+    await new Promise((r) => setTimeout(r, 0));
+    const main = await import('../main');
+    const state = await import('../state');
+    return { main, state };
+  };
+
+  it('loadCommitDetail 慢请求晚到时不得覆盖后选中提交的详情', async () => {
+    const { main, state } = await setup();
+    const slowDetail = deferred<unknown>();
+    const slowDiffs = deferred<unknown[]>();
+    serviceMock.getCommitDetail.mockImplementation((_dir: string, hash: string) =>
+      hash === 'A' ? slowDetail.promise : Promise.resolve({ hash: 'B', message: 'B' }));
+    serviceMock.getCommitDiffs.mockImplementation((_dir: string, hash: string) =>
+      hash === 'A' ? slowDiffs.promise : Promise.resolve([{ path: 'b.txt' }]));
+
+    const first = main.loadCommitDetail('A');
+    const second = main.loadCommitDetail('B');
+    await second;
+    expect(state.getState().commitDetail).toEqual({ hash: 'B', message: 'B' });
+
+    // A 的响应晚到：应被序号丢弃
+    slowDetail.resolve({ hash: 'A', message: 'A' });
+    await new Promise((r) => setTimeout(r, 0));
+    slowDiffs.resolve([{ path: 'a.txt' }]);
+    await first;
+    expect(state.getState().commitDetail).toEqual({ hash: 'B', message: 'B' });
+    expect(state.getState().diffs).toEqual([{ path: 'b.txt' }]);
+  });
+
+  it('loadCommitsForBranch 慢请求晚到时不得覆盖后选分支的提交列表', async () => {
+    const { main, state } = await setup();
+    const slow = deferred<unknown[]>();
+    serviceMock.getLog.mockImplementation((_dir: string, branch?: string) =>
+      branch === 'slow' ? slow.promise : Promise.resolve([{ hash: 'fast' }]));
+
+    const first = main.loadCommitsForBranch('slow');
+    const second = main.loadCommitsForBranch('fast');
+    await second;
+    expect(state.getState().logBranch).toBe('fast');
+    expect(state.getState().allCommits).toEqual([{ hash: 'fast' }]);
+
+    slow.resolve([{ hash: 'stale' }]);
+    await first;
+    expect(state.getState().logBranch).toBe('fast');
+    expect(state.getState().allCommits).toEqual([{ hash: 'fast' }]);
+  });
+
+  it('clearBranchFilter 后到达的旧分支响应应被丢弃', async () => {
+    const { main, state } = await setup();
+    const slow = deferred<unknown[]>();
+    serviceMock.getLog.mockImplementation((_dir: string, branch?: string) =>
+      branch === 'slow' ? slow.promise : Promise.resolve([]));
+
+    const pendingBranch = main.loadCommitsForBranch('slow');
+    await new Promise((r) => setTimeout(r, 0));
+    // 清空过滤会等第二次 getLog 立即完成
+    await main.clearBranchFilter();
+    expect(state.getState().logBranch).toBeNull();
+
+    slow.resolve([{ hash: 'stale' }]);
+    await pendingBranch;
+    expect(state.getState().logBranch).toBeNull();
+    expect(state.getState().allCommits).toEqual([]);
   });
 });

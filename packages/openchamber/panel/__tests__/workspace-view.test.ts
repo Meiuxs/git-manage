@@ -366,6 +366,24 @@ describe('createWorkspaceView', () => {
     });
   });
 
+  it('远程名含 / 时按最长远程名前缀边界匹配 upstream', async () => {
+    const service = createService();
+    service.getWorkspaceStatus.mockResolvedValue({
+      ...baseStatus,
+      remotes: ['origin', 'origin/team'],
+      upstream: 'origin/team/dev',
+    });
+    const { view } = setup(service);
+    await view.refreshNow();
+
+    fillSubject('标题');
+    (document.querySelector('[data-action="commit-push"]') as HTMLElement).click();
+
+    await vi.waitFor(() => {
+      expect(service.push).toHaveBeenCalledWith('/repo', { remote: 'origin/team', branch: 'dev', localBranch: 'main', setUpstream: false });
+    });
+  });
+
   it('分离 HEAD 时不推送并给出提示', async () => {
     const service = createService();
     service.getWorkspaceStatus.mockResolvedValue({ ...baseStatus, currentBranch: 'HEAD', upstream: null });

@@ -66,10 +66,14 @@ export async function handleRequest(
     case 'getBranches':
       return getBranches(cwd);
 
-    case 'getCommitLog':
+    case 'getCommitLog': {
       // 路径过滤交给 git，避免只过滤已加载的少量提交
       // limit 为 0 或未指定时取全量（core 在不传 maxCount 时不会加 --max-count）
-      return getCommitLog(cwd, params.limit ?? 0, params.branch, params.paths);
+      const limit = optionalNonNegativeInt(params.limit, 'limit') ?? 0;
+      const branch = optionalString(params.branch, 'branch');
+      const paths = optionalStringArray(params.paths, 'paths');
+      return getCommitLog(cwd, limit, branch, paths);
+    }
 
     case 'getCommitDetail':
       return getCommitDetail(cwd, required(params.hash, 'hash'));
@@ -128,8 +132,12 @@ export async function handleRequest(
     case 'getFavorites':
       return store.getFavorites();
 
-    case 'saveFavorites':
-      return store.setFavorites(params.favorites ?? []);
+    case 'saveFavorites': {
+      const favorites = params.favorites === undefined
+        ? []
+        : optionalStringArray(params.favorites, 'favorites') ?? [];
+      return store.setFavorites(favorites);
+    }
 
     case 'getMyBranches':
       return findMyBranches({ cwd });
@@ -139,7 +147,7 @@ export async function handleRequest(
       return listTrackedFiles(root);
 
     case 'getCommandLogs':
-      return getGitCommandLogs(params.since ?? 0);
+      return getGitCommandLogs(optionalNonNegativeInt(params.since, 'since') ?? 0);
 
     case 'clearCommandLogs':
       return clearGitCommandLogs();
@@ -177,7 +185,49 @@ export async function handleRequest(
  * @param field 字段名
  * @returns 参数值
  */
-function required(value: string | undefined, field: string): string {
-  if (!value) throw new Error(`缺少参数：${field}`);
+function required(value: unknown, field: string): string {
+  if (typeof value !== 'string' || value.length === 0) {
+    throw new Error(`缺少参数：${field}`);
+  }
   return value;
+}
+
+/**
+ * 可选字符串参数校验：未提供返回 undefined，类型不符抛出可读错误
+ * @param value 原始参数
+ * @param field 字段名
+ * @returns 字符串或 undefined
+ */
+function optionalString(value: unknown, field: string): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'string') throw new Error(`参数类型错误：${field}`);
+  return value;
+}
+
+/**
+ * 可选非负整数参数校验
+ * @param value 原始参数
+ * @param field 字段名
+ * @returns 整数或 undefined
+ */
+function optionalNonNegativeInt(value: unknown, field: string): number | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+    throw new Error(`参数类型错误：${field}`);
+  }
+  return value;
+}
+
+/**
+ * 可选字符串数组参数校验（不能含非字符串项）
+ * @param value 原始参数
+ * @param field 字段名
+ * @returns 字符串数组或 undefined
+ */
+function optionalStringArray(value: unknown, field: string): string[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
+    throw new Error(`参数类型错误：${field}`);
+  }
+  return value as string[];
 }

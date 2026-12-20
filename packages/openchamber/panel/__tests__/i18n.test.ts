@@ -83,7 +83,7 @@ describe('i18n', () => {
     }
   });
 
-  it('缺失 key 应回退简体中文，再回退 key 本身', () => {
+  it('缺失 key 应回退英文，再回退 key 本身', () => {
     setLocale('en-US');
     // 全字典都无此 key → 回退 key 本身
     expect(t('not.exist.key')).toBe('not.exist.key');

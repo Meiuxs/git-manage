@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getWorkspaceFileDiff } from '../index.js';
@@ -90,6 +90,63 @@ describe('getWorkspaceFileDiff', () => {
     const diff = await getWorkspaceFileDiff('sub/new.txt', 'untracked', { cwd: repoDir });
     expect(diff.additions).toBe(2);
     expect(diff.lines.map(l => l.content)).toEqual(['a', 'b']);
+  });
+
+  it('符号链接不展开内容：指向仓库外也只显示链接目标，不泄露外部文件', async () => {
+    const outside = join(tmpdir(), `gm-wsdiff-outside-${Date.now()}-${Math.random().toString(36).slice(2)}.txt`);
+    writeFileSync(outside, 'TOP-SECRET-OUTSIDE-CONTENT\n');
+    try {
+      try {
+        symlinkSync(outside, join(repoDir, 'link-out.txt'));
+      } catch (error) {
+        // Windows 无符号链接权限时跳过（其余平台必测）
+        if ((error as NodeJS.ErrnoException).code !== 'EPERM') throw error;
+        return;
+      }
+      const diff = await getWorkspaceFileDiff('link-out.txt', 'untracked', { cwd: repoDir });
+      expect(diff.lines.some((line) => line.content.includes('符号链接'))).toBe(true);
+      expect(diff.lines.some((line) => line.content.includes('TOP-SECRET-OUTSIDE-CONTENT'))).toBe(false);
+    } finally {
+      rmSync(outside, { force: true });
+    }
+  });
+
+  it('仓库内相对符号链接同样不展开为文件内容', async () => {
+    writeFileSync(join(repoDir, 'a.txt'), 'real-content\n');
+    try {
+      try {
+        symlinkSync('a.txt', join(repoDir, 'link-in.txt'));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EPERM') throw error;
+        return;
+      }
+      const diff = await getWorkspaceFileDiff('link-in.txt', 'untracked', { cwd: repoDir });
+      expect(diff.lines.some((line) => line.content.includes('real-content'))).toBe(false);
+      expect(diff.lines[0]?.content).toContain('符号链接');
+    } finally {
+      rmSync(join(repoDir, 'link-in.txt'), { force: true });
+    }
+  });
+
+  it('目录链接指向仓库外时（junction/符号链接）拒绝读取', async () => {
+    const outsideDir = mkdtempSync(join(tmpdir(), 'gm-wsdiff-outdir-'));
+    writeFileSync(join(outsideDir, 'secret.txt'), 'OUTSIDE-DIR-SECRET\n');
+    try {
+      try {
+        symlinkSync(outsideDir, join(repoDir, 'linkdir'), process.platform === 'win32' ? 'junction' : 'dir');
+      } catch (error) {
+        // Windows 无权限且 junction 不可用时跳过
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === 'EPERM' || code === 'EACCES') return;
+        throw error;
+      }
+      await expect(
+        getWorkspaceFileDiff('linkdir/secret.txt', 'untracked', { cwd: repoDir })
+      ).rejects.toThrow(/仓库外|符号链接|不合法/);
+    } finally {
+      rmSync(join(repoDir, 'linkdir'), { recursive: true, force: true });
+      rmSync(outsideDir, { recursive: true, force: true });
+    }
   });
 
   it('拒绝越界路径', async () => {

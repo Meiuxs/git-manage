@@ -9,6 +9,7 @@
  */
 
 import * as vscode from 'vscode';
+import { randomBytes } from 'node:crypto';
 import { handleRequest } from './handler';
 import type { WebviewStore } from './handler';
 import { PANEL_CSS } from './styles';
@@ -231,16 +232,12 @@ function buildHtml(initialHash?: string): string {
 }
 
 /**
- * 生成随机 nonce
- * @returns nonce 字符串
+ * 生成随机 nonce（CSPRNG，32 位十六进制字符）
+ * 不用 Math.random：可预测的 nonce 会削弱 CSP 对内联脚本的约束。
+ * @returns nonce 字符串（[0-9a-f]{32}）
  */
 function createNonce(): string {
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-  let text = '';
-  for (let i = 0; i < 32; i += 1) {
-    text += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
-  return text;
+  return randomBytes(16).toString('hex');
 }
 
 export { buildHtml };
