@@ -34,6 +34,8 @@ export interface GitCommandLog {
  */
 const FORBIDDEN_GIT_OPTIONS = ['--upload-pack', '--receive-pack', '--exec'];
 
+/** 单条 git 命令默认输出缓冲上限（10 MB） */
+export const DEFAULT_GIT_MAX_BUFFER = 10 * 1024 * 1024;
 /** 命令日志保留上限（环形缓冲，超出丢弃最旧） */
 const GIT_LOG_LIMIT = 200;
 /** 单条日志中 stdout/stderr 的保留字节上限 */
@@ -138,7 +140,7 @@ export async function gitExec(
         GIT_TERMINAL_PROMPT: '0',
         GIT_ASKPASS: 'echo',
       },
-      maxBuffer: 10 * 1024 * 1024, // 10MB
+      maxBuffer: options.maxBuffer ?? DEFAULT_GIT_MAX_BUFFER,
     });
 
     // 默认清掉尾部空白；rawOutput 用于 patch 这类对末尾换行/行尾空格敏感的输出版本
@@ -164,17 +166,28 @@ export async function gitExec(
       exitCode: 0,
     };
   } catch (error: unknown) {
-    const execError = error as { 
-      stdout?: string; 
-      stderr?: string; 
-      code?: number;
+    const execError = error as {
+      stdout?: string;
+      stderr?: string;
+      code?: number | string;
       killed?: boolean;
     };
 
     const rawFailStdout = execError.stdout ?? '';
     const failStdout = options.rawOutput ? rawFailStdout : rawFailStdout.trimEnd();
-    const failStderr = execError.killed ? '命令执行超时' : (execError.stderr ?? '');
-    const failCode = execError.killed ? -1 : (execError.code ?? 1);
+    // 输出超过缓冲上限时 Node 抛出 ERR_CHILD_PROCESS_STDIO_MAXBUFFER：
+    // 必须给出明确提示，避免调用方把「没有 stdout」误当成空结果
+    const maxBufferMessage = 'Git 输出超过大小上限，请缩小查询范围后重试';
+    const failStderr = execError.killed
+      ? '命令执行超时'
+      : execError.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+        ? maxBufferMessage
+        : (execError.stderr ?? '');
+    const failCode = execError.killed
+      ? -1
+      : execError.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+        ? 1
+        : (typeof execError.code === 'number' ? execError.code : 1);
 
     // 失败同样记录：新建分支被拒之类的错误必须能在控制台看到
     recordCommand({

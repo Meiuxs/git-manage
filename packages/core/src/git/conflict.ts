@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { gitExec, gitExecStrict } from './executor.js';
 import { splitNul } from './paths.js';
 import type { GitCommandOptions, Conflict, OperationState } from './types.js';
@@ -169,27 +169,29 @@ export async function getTheirsContent(path: string, options: GitCommandOptions)
 }
 
 /**
- * 检查是否处于合并/变基状态
+ * 解析仓库 git 目录（兼容普通仓库与 linked worktree）
+ *
+ * 用一次 `rev-parse --git-dir` 拿到目录后直接检查状态文件，
+ * 替代逐项 `rev-parse --verify MERGE_HEAD` / `--git-path rebase-*` 的多次串行 spawn。
+ * @param options Git 命令选项
+ * @returns 绝对路径；非仓库或失败返回 null
+ */
+async function resolveGitDir(options: GitCommandOptions): Promise<string | null> {
+  const result = await gitExec(['rev-parse', '--git-dir'], options);
+  if (result.exitCode !== 0) return null;
+  const raw = result.stdout.trim();
+  if (!raw) return null;
+  return resolve(options.cwd, raw);
+}
+
+/**
+ * 检查是否处于合并状态
  * @param options - Git 命令选项
  * @returns 是否处于冲突状态
  */
 export async function isMerging(options: GitCommandOptions): Promise<boolean> {
-  const result = await gitExec('rev-parse --verify MERGE_HEAD', options);
-  return result.exitCode === 0;
-}
-
-/**
- * 判断 git 目录下指定状态路径是否存在（兼容工作树与 linked worktree）
- * @param gitPath 相对 git 目录的路径（如 rebase-merge）
- * @param options Git 命令选项
- * @returns 存在返回 true
- */
-async function gitStatePathExists(gitPath: string, options: GitCommandOptions): Promise<boolean> {
-  const result = await gitExec(['rev-parse', '--git-path', gitPath], options);
-  if (result.exitCode !== 0) return false;
-  const relative = result.stdout.trim();
-  if (!relative) return false;
-  return existsSync(resolve(options.cwd, relative));
+  const gitDir = await resolveGitDir(options);
+  return gitDir !== null && existsSync(join(gitDir, 'MERGE_HEAD'));
 }
 
 /**
@@ -197,25 +199,26 @@ async function gitStatePathExists(gitPath: string, options: GitCommandOptions): 
  *
  * 不仅检查 REBASE_HEAD：变基刚起步、停在 `edit` 或冲突前可能还没有 REBASE_HEAD，
  * 但 rebase-merge / rebase-apply 目录已经存在；这两个路径同样兼容 linked worktree。
- * @param options - Git 命令选项
+ * @param options Git 命令选项
  * @returns 是否处于变基状态
  */
 export async function isRebasing(options: GitCommandOptions): Promise<boolean> {
   // 变基完成后 Git 可能残留 REBASE_HEAD（如 Windows 上的 Git for Windows），
   // 因此只以 rebase-merge / rebase-apply 状态目录作为进行中的判据
-  return (
-    (await gitStatePathExists('rebase-merge', options))
-    || (await gitStatePathExists('rebase-apply', options))
-  );
+  const gitDir = await resolveGitDir(options);
+  if (!gitDir) return false;
+  return existsSync(join(gitDir, 'rebase-merge')) || existsSync(join(gitDir, 'rebase-apply'));
 }
 
 /**
  * 读取当前进行中的合并/变基状态
- * @param options Git 命令选项
+ * @param options - Git 命令选项
  * @returns 'merge' / 'rebase'，无进行中操作返回 null
  */
 export async function getOperationState(options: GitCommandOptions): Promise<OperationState> {
-  if (await isMerging(options)) return 'merge';
-  if (await isRebasing(options)) return 'rebase';
+  const gitDir = await resolveGitDir(options);
+  if (!gitDir) return null;
+  if (existsSync(join(gitDir, 'MERGE_HEAD'))) return 'merge';
+  if (existsSync(join(gitDir, 'rebase-merge')) || existsSync(join(gitDir, 'rebase-apply'))) return 'rebase';
   return null;
 }

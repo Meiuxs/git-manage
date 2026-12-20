@@ -99,7 +99,7 @@ export {
 export type { CreateCommitInput } from './git/staging.js';
 
 // 工作区（本地更改）
-export { getWorkspaceStatus, getWorkspaceFileDiff } from './git/workspace.js';
+export { getWorkspaceStatus, getWorkspaceFileDiff, MAX_NUMSTAT_FILES } from './git/workspace.js';
 
 // 差异比较
 export {
@@ -226,6 +226,7 @@ export { GitError } from './git/types.js';
 import { listBranches as _listBranches } from './git/branches.js';
 import { getLog as _getLog, showCommit as _showCommit } from './git/log.js';
 import { getCommitDiff as _getCommitDiff } from './git/diff.js';
+import { getCommitParent as _getCommitParent } from './git/file-ops.js';
 import type { Branch, Commit, CommitDetail, FileDiff } from './git/types.js';
 
 /**
@@ -268,8 +269,9 @@ export async function getCommitDetail(cwd: string, commitHash: string): Promise<
  * @returns 文件差异列表
  */
 export async function getCommitFileDiffs(cwd: string, commitHash: string): Promise<FileDiff[]> {
-  const commit = await _showCommit(commitHash, { cwd });
-  if (!commit) return [];
+  // 只取第一父提交（1 次 rev-list），再跑一次 diff（patch + numstat）：
+  // 不再调用带 diffs 的 showCommit，避免整份提交差异被重复计算与解析
+  const parent = await _getCommitParent(commitHash, { cwd }).catch(() => '');
   // 根提交没有父提交：传空串让 getCommitDiff 走 `git show`，否则变更文件永远是空的
-  return _getCommitDiff(commit.parents[0] ?? '', commitHash, { cwd });
+  return _getCommitDiff(parent, commitHash, { cwd });
 }

@@ -141,44 +141,31 @@ export async function addAll(options: GitCommandOptions): Promise<void> {
 }
 
 /**
- * 是否已有 HEAD（空仓库为 false）
- * @param options - Git 命令选项
- * @returns 已有 HEAD 返回 true
- */
-async function hasHead(options: GitCommandOptions): Promise<boolean> {
-  const result = await gitExec(['rev-parse', '--verify', '--quiet', 'HEAD'], options);
-  return result.exitCode === 0;
-}
-
-/**
  * 取消暂存文件
  *
- * 最低兼容 git 2.20（没有 `git restore`）：有 HEAD 时 `reset HEAD --`，
- * 空仓库没有 HEAD，回退为 `rm --cached -r --` 把路径从索引移除。
+ * 最低兼容 git 2.20（没有 `git restore`）：先尝试 `reset HEAD --`（一次 spawn），
+ * 空仓库没有 HEAD 导致失败时，回退为 `rm --cached -r --` 把路径从索引移除；
+ * 不再单独 spawn `rev-parse --verify HEAD` 探测 HEAD。
  * @param paths - 文件路径列表
  * @param options - Git 命令选项
  */
 export async function unstage(paths: string[], options: GitCommandOptions): Promise<void> {
   if (paths.length === 0) return;
-  if (await hasHead(options)) {
-    await gitExecStrict(['reset', 'HEAD', '--', ...literalPathspecs(paths)], options);
-  } else {
-    await gitExecStrict(['rm', '--cached', '-r', '--', ...literalPathspecs(paths)], options);
-  }
+  const resetResult = await gitExec(['reset', '--quiet', 'HEAD', '--', ...literalPathspecs(paths)], options);
+  if (resetResult.exitCode === 0) return;
+  await gitExecStrict(['rm', '--cached', '-r', '--', ...literalPathspecs(paths)], options);
 }
 
 /**
  * 取消暂存所有更改
  *
- * 空仓库没有 HEAD，回退为 `rm --cached -r -- .` 把索引清空。
+ * 空仓库没有 HEAD 时 reset 失败，回退 `rm --cached -r -- .` 把索引清空。
  * @param options - Git 命令选项
  */
 export async function unstageAll(options: GitCommandOptions): Promise<void> {
-  if (await hasHead(options)) {
-    await gitExecStrict(['reset', 'HEAD'], options);
-  } else {
-    await gitExecStrict(['rm', '--cached', '-r', '--', '.'], options);
-  }
+  const resetResult = await gitExec(['reset', '--quiet', 'HEAD'], options);
+  if (resetResult.exitCode === 0) return;
+  await gitExecStrict(['rm', '--cached', '-r', '--', '.'], options);
 }
 
 /**

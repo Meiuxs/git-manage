@@ -161,16 +161,17 @@ export async function showCommit(
   hash: string,
   options: GitCommandOptions
 ): Promise<CommitDetail | null> {
-  // 获取提交基本信息
+  // 获取提交基本信息（-s 不输出补丁与 --stat：差异改由 getCommitDiff 一次计算，避免重复统计）
   const format = '%H%n%s%n%an%n%ae%n%ai%n%cI%n%P';
-  const result = await gitExec(['show', `--format=${format}`, '--stat', hash], options);
+  const result = await gitExec(['show', '-s', `--format=${format}`, hash], options);
 
   if (!result.stdout) {
     return null;
   }
 
   const lines = result.stdout.split('\n');
-  if (lines.length < 7) return null;
+  // 根提交 %P 为空且 exec 会去掉末尾换行，此时只有 6 行
+  if (lines.length < 6) return null;
 
   const commit: Commit = {
     hash: lines[0],

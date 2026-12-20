@@ -4,7 +4,13 @@ import { promisify } from 'node:util';
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { getWorkspaceStatus } from '../index.js';
+import {
+  getWorkspaceStatus,
+  getWorkspaceFileDiff,
+  MAX_NUMSTAT_FILES,
+  clearGitCommandLogs,
+  getGitCommandLogs,
+} from '../index.js';
 
 const execFileAsync = promisify(execFile);
 let repoDir = '';
@@ -162,5 +168,42 @@ describe('getWorkspaceStatus', () => {
     expect(status.ahead).toBe(0);
     expect(status.behind).toBe(0);
     expect(status.remotes).toEqual([]);
+  });
+
+  it('干净工作区只 spawn status(v2)/remote/rev-parse 三条命令，不跑 numstat/diff', async () => {
+    clearGitCommandLogs();
+    await getWorkspaceStatus({ cwd: repoDir });
+    const commands = getGitCommandLogs().map((entry) => entry.command);
+    expect(commands.length).toBeLessThanOrEqual(3);
+    expect(commands.some((cmd) => cmd.startsWith('git status') && cmd.includes('--porcelain=v2') && cmd.includes('--branch'))).toBe(true);
+    expect(commands.some((cmd) => cmd.includes('--numstat'))).toBe(false);
+    expect(commands.some((cmd) => /git diff\b/.test(cmd))).toBe(false);
+  });
+
+  it('改动数超过阈值时跳过 numstat，条目统计留空由面板按需回填', async () => {
+    const total = MAX_NUMSTAT_FILES + 1;
+    for (let i = 0; i < total; i += 1) {
+      writeFileSync(join(repoDir, `bulk-${i}.txt`), 'base\n');
+    }
+    await git(['add', '.']);
+    await git(['commit', '-q', '-m', 'bulk']);
+    for (let i = 0; i < total; i += 1) {
+      writeFileSync(join(repoDir, `bulk-${i}.txt`), 'changed\n');
+    }
+    clearGitCommandLogs();
+    const status = await getWorkspaceStatus({ cwd: repoDir });
+    const commands = getGitCommandLogs().map((entry) => entry.command);
+    expect(status.unstaged.length).toBe(total);
+    expect(status.unstaged[0]?.additions).toBeUndefined();
+    expect(commands.some((cmd) => cmd.includes('--numstat'))).toBe(false);
+  });
+
+  it('已暂存重命名带 oldPath 提示时不触发全量 status 反查', async () => {
+    await git(['mv', 'a.txt', 'renamed.txt']);
+    clearGitCommandLogs();
+    const diff = await getWorkspaceFileDiff('renamed.txt', 'staged', { cwd: repoDir }, 'a.txt');
+    const commands = getGitCommandLogs().map((entry) => entry.command);
+    expect(diff.status).toBe('renamed');
+    expect(commands.some((cmd) => cmd.startsWith('git status'))).toBe(false);
   });
 });
