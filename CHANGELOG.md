@@ -15,6 +15,7 @@
 - 控制台面板支持搜索 / 仅失败筛选、键盘导航与清空确认，输出按命令分区展示
 - 工作树改为两行展示，绑定分支支持手动折叠且默认展开
 - 差异对比默认自动换行，文件历史视图放宽差异区并按视口自适应
+- 性能优化：工作区轮询在页面隐藏/窗口失焦时暂停、无变化指数退避（3s→30s）并复用首屏探测结果；`getWorkspaceStatus` 合并为 `status --porcelain=v2 --branch -z -uall`（干净仓库 3 次 spawn，超过 300 个改动文件跳过 numstat 并由面板打开差异时按需回填）；`findMyBranches` 单次 `git log --all` 图扫描 + 紧凑位掩码 + 结果缓存，超大历史显式报错；`updateBranches` 只读阶段批量化为一次 for-each-ref + 一次 config --get-regexp + fetch 后一次 for-each-ref；`getBranches` 合并为 4 次 spawn 并缓存 ahead/behind；提交详情复用 `diffs` 去掉重复请求；VS Code 提交列表首屏分页 100 条并支持「加载更多」；`getStagedFileDiff` 支持 oldPath 提示跳过全量 status；控制台空闲轮询退避；`/git-check-repos` 增加并发池；写路由排队超时返回 409 避免延迟生效；鉴权摘要预计算
 
 ### 修复
 

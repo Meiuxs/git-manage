@@ -15,7 +15,7 @@
 | worktree | `worktree list --porcelain` / `add` / `remove` / `prune` | 2.7（remove 需 2.17） |
 | 改写非 HEAD 提交 | `rebase -i` + `GIT_SEQUENCE_EDITOR` | 2.2 |
 | 远程地址 | `remote get-url [--push]` | 2.7 |
-| 状态/日志/差异/冲突 | `status --porcelain=v1`、`log --format`、`diff`、`show :2:` | 1.7 之前 |
+| 状态/日志/差异/冲突 | `status --porcelain=v1` / `v2 --branch`(2.11)、`log --format`、`diff`、`show :2:`、`rev-parse --git-dir` | ≤ 2.11 |
 | 未推送/未拉取计数 | `rev-list --count A..B`（本次替换） | 1.x |
 
 因此 `MIN_GIT_VERSION = 2.20.0`（见 `packages/core/src/git/version.ts`）。UOS 自带 2.20.1 满足要求。
@@ -101,7 +101,7 @@ npx vitest run packages/openchamber/service
 `--diff-merges`(2.31)、`--show-scope`(2.26)、`--no-object-names`(2.31)、`--no-write-fetch-head` / `--show-object-format`(2.29)、
 `fetch --atomic`(2.31)、`stash show --include-untracked`(2.32)、`git restore` / `git switch`(2.23)、
 `branch --show-current`(2.22)、`REBASE_HEAD` 伪引用(2.22+ 才稳定提供)、`merge-tree --write-tree`(2.38)、
-`init --initial-branch`(2.28)、`status --porcelain=v2`(2.11，但未采用，统一 v1)。
+`init --initial-branch`(2.28)。（`status --porcelain=v2` 自 2.11 起支持，本轮性能优化采用并在 2.20.1 实测。）
 
 **本轮发现并修复的不兼容/健壮性问题**：
 
@@ -109,7 +109,7 @@ npx vitest run packages/openchamber/service
 |------|------|------|
 | `packages/core/src/git/smart-checkout.ts` | 冲突状态通过 `refExists('REBASE_HEAD')` 判断，2.20 实时依赖 2.22+ 伪引用 | 改 `isRebasing(options)` 检查 rebase-merge / rebase-apply 目录 |
 | `packages/core/src/git/branches.ts` `getBranchUpstream` | 解析 `branch -vv` 本地化输出/错误文本，非中英文 locale 失效 | 改 `for-each-ref --format=%(upstream:short)%09%(upstream:remotename) refs/heads/<branch>`，输出与 locale 无关（2.20.1 实测支持） |
-| `packages/core/src/git/branches.ts` `findMyBranches` | 逐分支 spawn `git log <branch> --not <others>` 判定独有提交，分支多时 O(N) 进程 | 改为单次 `git log --topo-order --format=%H%x09%P%x09%ae%x09%an --branches --remotes` 构图 + BigInt 位掩码向上传播，选项在 2.20.1 实测可用；另保留 `git log --all --format=%ae%n%an` 取作者索引 |
+| `packages/core/src/git/branches.ts` `findMyBranches` | 逐分支 spawn `git log <branch> --not <others>` 判定独有提交，分支多时 O(N) 进程 | 改为单次 `git log --all --topo-order --format=%H%x09%P%x09%ae%x09%an` 构图 + BigInt 位掩码向上传播（作者信息随同一次扫描收集，不再额外 spawn），选项在 2.20.1 实测可用 |
 
 其余扫描到的命令选项逐条核对均 ≤ 2.20，包括：`status --porcelain=v1 -z`、`rebase --autostash`、`stash list --format`、
 `log --format=%cI`、`worktree list --porcelain`、`symbolic-ref --short HEAD`、`rev-list --count`、`show :2:/:3:`、
@@ -125,3 +125,18 @@ npx vitest run packages/openchamber/service
 
 - 用工作区 `packages/core/dist/index.js` 跑分支更新、Pull into Current、冲突对话框、worktree、stash、rebase、for-each-ref 图扫描等 17 项 API 端到端流程：**17/17 通过**（对照宿主 Git 2.55 同样全部通过）。
 - 已知未覆盖：真实 VS Code 集成测试（`test:integration`）需桌面环境与下载 VS Code，未在本机执行；依赖内网私有 registry 时 `pnpm audit` 接口不可用，CI 审计 job 已设为非阻断。
+
+## 8. 2026-12-20 性能优化复检（工作区轮询 / 分支扫描 / 批量更新）
+
+**新增到 git 调用的用法（全部在 PortableGit 2.20.1 实测可用）**：
+
+| 场景 | 命令 | 最低版本 |
+|------|------|----------|
+| 工作区状态合并 | `status --porcelain=v2 --branch -z -uall` | 2.11 |
+| 操作状态探测 | `rev-parse --git-dir` + Node `fs.existsSync` 检查 `MERGE_HEAD` / `rebase-merge` / `rebase-apply` | 1.x |
+| 本地分支与上游批量读取 | `for-each-ref --format=%(refname:short)%09%(objectname)%09%(upstream)%09%(upstream:short)%09%(upstream:remotename)` | 2.20.1 实测支持 |
+| 更新策略批量读取 | `config --get-regexp` 读取 `branch.*.rebase` / `pull.rebase` | 1.x |
+| 我的分支图扫描 | 单次 `git log --all --topo-order --format=%H%x09%P%x09%ae%x09%an` | 1.x |
+| 提交详情元信息 | `git show -s --format=...`（不再附带 `--stat`） | 1.x |
+
+**实测**：把 PATH 指向 `D:\Code\.git2201\portable\cmd` 后，用 `packages/core/dist/index.js` 跑 `getWorkspaceStatus`（干净/v2 重命名/未跟踪）、staged 重命名 `getWorkspaceFileDiff(..., oldPath)`、`listBranches`、`findMyBranches`、`getCurrentAuthor`、`getCommitDetail`（普通/根提交）、`getCommitFileDiffs`、`updateBranches` 共 12 项，**12/12 通过**。静态兼容扫描测试已移除旧的 `status --porcelain=v2` 禁用规则（2.11 < 2.20，合法）。
