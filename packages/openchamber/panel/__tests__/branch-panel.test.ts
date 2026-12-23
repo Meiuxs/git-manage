@@ -7,6 +7,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createBranchPanel } from '../components/branch-panel';
+import type { WorktreeInfo } from '../components/worktrees-group';
 import { showContextMenu } from '../components/context-menu';
 import { createInitialState, getState, setState, stateManager, Branch } from '../state';
 import { ServiceClient } from '../service';
@@ -95,7 +96,8 @@ describe('branch-panel', () => {
   function createPanel(
     onBranchSelect: ReturnType<typeof vi.fn> = vi.fn(),
     onSelectionCleared: ReturnType<typeof vi.fn> = vi.fn(),
-    service: ServiceClient = createServiceMock()
+    service: ServiceClient = createServiceMock(),
+    onOpenWorktree?: (worktree: WorktreeInfo) => void,
   ) {
     const host = { toast: vi.fn().mockResolvedValue(undefined) } as unknown as HostClient;
     const panel = createBranchPanel(
@@ -104,7 +106,8 @@ describe('branch-panel', () => {
       '/repo',
       host,
       onBranchSelect,
-      onSelectionCleared
+      onSelectionCleared,
+      onOpenWorktree,
     );
     dispose = panel.dispose;
     return panel;
@@ -218,6 +221,34 @@ describe('branch-panel', () => {
 
     (container.querySelector('[data-worktrees] [data-path]') as HTMLElement).click();
     expect(onSelectionCleared).not.toHaveBeenCalled();
+  });
+
+  it('onOpenWorktree 应透传到 Worktrees 分组（右键菜单与双击均触发）', async () => {
+    setState(s => { s.branches = makeBranches(); });
+    const worktrees = [
+      { path: '/repo', head: 'aaaaaaa1111', branch: 'refs/heads/main', bare: false, detached: false, locked: null, isMain: true },
+      { path: '/repo-feat', head: 'bbbbbbb2222', branch: 'refs/heads/feat', bare: false, detached: false, locked: null, isMain: false },
+    ];
+    const service = {
+      ...createServiceMock(),
+      listWorktrees: vi.fn().mockResolvedValue(worktrees),
+    } as unknown as ServiceClient;
+    const onOpenWorktree = vi.fn();
+    createPanel(vi.fn(), vi.fn(), service, onOpenWorktree);
+    await new Promise(r => setTimeout(r, 0));
+
+    const row = container.querySelector<HTMLElement>('[data-worktrees] [data-path="/repo-feat"]')!;
+    row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    const openItem = [...document.querySelectorAll<HTMLElement>('.gm-dropdown-item')]
+      .find(el => el.textContent === t('worktree.openLocalChanges'));
+    expect(openItem).toBeTruthy();
+    openItem!.click();
+    expect(onOpenWorktree).toHaveBeenCalledTimes(1);
+    expect(onOpenWorktree).toHaveBeenLastCalledWith(expect.objectContaining({ path: '/repo-feat' }));
+
+    row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    expect(onOpenWorktree).toHaveBeenCalledTimes(2);
+    expect(onOpenWorktree).toHaveBeenLastCalledWith(expect.objectContaining({ path: '/repo-feat' }));
   });
 
   it('分支搜索词应同时过滤工作树行', async () => {

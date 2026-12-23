@@ -6,6 +6,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createWorktreesGroup } from '../components/worktrees-group';
+import type { WorktreeInfo } from '../components/worktrees-group';
 import type { ServiceClient } from '../service';
 import { setLocale, t } from '../i18n';
 import { createInitialState, setState } from '../state';
@@ -50,9 +51,13 @@ describe('worktrees-group', () => {
   });
 
   /** 创建分组并登记清理 */
-  function create(service: ServiceClient, host?: HostClient) {
+  function create(
+    service: ServiceClient,
+    host?: HostClient,
+    onOpenWorktree?: (worktree: WorktreeInfo) => void,
+  ) {
     const hostClient = host ?? ({ toast: vi.fn().mockResolvedValue(undefined) } as unknown as HostClient);
-    const handle = createWorktreesGroup(container, service, '/repo', hostClient);
+    const handle = createWorktreesGroup(container, service, '/repo', hostClient, onOpenWorktree);
     dispose = handle.dispose;
     return handle;
   }
@@ -435,6 +440,131 @@ describe('worktrees-group', () => {
     header.click();
     expect(header.getAttribute('aria-expanded')).toBe('true');
     expect(list.hidden).toBe(false);
+  });
+
+  it('无打开回调时右键菜单不出现查看本地更改，双击也不触发', async () => {
+    const toast = vi.fn().mockResolvedValue(undefined);
+    const service = {
+      listWorktrees: vi.fn().mockResolvedValue([wt()]),
+    } as unknown as ServiceClient;
+
+    create(service, { toast } as unknown as HostClient);
+    await flush();
+
+    rightClick(container.querySelector('[data-path]') as HTMLElement);
+    expect(menuItem(t('worktree.openLocalChanges'))).toBeUndefined();
+    closeMenu();
+
+    const row = container.querySelector('[data-path]') as HTMLElement;
+    expect(row.getAttribute('title')).toBe('/repo');
+    expect(() => row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))).not.toThrow();
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it('提供回调时右键「查看本地更改」与双击均触发打开，单次点击只折叠不打开', async () => {
+    const onOpenWorktree = vi.fn();
+    const service = {
+      listWorktrees: vi.fn().mockResolvedValue([
+        wt(),
+        wt({ path: '/repo-feat', branch: 'refs/heads/feat', isMain: false }),
+      ]),
+    } as unknown as ServiceClient;
+
+    create(service, undefined, onOpenWorktree);
+    await flush();
+
+    const rows = container.querySelectorAll<HTMLElement>('[data-path]');
+    const feat = rows[1]!;
+    expect(feat.getAttribute('title')).toContain(t('worktree.openLocalChangesHint'));
+
+    // 单次点击仍只折叠/展开，不触发打开
+    feat.click();
+    expect(onOpenWorktree).not.toHaveBeenCalled();
+    expect(feat.getAttribute('aria-expanded')).toBe('false');
+
+    // 右键菜单项出现且可点，点击触发回调
+    rightClick(feat);
+    const item = menuItem(t('worktree.openLocalChanges'));
+    expect(item).toBeTruthy();
+    expect(item!.dataset.disabled).toBeUndefined();
+    expect(item!.getAttribute('aria-disabled')).toBeNull();
+    item!.click();
+    expect(onOpenWorktree).toHaveBeenCalledTimes(1);
+    expect(onOpenWorktree).toHaveBeenLastCalledWith(expect.objectContaining({ path: '/repo-feat' }));
+
+    // 双击快捷入口同样触发
+    feat.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    expect(onOpenWorktree).toHaveBeenCalledTimes(2);
+    expect(onOpenWorktree).toHaveBeenLastCalledWith(expect.objectContaining({ path: '/repo-feat' }));
+  });
+
+  it('键盘 Enter/Space 在提供回调时仍只折叠展开，不触发打开', async () => {
+    const onOpenWorktree = vi.fn();
+    const service = {
+      listWorktrees: vi.fn().mockResolvedValue([wt()]),
+    } as unknown as ServiceClient;
+
+    create(service, undefined, onOpenWorktree);
+    await flush();
+
+    const row = container.querySelector<HTMLElement>('[data-path]')!;
+    row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(row.getAttribute('aria-expanded')).toBe('false');
+    row.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    expect(row.getAttribute('aria-expanded')).toBe('true');
+    expect(onOpenWorktree).not.toHaveBeenCalled();
+  });
+
+  it('bare 工作树不可打开：菜单项置灰并给出原因，双击弹出可见提示且不触发回调', async () => {
+    const onOpenWorktree = vi.fn();
+    const toast = vi.fn().mockResolvedValue(undefined);
+    const service = {
+      listWorktrees: vi.fn().mockResolvedValue([
+        wt(),
+        wt({ path: '/repo-bare', branch: null, bare: true, isMain: false }),
+      ]),
+    } as unknown as ServiceClient;
+
+    create(service, { toast } as unknown as HostClient, onOpenWorktree);
+    await flush();
+
+    const bareRow = container.querySelector<HTMLElement>('[data-path="/repo-bare"]')!;
+    expect(bareRow.getAttribute('title')).toContain(t('worktree.bareCannotOpen'));
+
+    rightClick(bareRow);
+    const item = menuItem(t('worktree.openLocalChanges'))!;
+    expect(item.dataset.disabled).toBe('true');
+    expect(item.classList.contains('gm-dropdown-item-disabled')).toBe(true);
+    expect(item.getAttribute('aria-disabled')).toBe('true');
+    expect(item.title).toBe(t('worktree.bareCannotOpen'));
+    item.click();
+    expect(onOpenWorktree).not.toHaveBeenCalled();
+    closeMenu();
+
+    bareRow.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    expect(onOpenWorktree).not.toHaveBeenCalled();
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'error',
+      message: t('worktree.bareCannotOpen'),
+    }));
+  });
+
+  it('分组头右键时查看本地更改置灰并提示需在具体工作树上使用', async () => {
+    const onOpenWorktree = vi.fn();
+    const service = {
+      listWorktrees: vi.fn().mockResolvedValue([wt()]),
+    } as unknown as ServiceClient;
+
+    create(service, undefined, onOpenWorktree);
+    await flush();
+
+    rightClick(container.querySelector('[data-worktree-header]') as HTMLElement);
+    const item = menuItem(t('worktree.openLocalChanges'))!;
+    expect(item.dataset.disabled).toBe('true');
+    expect(item.title).toBe(t('worktree.openSelectWorktree'));
+    item.click();
+    expect(onOpenWorktree).not.toHaveBeenCalled();
+    closeMenu();
   });
 
   it('dispose 应清空容器且后续加载不再渲染', async () => {

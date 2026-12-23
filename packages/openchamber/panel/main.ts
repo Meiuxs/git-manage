@@ -42,7 +42,7 @@ import {
   showProjectMenu,
   sameDirectory,
 } from './components';
-import type { ProjectMenuOptions } from './components';
+import type { ProjectMenuOptions, WorktreeInfo } from './components';
 import { showAlertDialog, showConfirmDialog, showCreateBranchDialog, closeAllDialogs } from './components/dialogs';
 import { showSettingsMenu } from './components/settings-menu';
 import { bindResizer } from './components/resizer';
@@ -67,6 +67,10 @@ let activeDetailTab: 'changes' | 'details' = 'changes';
 let detailWidth: number | null = null;
 /** 首次加载是否已决定默认视图（有改动 → 本地更改；干净 → 所有提交） */
 let viewInitialized = false;
+/** 打开工作树后强制落在「本地更改」视图（即使工作区干净）；由 render 消费 */
+let forceWorkspaceView = false;
+/** 当前渲染实例的「切到本地更改并刷新」入口；未渲染时为 null */
+let openWorkspaceView: (() => void) | null = null;
 /** 底部面板高度（拖动后本次会话内保持；null 表示使用 CSS 默认高度） */
 let bottomPanelHeight: number | null = null;
 /** 当前面板正在查看的目录（默认等于会话目录，手动切换后为覆盖目录） */
@@ -104,6 +108,7 @@ function getDir(): string {
 function clearAll(): void {
   clearBootTimers();
   bootStepEl = null;
+  openWorkspaceView = null;
   for (const d of disposables) {
     d.dispose();
   }
@@ -207,17 +212,25 @@ function getProjectMenuOptions(): ProjectMenuOptions {
  * 切换当前查看的项目
  * @param targetDirectory - 目标仓库目录
  * @param projectName - 覆盖态显示名；回到会话项目时传 null
+ * @param options.openWorkspace - 切换完成后强制进入「本地更改」视图（打开工作树场景）
  */
 async function switchProject(
   targetDirectory: string,
   projectName: string | null,
+  options: { openWorkspace?: boolean } = {},
 ): Promise<void> {
-  if (!targetDirectory) return;
+  forceWorkspaceView = Boolean(options.openWorkspace);
+  if (!targetDirectory) {
+    forceWorkspaceView = false;
+    return;
+  }
   if (loadingData || rendering) {
+    forceWorkspaceView = false;
     void host.toast({ kind: 'info', message: t('project.switchBusy') }).catch(() => {});
     return;
   }
   if (directory && sameDirectory(targetDirectory, directory)) {
+    forceWorkspaceView = false;
     // 已在该目录：若是回到会话项目，顺便清掉覆盖名
     if (sessionDirectory && sameDirectory(targetDirectory, sessionDirectory)) {
       activeOverrideName = null;
@@ -262,6 +275,82 @@ function basenameOfDirectoryFallback(targetDirectory: string): string {
   return parts[parts.length - 1] ?? targetDirectory;
 }
 
+/**
+ * 打开某个 worktree 的本地更改（未暂存/已暂存/未跟踪）
+ * 预检通过后：同目录直接切到本地更改并刷新；不同目录切换项目并强制落在本地更改视图
+ * @param worktree - 目标工作树
+ */
+async function openWorktreeLocalChanges(worktree: WorktreeInfo): Promise<void> {
+  if (worktree.bare) {
+    void host.toast({ kind: 'error', message: t('worktree.bareCannotOpen') }).catch(() => {});
+    return;
+  }
+  const targetDirectory = worktree.path;
+  // 拒绝空路径与控制字符，避免把畸形路径传给服务端
+  if (!targetDirectory || /[\0\r\n]/.test(targetDirectory)) {
+    console.error(JSON.stringify({
+      prefix: '[main]',
+      event: 'open_worktree_invalid_path',
+      path: targetDirectory,
+    }));
+    void host.toast({ kind: 'error', message: t('worktree.openFailed') }).catch(() => {});
+    return;
+  }
+  if (loadingData || rendering) {
+    void host.toast({ kind: 'info', message: t('project.switchBusy') }).catch(() => {});
+    return;
+  }
+
+  // 打开前确认目标仍是可操作的 Git 工作区（bare/缺失/普通目录都会被拒绝）
+  let isRepo = false;
+  try {
+    isRepo = await service.isGitRepository(targetDirectory);
+  } catch (e) {
+    console.error(JSON.stringify({
+      prefix: '[main]',
+      event: 'open_worktree_probe_error',
+      path: targetDirectory,
+      error: String(e),
+    }));
+    void host.toast({ kind: 'error', message: t('worktree.openFailed') }).catch(() => {});
+    return;
+  }
+  if (!isRepo) {
+    console.error(JSON.stringify({
+      prefix: '[main]',
+      event: 'open_worktree_not_repo',
+      path: targetDirectory,
+    }));
+    void host.toast({ kind: 'error', message: t('worktree.notGitRepo') }).catch(() => {});
+    return;
+  }
+
+  console.debug(JSON.stringify({
+    prefix: '[main]',
+    event: 'open_worktree_local_changes',
+    path: targetDirectory,
+  }));
+
+  if (directory && sameDirectory(targetDirectory, directory)) {
+    if (openWorkspaceView) {
+      openWorkspaceView();
+    } else {
+      // 极少见：面板尚未渲染完成，按强制本地更改视图重建一次
+      forceWorkspaceView = true;
+      await loadData({ reset: true });
+    }
+    return;
+  }
+
+  await switchProject(targetDirectory, basenameOfDirectoryFallback(targetDirectory), {
+    openWorkspace: true,
+  });
+  // 切换成功但探测为非仓库（例如探测与切换之间目录被移除）：已渲染 not-repo 空态，补可见错误
+  if (directory && sameDirectory(targetDirectory, directory) && lastProbe !== 'repo') {
+    void host.toast({ kind: 'error', message: t('worktree.notGitRepo') }).catch(() => {});
+  }
+}
+
 /** not-repo 空态：提供「切换项目」入口，避免用户被迫切会话 */
 function renderNotGitEmptyState(): void {
   renderEmptyState('main.notGitTitle', 'main.notGitBody', {
@@ -284,6 +373,7 @@ async function render(): Promise<void> {
     clearAll();
 
     if (!directory) {
+      forceWorkspaceView = false;
       renderEmptyState('main.loadingTitle', 'main.loadingBody');
       return;
     }
@@ -291,13 +381,18 @@ async function render(): Promise<void> {
     const probe = lastProbe ?? await probeGitRepository();
     lastProbe = probe;
     if (probe === 'service-unavailable') {
+      forceWorkspaceView = false;
       renderEmptyState('main.serviceNotApprovedTitle', 'main.serviceNotApprovedBody');
       return;
     }
     if (probe === 'not-repo') {
+      forceWorkspaceView = false;
       renderNotGitEmptyState();
       return;
     }
+    // 本次渲染是否需要在首次探测后强制进入本地更改视图（打开工作树场景）
+    const openWorkspaceOnInit = forceWorkspaceView;
+    forceWorkspaceView = false;
 
     // 主布局: 上下结构 (内容 + 底部Tab栏)
     const mainLayout = html`
@@ -368,7 +463,9 @@ async function render(): Promise<void> {
         loadCommitsForBranch(branch.name);
       },
       // 点击分支面板空白区域：取消选中并清除分支过滤，恢复全部提交
-      () => { clearBranchFilter(); }
+      () => { clearBranchFilter(); },
+      // Worktrees 分组：打开某个工作树的本地更改
+      (worktree) => { void openWorktreeLocalChanges(worktree); },
     );
     disposables.push(branchPanelComp);
 
@@ -688,6 +785,11 @@ async function render(): Promise<void> {
       detailResizer.hidden = cleanWorkspace;
       workspaceComp.setActive(view === 'workspace');
     };
+    // 供分支面板「查看本地更改」在同目录场景直接切视图并刷新（无需整体重建）
+    openWorkspaceView = () => {
+      setView('workspace');
+      void workspaceComp.refreshNow();
+    };
 
     /** 切换右侧页签（本次会话内记忆） */
     const setDetailTab = (tab: 'changes' | 'details'): void => {
@@ -711,12 +813,25 @@ async function render(): Promise<void> {
     setView(getState().view);
     if (!viewInitialized) {
       viewInitialized = true;
+      const viewBeforeProbe = getState().view;
       void (async () => {
         const initialStatus = await workspaceComp.refreshNow();
+        // 打开工作树：即使工作区干净也停在本地更改视图（空态由工作区视图展示）
+        if (openWorkspaceOnInit) {
+          if (!initialStatus) {
+            void host.toast({ kind: 'error', message: t('workspace.refreshFailed') }).catch(() => {});
+          }
+          setView('workspace');
+          return;
+        }
+        // 探测期间用户已手动切换视图（例如点了「本地更改」或打开了工作树）：不覆盖用户选择
+        if (getState().view !== viewBeforeProbe) return;
         if (!initialStatus) return;
         const dirty = initialStatus.staged.length + initialStatus.unstaged.length > 0;
         setView(dirty ? 'workspace' : 'history');
       })();
+    } else if (openWorkspaceOnInit) {
+      setView('workspace');
     }
 
     root.appendChild(mainLayout);
@@ -1353,6 +1468,7 @@ async function init(): Promise<void> {
       directory = null;
       activeOverrideName = null;
       lastProbe = null;
+      forceWorkspaceView = false;
       return;
     }
 
@@ -1371,6 +1487,7 @@ async function init(): Promise<void> {
     directory = dir;
     activeOverrideName = null;
     lastProbe = null;
+    forceWorkspaceView = false;
     loadData({ reset: true });
   });
 }
