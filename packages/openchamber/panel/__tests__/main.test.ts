@@ -26,6 +26,8 @@ const {
   workspaceRefreshMock,
   projectOptions,
   showProjectMenuMock,
+  branchPanelArgs,
+  workspaceOptions,
 } = vi.hoisted(() => {
   const hostHooks: {
     onReady: ((ctx: unknown) => void) | null;
@@ -46,6 +48,8 @@ const {
   const workspaceRefreshMock = vi.fn().mockResolvedValue(null);
   const projectOptions: { current: CapturedProjectOptions | null } = { current: null };
   const showProjectMenuMock = vi.fn();
+  const branchPanelArgs: { current: unknown[] | null } = { current: null };
+  const workspaceOptions: { current: { allowHostFiles?: boolean } | null } = { current: null };
   return {
     hostHooks,
     toastMock,
@@ -53,6 +57,8 @@ const {
     workspaceRefreshMock,
     projectOptions,
     showProjectMenuMock,
+    branchPanelArgs,
+    workspaceOptions,
   };
 });
 
@@ -78,18 +84,24 @@ vi.mock('../service', () => ({
 
 // 重型子组件打桩：只保留 dispose 句柄，避免真实渲染分支/提交/详情面板
 vi.mock('../components', () => ({
-  createBranchPanel: () => ({ dispose: vi.fn(), expandAll: vi.fn(), collapseAll: vi.fn() }),
+  createBranchPanel: (...args: unknown[]) => {
+    branchPanelArgs.current = args;
+    return { dispose: vi.fn(), expandAll: vi.fn(), collapseAll: vi.fn() };
+  },
   createCommitListPanel: () => ({ dispose: vi.fn() }),
   createFileDiffPanel: () => ({ dispose: vi.fn() }),
   createCommitDetailPanel: () => ({ dispose: vi.fn() }),
   createConsolePanel: () => ({ dispose: vi.fn() }),
   createSidebar: () => ({ dispose: vi.fn() }),
   createViewNav: () => ({ dispose: vi.fn() }),
-  createWorkspaceView: () => ({
-    dispose: vi.fn(),
-    setActive: vi.fn(),
-    refreshNow: workspaceRefreshMock,
-  }),
+  createWorkspaceView: (_center: unknown, _preview: unknown, options: { allowHostFiles?: boolean }) => {
+    workspaceOptions.current = options;
+    return {
+      dispose: vi.fn(),
+      setActive: vi.fn(),
+      refreshNow: workspaceRefreshMock,
+    };
+  },
   createProjectSwitcher: (_container: unknown, options: CapturedProjectOptions) => {
     projectOptions.current = options;
     return { dispose: vi.fn(), update: vi.fn() };
@@ -128,6 +140,8 @@ describe('main 底部页签（Kit mountTabs）', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     projectOptions.current = null;
+    branchPanelArgs.current = null;
+    workspaceOptions.current = null;
     // 每次用例重建 #root 并重置模块注册表，让 main 模块重新执行 init()、
     // 重置其模块级目录/页签状态，保证用例间相互独立
     document.body.innerHTML = '<div id="root"></div>';
@@ -409,6 +423,220 @@ describe('main 底部页签（Kit mountTabs）', () => {
 
     action?.click();
     expect(showProjectMenuMock).toHaveBeenCalledTimes(1);
+  });
+
+  /** worktree 测试数据结构 */
+  type TestWorktree = {
+    path: string;
+    head: string;
+    branch: string | null;
+    bare: boolean;
+    detached: boolean;
+    locked: string | null;
+    isMain: boolean;
+  };
+
+  /** 取出 main 传给分支面板的 onOpenWorktree 回调 */
+  const openWorktreeCallback = () => (
+    branchPanelArgs.current?.[6] as (worktree: TestWorktree) => void
+  );
+
+  /** 构造 worktree 数据 */
+  const makeWorktree = (
+    path: string,
+    overrides: Partial<TestWorktree> = {},
+  ): TestWorktree => ({
+    path,
+    head: 'aaaaaaa1111111111111111111111111111111111',
+    branch: 'refs/heads/feat',
+    bare: false,
+    detached: false,
+    locked: null,
+    isMain: false,
+    ...overrides,
+  });
+
+  /** 工作区状态夹具 */
+  const workspaceStatus = (dirty: boolean) => ({
+    currentBranch: 'feat',
+    hasCommits: true,
+    upstream: null,
+    remotes: [],
+    ahead: 0,
+    behind: 0,
+    staged: [],
+    unstaged: dirty ? [{ path: 'a.ts', status: 'modified' }] : [],
+    conflicted: [],
+  });
+
+  it('打开工作树：目标为当前目录时直接切到本地更改并刷新', async () => {
+    hostHooks.onDirectory?.('/repo');
+    await flush();
+    workspaceRefreshMock.mockClear();
+    serviceMock.isGitRepository.mockClear();
+    workspaceRefreshMock.mockResolvedValueOnce(workspaceStatus(true));
+
+    openWorktreeCallback()(makeWorktree('/repo', { isMain: true }));
+    await flush();
+
+    expect(serviceMock.isGitRepository).toHaveBeenCalledWith('/repo');
+    expect(workspaceRefreshMock).toHaveBeenCalledTimes(1);
+    expect(root.querySelector('.gm-workspace-pane')?.hasAttribute('hidden')).toBe(false);
+    expect(root.querySelector('.gm-pane-commits')?.hasAttribute('hidden')).toBe(true);
+    expect(workspaceOptions.current?.allowHostFiles).toBe(true);
+  });
+
+  it('打开工作树：切换到其他目录后即使工作区干净也落在本地更改视图', async () => {
+    hostHooks.onDirectory?.('/repo');
+    await flush();
+    serviceMock.isGitRepository.mockClear();
+    workspaceRefreshMock.mockResolvedValueOnce(workspaceStatus(false));
+
+    openWorktreeCallback()(makeWorktree('/work/wt-feat'));
+    await flush();
+    await flush();
+
+    expect(serviceMock.isGitRepository).toHaveBeenCalledWith('/work/wt-feat');
+    expect(projectOptions.current?.getActiveDirectory()).toBe('/work/wt-feat');
+    expect(projectOptions.current?.getActiveName()).toBe('wt-feat');
+    expect(root.querySelector('.gm-workspace-pane')?.hasAttribute('hidden')).toBe(false);
+    expect(root.querySelector('.gm-pane-commits')?.hasAttribute('hidden')).toBe(true);
+    // 非会话目录：宿主 files 源文件编辑保持禁用，仅只读查看差异
+    expect(workspaceOptions.current?.allowHostFiles).toBe(false);
+  });
+
+  it('打开工作树：切换到其他目录且工作区有改动时展示改动并回到 workspace 视图', async () => {
+    hostHooks.onDirectory?.('/repo');
+    await flush();
+    workspaceRefreshMock.mockResolvedValueOnce(workspaceStatus(true));
+
+    openWorktreeCallback()(makeWorktree('/work/wt-dirty'));
+    await flush();
+    await flush();
+
+    expect(projectOptions.current?.getActiveDirectory()).toBe('/work/wt-dirty');
+    expect(root.querySelector('.gm-workspace-pane')?.hasAttribute('hidden')).toBe(false);
+    expect(root.querySelector('.gm-workspace-pane')?.classList.contains('gm-workspace-pane--clean')).toBe(false);
+    expect(root.querySelector('.gm-pane-detail')?.classList.contains('gm-pane-detail--workspace')).toBe(true);
+  });
+
+  it('打开工作树：非仓库路径提示错误且不切换目录', async () => {
+    hostHooks.onDirectory?.('/repo');
+    await flush();
+    serviceMock.isGitRepository.mockResolvedValueOnce(false);
+    toastMock.mockClear();
+
+    openWorktreeCallback()(makeWorktree('/not-a-repo'));
+    await flush();
+
+    expect(projectOptions.current?.getActiveDirectory()).toBe('/repo');
+    expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'error',
+      message: '该路径不是有效的 Git 工作区，无法打开',
+    }));
+  });
+
+  it('打开工作树：预检异常提示打开失败且不切换目录', async () => {
+    hostHooks.onDirectory?.('/repo');
+    await flush();
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      serviceMock.isGitRepository.mockRejectedValueOnce(new Error('boom'));
+      toastMock.mockClear();
+
+      openWorktreeCallback()(makeWorktree('/work/wt-err'));
+      await flush();
+
+      expect(projectOptions.current?.getActiveDirectory()).toBe('/repo');
+      expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
+        kind: 'error',
+        message: '打开工作树失败，请检查路径后重试',
+      }));
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('打开工作树：bare 工作树直接拒绝并提示原因', async () => {
+    hostHooks.onDirectory?.('/repo');
+    await flush();
+    serviceMock.isGitRepository.mockClear();
+    toastMock.mockClear();
+
+    openWorktreeCallback()(makeWorktree('/repo-bare', { bare: true }));
+    await flush();
+
+    expect(serviceMock.isGitRepository).not.toHaveBeenCalled();
+    expect(projectOptions.current?.getActiveDirectory()).toBe('/repo');
+    expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'error',
+      message: '裸仓库没有工作区，无法查看本地更改',
+    }));
+  });
+
+  it('打开工作树：非法路径（空值/控制字符）直接拒绝并提示失败', async () => {
+    hostHooks.onDirectory?.('/repo');
+    await flush();
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      serviceMock.isGitRepository.mockClear();
+      toastMock.mockClear();
+
+      openWorktreeCallback()(makeWorktree('/bad\npath'));
+      openWorktreeCallback()(makeWorktree(''));
+      await flush();
+
+      expect(serviceMock.isGitRepository).not.toHaveBeenCalled();
+      expect(toastMock).toHaveBeenCalledTimes(2);
+      expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
+        kind: 'error',
+        message: '打开工作树失败，请检查路径后重试',
+      }));
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('打开工作树：切换后探测为非仓库时显示空态并提示错误', async () => {
+    hostHooks.onDirectory?.('/repo');
+    await flush();
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      // 预检返回 true，切换后的 loadData 探测返回 false
+      serviceMock.isGitRepository
+        .mockResolvedValueOnce(true)
+        .mockResolvedValueOnce(false);
+      toastMock.mockClear();
+
+      openWorktreeCallback()(makeWorktree('/work/wt-gone'));
+      await flush();
+      await flush();
+
+      expect(root.querySelector('.oc-sdk-empty')).toBeTruthy();
+      expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
+        kind: 'error',
+        message: '该路径不是有效的 Git 工作区，无法打开',
+      }));
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('打开工作树：切换后工作区刷新失败时给出错误提示并保持本地更改视图', async () => {
+    hostHooks.onDirectory?.('/repo');
+    await flush();
+    workspaceRefreshMock.mockResolvedValueOnce(null);
+    toastMock.mockClear();
+
+    openWorktreeCallback()(makeWorktree('/work/wt-slow'));
+    await flush();
+    await flush();
+
+    expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'error',
+      message: '状态刷新失败',
+    }));
+    expect(root.querySelector('.gm-workspace-pane')?.hasAttribute('hidden')).toBe(false);
   });
 });
 

@@ -390,4 +390,37 @@ describe('场景：工作区（本地更改）', () => {
     }
     assert.equal(await git(['rev-parse', 'main'], bare), await git(['rev-parse', 'HEAD'], dir));
   });
+
+  test('linked worktree 可独立查看本地更改且与主仓库互不串扰', async () => {
+    const dir = await createRepo();
+    await git(['branch', 'feat'], dir);
+    const wtDir = mkdtempSync(join(tmpdir(), 'git-manage-sc-wt-'));
+    cleanups.push(wtDir);
+    rmSync(wtDir, { recursive: true, force: true });
+    await git(['worktree', 'add', '-q', wtDir, 'feat'], dir);
+
+    writeFileSync(join(wtDir, 'base.txt'), 'wt-unstaged\n');
+    writeFileSync(join(wtDir, 'staged.txt'), 'wt-staged\n');
+    await git(['add', 'staged.txt'], wtDir);
+    writeFileSync(join(wtDir, 'untracked.txt'), 'wt-untracked\n');
+
+    const status = await post('git-workspace-status', { directory: wtDir });
+    assert.equal(status.status, 200);
+    assert.ok(status.data.unstaged.some(e => e.path === 'base.txt'));
+    assert.ok(status.data.unstaged.some(e => e.path === 'untracked.txt'));
+    assert.ok(status.data.staged.some(e => e.path === 'staged.txt'));
+
+    const diff = await post('git-workspace-diff', {
+      directory: wtDir,
+      path: 'base.txt',
+      section: 'unstaged',
+    });
+    assert.equal(diff.status, 200);
+    assert.ok(diff.data.lines.some(l => l.type === 'add' && l.content === 'wt-unstaged'));
+
+    const mainStatus = await post('git-workspace-status', { directory: dir });
+    assert.equal(mainStatus.status, 200);
+    assert.equal(mainStatus.data.staged.length, 0);
+    assert.equal(mainStatus.data.unstaged.length, 0);
+  });
 });

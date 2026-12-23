@@ -11,7 +11,7 @@ import { getIcon } from '../icons';
 import { t } from '../i18n';
 import type { HostClient } from '@openchamber/sdk';
 import { showContextMenu } from './context-menu';
-import { createWorktreesGroup, type WorktreesGroupHandle } from './worktrees-group';
+import { createWorktreesGroup, type WorktreesGroupHandle, type WorktreeInfo } from './worktrees-group';
 import { treeCaret } from './tree-caret';
 import { mountSearchField } from '@openchamber/sdk/ui';
 import type { SearchFieldHandle } from '@openchamber/sdk/ui';
@@ -26,6 +26,7 @@ import type { SearchFieldHandle } from '@openchamber/sdk/ui';
  * @param onSelectionCleared 点击列表空白区域的取消选中回调（对齐 IntelliJ IDEA：
  *   分支面板存在选中分支 selectedBranch 或分支过滤 logBranch 时点击空白触发，
  *   由 main 清空选中态并恢复全部提交；两者都不存在时空操作不触发）
+ * @param onOpenWorktree 可选：在 Worktrees 分组打开某个工作树的本地更改
  * @returns 面板句柄（dispose 取消订阅、expandAll 展开全部分组、collapseAll 折叠全部分组）
  */
 export function createBranchPanel(
@@ -34,7 +35,8 @@ export function createBranchPanel(
   directory: string,
   host: HostClient,
   onBranchSelect: (branch: Branch) => void,
-  onSelectionCleared: () => void
+  onSelectionCleared: () => void,
+  onOpenWorktree?: (worktree: WorktreeInfo) => void,
 ): { dispose: () => void; expandAll: () => void; collapseAll: () => void } {
   let disposed = false;
   let listContainer: HTMLElement | null = null;
@@ -111,7 +113,7 @@ export function createBranchPanel(
       <div data-branch-groups></div>
     `;
     listContainer.append(worktreesHost, groupsHost);
-    worktreesGroup = createWorktreesGroup(worktreesHost, service, directory, host);
+    worktreesGroup = createWorktreesGroup(worktreesHost, service, directory, host, onOpenWorktree);
 
     listContainer.addEventListener('click', (e) => {
       // Worktrees 分组自己处理点击（折叠/右键），不能落入下方的空白清除逻辑

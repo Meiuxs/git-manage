@@ -332,3 +332,138 @@ describe('service 工作区路由', () => {
     expect(res.status).toBe(400);
   });
 });
+
+describe('service linked worktree 本地更改与安全边界', () => {
+  it('按 linked worktree 路径读取未暂存/已暂存/未跟踪改动与差异，主仓库互不串扰', async () => {
+    const wtDir = mkdtempSync(join(tmpdir(), 'gm-svc-wt 空间 中-'));
+    rmSync(wtDir, { recursive: true, force: true });
+    await git(['branch', 'feat']);
+    await git(['worktree', 'add', '-q', wtDir, 'feat']);
+    try {
+      // 链接工作区：a.txt 未暂存、staged.txt 已暂存、untracked.txt 未跟踪
+      writeFileSync(join(wtDir, 'a.txt'), 'two\n');
+      writeFileSync(join(wtDir, 'staged.txt'), 'staged-in-wt\n');
+      await git(['add', 'staged.txt'], wtDir);
+      writeFileSync(join(wtDir, 'untracked.txt'), 'untracked-in-wt\n');
+
+      expect((await call('git-is-repo', { directory: wtDir })).data).toBe(true);
+      expect((await call('git-is-repo', { directory: repoDir })).data).toBe(true);
+
+      const wtStatus = await call<WorkspaceStatusLike & {
+        staged: Array<{ path: string }>;
+        unstaged: Array<{ path: string; status?: string }>;
+      }>('git-workspace-status', { directory: wtDir });
+      expect(wtStatus.status).toBe(200);
+      expect(wtStatus.data.currentBranch).toBe('feat');
+      expect(wtStatus.data.staged.map(e => e.path)).toContain('staged.txt');
+      expect(wtStatus.data.unstaged.map(e => e.path)).toContain('a.txt');
+      expect(wtStatus.data.unstaged.map(e => e.path)).toContain('untracked.txt');
+
+      const unstaged = await call<FileDiffLike>('git-workspace-diff', {
+        directory: wtDir,
+        path: 'a.txt',
+        section: 'unstaged',
+      });
+      expect(unstaged.status).toBe(200);
+      expect(unstaged.data.lines.map(l => l.content)).toContain('two');
+
+      const staged = await call<FileDiffLike>('git-workspace-diff', {
+        directory: wtDir,
+        path: 'staged.txt',
+        section: 'staged',
+      });
+      expect(staged.status).toBe(200);
+      expect(staged.data.lines.map(l => l.content)).toContain('staged-in-wt');
+
+      const untracked = await call<FileDiffLike>('git-workspace-diff', {
+        directory: wtDir,
+        path: 'untracked.txt',
+        section: 'untracked',
+      });
+      expect(untracked.status).toBe(200);
+      expect(untracked.data.lines.map(l => l.content)).toContain('untracked-in-wt');
+
+      // 主仓库保持干净，不出现 worktree 的改动
+      const mainStatus = await call<WorkspaceStatusLike>('git-workspace-status', { directory: repoDir });
+      expect(mainStatus.status).toBe(200);
+      expect(mainStatus.data.staged).toEqual([]);
+      expect(mainStatus.data.unstaged).toEqual([]);
+      expect(mainStatus.data.conflicted).toEqual([]);
+      const mainDiff = await call<FileDiffLike>('git-workspace-diff', {
+        directory: repoDir,
+        path: 'staged.txt',
+        section: 'staged',
+      });
+      expect(JSON.stringify(mainDiff.data)).not.toContain('staged-in-wt');
+
+      // 主仓库改动不影响 worktree 状态
+      writeFileSync(join(repoDir, 'only-main.txt'), 'main\n');
+      const mainAfter = await call<WorkspaceStatusLike>('git-workspace-status', { directory: repoDir });
+      expect(mainAfter.data.unstaged.map(e => e.path)).toContain('only-main.txt');
+      const wtAfter = await call<WorkspaceStatusLike>('git-workspace-status', { directory: wtDir });
+      expect(wtAfter.data.unstaged.map(e => e.path)).not.toContain('only-main.txt');
+    } finally {
+      await git(['worktree', 'remove', '--force', wtDir], repoDir).catch(() => {});
+      rmSync(wtDir, { recursive: true, force: true });
+    }
+  });
+
+  it('非法目录 / bare / 非仓库 / 恶意字符串被安全拒绝，不执行命令也不读越界文件', async () => {
+    const bare = mkdtempSync(join(tmpdir(), 'gm-svc-bare-'));
+    const plain = mkdtempSync(join(tmpdir(), 'gm-svc-plain-'));
+    const outside = mkdtempSync(join(tmpdir(), 'gm-svc-outside-'));
+    const outsideFile = join(outside, 'secret.txt');
+    writeFileSync(outsideFile, 'TOP-SECRET-OUTSIDE\n');
+    const pwnFile = join(process.cwd(), 'gm-pwn-check.txt');
+    const maliciousDir = `${repoDir}; echo pwned > gm-pwn-check.txt`;
+    try {
+      await git(['init', '--bare'], bare);
+      expect(existsSync(pwnFile)).toBe(false);
+
+      // git-is-repo 对各类非法目录返回 false
+      for (const directory of [
+        bare,
+        plain,
+        join(outside, 'missing-dir'),
+        '--upload-pack=touch pwn',
+        maliciousDir,
+        `${repoDir}\u0000x`,
+      ]) {
+        const res = await call('git-is-repo', { directory });
+        expect(res.status, `is-repo ${directory}`).toBeLessThan(500);
+        expect(res.data, `is-repo ${directory}`).toBe(false);
+      }
+      expect(existsSync(pwnFile)).toBe(false);
+
+      // 状态接口：非工作区目录只能安全失败或返回空列表，不泄露文件
+      for (const directory of [bare, plain, maliciousDir]) {
+        const res = await call<WorkspaceStatusLike>('git-workspace-status', { directory });
+        if (res.status === 200) {
+          expect(res.data.staged).toEqual([]);
+          expect(res.data.unstaged).toEqual([]);
+          expect(res.data.conflicted).toEqual([]);
+        } else {
+          expect(res.status).toBeGreaterThanOrEqual(400);
+        }
+      }
+
+      // 差异接口：越界路径/非法目录被拒绝，且不返回仓库外内容
+      for (const [directory, path, section] of [
+        [repoDir, '../secret.txt', 'untracked'],
+        [repoDir, '..\\secret.txt', 'untracked'],
+        [bare, 'secret.txt', 'untracked'],
+        [plain, 'secret.txt', 'untracked'],
+      ] as Array<[string, string, string]>) {
+        const res = await call('git-workspace-diff', { directory, path, section });
+        expect(res.status, `${directory} ${path}`).not.toBe(200);
+        expect(JSON.stringify(res.data)).not.toContain('TOP-SECRET-OUTSIDE');
+      }
+      expect(existsSync(pwnFile)).toBe(false);
+    } finally {
+      rmSync(bare, { recursive: true, force: true });
+      rmSync(plain, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+      rmSync(pwnFile, { force: true });
+    }
+  });
+});

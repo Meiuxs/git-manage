@@ -26,6 +26,8 @@ export interface DropdownMenuItem {
   disabled?: boolean;
   /** 危险操作（删除/移除等），用错误色标记 */
   danger?: boolean;
+  /** 行提示（title/悬停说明，禁用项用于说明不可用原因） */
+  title?: string;
 }
 
 /** 已打开的下拉菜单实例（携带清理所需的全部引用） */
@@ -125,7 +127,11 @@ function createRow(item: DropdownMenuItem): HTMLElement {
     ? 'gm-dropdown-row gm-dropdown-item gm-dropdown-item-disabled'
     : 'gm-dropdown-row gm-dropdown-item';
   if (item.danger) row.classList.add('gm-dropdown-item-danger');
-  if (item.disabled) row.dataset.disabled = 'true';
+  if (item.disabled) {
+    row.dataset.disabled = 'true';
+    row.setAttribute('aria-disabled', 'true');
+  }
+  if (item.title) row.title = item.title;
 
   const check = document.createElement('span');
   check.className = 'git-dropdown-check gm-dropdown-check';

@@ -277,7 +277,26 @@ describe('dropdown-menu', () => {
       expect(document.getElementById(MENU_ID)).toBeTruthy();
       const row = getRow(getMenu(), 'locked');
       expect(row.dataset.disabled).toBe('true');
+      expect(row.getAttribute('aria-disabled')).toBe('true');
       expectThemedClass(row, 'gm-dropdown-item-disabled');
+    });
+
+    it('禁用条目应渲染 title 原因提示与 aria-disabled', () => {
+      const anchor = createAnchor('anchor-disabled-reason');
+      showDropdownMenu(
+        anchor,
+        [
+          { id: 'bare', label: '查看本地更改', disabled: true, title: '裸仓库没有工作区' },
+          { id: 'normal', label: '普通项' },
+        ],
+        vi.fn(),
+      );
+
+      const menu = getMenu();
+      expect(getRow(menu, 'bare').title).toBe('裸仓库没有工作区');
+      expect(getRow(menu, 'bare').getAttribute('aria-disabled')).toBe('true');
+      expect(getRow(menu, 'normal').title).toBe('');
+      expect(getRow(menu, 'normal').getAttribute('aria-disabled')).toBeNull();
     });
 
     it('checked 条目应渲染 ✓ 标记，未选中条目无标记', () => {

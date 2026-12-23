@@ -89,6 +89,7 @@ function branchLabel(worktree: WorktreeInfo): string {
  * @param service 服务客户端
  * @param directory 仓库目录
  * @param host 宿主客户端（toast 提示）
+ * @param onOpenWorktree 可选：打开某个 worktree 的本地更改（右键菜单与双击行触发）
  * @returns 分组句柄
  */
 export function createWorktreesGroup(
@@ -96,6 +97,7 @@ export function createWorktreesGroup(
   service: ServiceClient,
   directory: string,
   host: HostClient,
+  onOpenWorktree?: (worktree: WorktreeInfo) => void,
 ): WorktreesGroupHandle {
   let disposed = false;
   let expanded = true;
@@ -192,6 +194,18 @@ export function createWorktreesGroup(
     if (branchLine) branchLine.hidden = !rowExpanded;
   };
 
+  /** 请求打开工作树本地更改：bare 仓库无工作区，给出可见原因反馈 */
+  const requestOpenWorktree = (worktree: WorktreeInfo): void => {
+    if (!onOpenWorktree || worktree.bare) {
+      if (worktree.bare) {
+        void host.toast({ kind: 'error', message: t('worktree.bareCannotOpen') }).catch(() => {});
+      }
+      return;
+    }
+    console.debug(JSON.stringify({ prefix: '[worktree]', event: 'open_local_changes', path: worktree.path }));
+    onOpenWorktree(worktree);
+  };
+
   /** 渲染列表行（受搜索词过滤） */
   const renderList = (): void => {
     const filter = currentFilter();
@@ -211,10 +225,14 @@ export function createWorktreesGroup(
 
     for (const item of visible) {
       const rowExpanded = !collapsedPaths.has(item.path);
+      // 提供打开入口时把双击提示/禁用原因写入 title，兼顾可访问性与可发现性
+      const rowTitle = onOpenWorktree
+        ? `${item.path}\n${item.bare ? t('worktree.bareCannotOpen') : t('worktree.openLocalChangesHint')}`
+        : item.path;
       const row = html`
         <div class="gm-worktree-row${rowExpanded ? '' : ' gm-worktree-row-collapsed'}" data-path="${item.path}"
           role="button" tabindex="0" aria-expanded="${rowExpanded ? 'true' : 'false'}"
-          title="${item.path}">
+          title="${rowTitle}">
           ${treeCaret(rowExpanded)}
           <span class="gm-worktree-icon" aria-hidden="true">${getIcon('folder')}</span>
           <div class="gm-worktree-info">
@@ -243,6 +261,12 @@ export function createWorktreesGroup(
         event.preventDefault();
         toggleRow();
       });
+      if (onOpenWorktree) {
+        // 双击行是打开本地更改的快捷入口；bare 行不触发打开，仅给出原因提示
+        row.addEventListener('dblclick', () => {
+          requestOpenWorktree(item);
+        });
+      }
       listEl.appendChild(row);
     }
   };
@@ -371,7 +395,20 @@ export function createWorktreesGroup(
     event.preventDefault();
     event.stopPropagation();
     const removable = target !== null && !target.isMain;
+    const openable = target !== null && !target.bare;
     const menuItems: DropdownMenuItem[] = [
+      ...(onOpenWorktree
+        ? [{
+            id: 'open',
+            label: t('worktree.openLocalChanges'),
+            disabled: !openable,
+            title: target === null
+              ? t('worktree.openSelectWorktree')
+              : target.bare
+                ? t('worktree.bareCannotOpen')
+                : t('worktree.openLocalChangesHint'),
+          }]
+        : []),
       { id: 'add', label: t('worktree.add') },
       { id: 'refresh', label: t('worktree.refresh') },
       { id: 'prune', label: t('worktree.prune') },
@@ -379,7 +416,9 @@ export function createWorktreesGroup(
       { id: 'remove', label: t('worktree.remove'), disabled: !removable, danger: true },
     ];
     showDropdownMenu(anchor, menuItems, (id) => {
-      if (id === 'add') {
+      if (id === 'open' && target && openable) {
+        requestOpenWorktree(target);
+      } else if (id === 'add') {
         onAdd();
       } else if (id === 'refresh') {
         void onRefresh();
