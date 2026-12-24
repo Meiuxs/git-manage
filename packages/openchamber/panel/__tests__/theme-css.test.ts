@@ -92,6 +92,9 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
     expect(css).toMatch(/\.gm-pane-branch--collapsed\s*\{[^}]*display:\s*none/);
     expect(css).toMatch(/\.gm-workspace-diff-error\s*\{/);
     expect(css).toMatch(/\.gm-workspace-file\[aria-selected="true"\]\s+\.gm-workspace-file-action/);
+    // 左栏拖动条与详情栏拖动条共用纵向拖动样式，收起左栏时隐藏
+    expect(css).toMatch(/\.gm-branch-resizer,\s*\.gm-detail-resizer\s*\{[^}]*cursor:\s*col-resize/);
+    expect(css).toMatch(/\.gm-branch-resizer\[hidden\]\s*\{[^}]*display:\s*none/);
   });
 
   it('差异大窗口放大至接近视口，并排长行不折行时保持两栏等分并横向滚动代码', () => {

@@ -63,6 +63,8 @@ let disposables: Array<{ dispose: () => void }> = [];
 let activeBottomTab: 'git' | 'console' = 'git';
 /** 右侧检查器页签：变更文件 / 提交详情（本次会话内记忆） */
 let activeDetailTab: 'changes' | 'details' = 'changes';
+/** 左侧分支栏宽度（拖动后本次会话内保持；null 表示使用 CSS 自适应宽度） */
+let branchWidth: number | null = null;
 /** 右侧详情栏宽度（拖动后本次会话内保持；null 表示使用 CSS 自适应宽度） */
 let detailWidth: number | null = null;
 /** 首次加载是否已决定默认视图（有改动 → 本地更改；干净 → 所有提交） */
@@ -426,12 +428,19 @@ async function render(): Promise<void> {
     const branchPanel = html`
       <div class="gm-pane-branch"></div>
     `;
+    // 左栏与中栏之间的拖动条（收起左栏时一并隐藏）
+    const branchResizer = html`
+      <div class="gm-branch-resizer" role="separator" aria-orientation="vertical" tabindex="0"
+        aria-label="${t('branch.resizePanel')}" title="${t('branch.resizePanel')}"></div>
+    `;
     // 会话级保留上次的显隐状态：收起时隐藏整个左栏（项目切换 + 视图导航 + 分支面板）
     const applyBranchPanelVisibility = (): void => {
-      branchPanel.classList.toggle('gm-pane-branch--collapsed', getState().branchPanelHidden);
+      const collapsed = getState().branchPanelHidden;
+      branchPanel.classList.toggle('gm-pane-branch--collapsed', collapsed);
+      branchResizer.hidden = collapsed;
     };
     applyBranchPanelVisibility();
-    contentArea.appendChild(branchPanel);
+    contentArea.append(branchPanel, branchResizer);
 
     const projectBarHost = html`<div class="gm-project-bar-host"></div>`;
     const viewNavHost = html`<div class="gm-view-nav-host"></div>`;
@@ -657,18 +666,55 @@ async function render(): Promise<void> {
     `;
     contentArea.appendChild(detailPanel);
 
-    // 详情栏宽度：未手动拖动时使用 CSS 自适应；拖动过则按像素宽度并随窗口夹取
-    /** 左侧分支栏宽度（与 .gm-pane-branch 的 clamp(220px, 18vw, 300px) 一致） */
-    const branchPaneWidth = (): number => Math.min(300, Math.max(220, window.innerWidth * 0.18));
-    /** 详情栏上限：给中间提交列表至少留 266px（含分隔条），避免拖满后列表不可用 */
+    // 分支栏 / 详情栏宽度：未手动拖动时使用 CSS 自适应；拖动过则按像素宽度并随窗口夹取
+    const BRANCH_MIN_WIDTH = 220;
+    const DETAIL_MIN_WIDTH = 280;
+    /** 中栏最小可用宽度（含两侧分隔条），避免任一栏拖满后列表不可用 */
+    const MIDDLE_MIN_WIDTH = 266;
+    /** 左侧分支栏默认宽度（与 .gm-pane-branch 的 clamp(220px, 18vw, 300px) 一致） */
+    const defaultBranchPaneWidth = (): number => Math.min(300, Math.max(220, window.innerWidth * 0.18));
+    /** 详情栏默认宽度（按当前视图估算，与 CSS 默认宽度一致） */
+    const defaultDetailPaneWidth = (): number => {
+      const vw = window.innerWidth;
+      return detailPanel.classList.contains('gm-pane-detail--workspace')
+        ? Math.min(900, Math.max(360, vw * 0.45))
+        : Math.min(700, Math.max(380, vw * 0.35));
+    };
+    /** 详情栏当前占用宽度（隐藏时为 0，优先实测，测试环境用估算兜底） */
+    const detailReservedWidth = (): number => {
+      if (detailPanel.hidden) return 0;
+      const measured = detailPanel.getBoundingClientRect().width;
+      if (measured > 0) return measured;
+      if (detailWidth !== null) {
+        return Math.min(detailWidth, Math.max(DETAIL_MIN_WIDTH, window.innerWidth * 0.62));
+      }
+      return defaultDetailPaneWidth();
+    };
+    /** 分支栏上限：给中栏（至少 266px）与详情栏留空间，避免拖满后挤压列表 */
+    const branchMaxWidth = (): number => Math.max(
+      BRANCH_MIN_WIDTH,
+      window.innerWidth - MIDDLE_MIN_WIDTH - detailReservedWidth(),
+    );
+    const clampBranchWidth = (width: number): number => Math.min(branchMaxWidth(), Math.max(BRANCH_MIN_WIDTH, width));
+    /** 左侧分支栏当前宽度：拖动后按像素夹取，否则回退 CSS 默认 */
+    const currentBranchWidth = (): number => (
+      branchWidth === null ? defaultBranchPaneWidth() : clampBranchWidth(branchWidth)
+    );
+    const applyBranchWidth = (): void => {
+      branchPanel.style.width = branchWidth === null
+        ? ''
+        : `${clampBranchWidth(branchWidth)}px`;
+    };
+    applyBranchWidth();
+    /** 详情栏上限：给分支栏（当前宽度）与中间列表至少 266px（含分隔条）留空间 */
     const detailMaxWidth = (): number => Math.max(
-      280,
+      DETAIL_MIN_WIDTH,
       Math.min(
         window.innerWidth * 0.62,
-        window.innerWidth - branchPaneWidth() - 266,
+        window.innerWidth - currentBranchWidth() - MIDDLE_MIN_WIDTH,
       ),
     );
-    const clampDetailWidth = (width: number): number => Math.min(detailMaxWidth(), Math.max(280, width));
+    const clampDetailWidth = (width: number): number => Math.min(detailMaxWidth(), Math.max(DETAIL_MIN_WIDTH, width));
     const applyDetailWidth = (): void => {
       detailPanel.style.width = detailWidth === null
         ? ''
@@ -678,18 +724,46 @@ async function render(): Promise<void> {
 
     // 窗口尺寸变化后重新夹取人为设置的宽度，避免溢出
     const onWindowResize = (): void => {
+      if (branchWidth !== null) branchWidth = clampBranchWidth(branchWidth);
       if (detailWidth !== null) detailWidth = clampDetailWidth(detailWidth);
+      applyBranchWidth();
       applyDetailWidth();
     };
     window.addEventListener('resize', onWindowResize);
     disposables.push({ dispose: () => window.removeEventListener('resize', onWindowResize) });
+
+    // 分支栏宽度拖动：向右拖变宽；双击复位；键盘 ←/→ 每次 16px
+    let resizeStartBranchWidth = 0;
+    disposables.push(bindResizer(branchResizer, {
+      axis: 'x',
+      activeClass: 'gm-resizing-h',
+      min: BRANCH_MIN_WIDTH,
+      max: branchMaxWidth,
+      getValue: () => branchWidth ?? (branchPanel.getBoundingClientRect().width || currentBranchWidth()),
+      onStart: () => {
+        resizeStartBranchWidth = branchPanel.getBoundingClientRect().width || currentBranchWidth();
+      },
+      onDrag: (delta) => {
+        branchWidth = clampBranchWidth(resizeStartBranchWidth + delta);
+        applyBranchWidth();
+        // 分支栏变宽挤压详情栏时，重新夹取详情栏保留的像素宽度
+        if (detailWidth !== null) {
+          detailWidth = clampDetailWidth(detailWidth);
+          applyDetailWidth();
+        }
+      },
+      onReset: () => {
+        branchWidth = null;
+        applyBranchWidth();
+      },
+    }));
 
     // 详情栏宽度拖动：向左拖变宽；双击复位；键盘 ←/→ 每次 16px
     let resizeStartWidth = 0;
     disposables.push(bindResizer(detailResizer, {
       axis: 'x',
       activeClass: 'gm-resizing-h',
-      min: 280,
+      min: DETAIL_MIN_WIDTH,
       max: detailMaxWidth,
       getValue: () => detailWidth ?? detailPanel.getBoundingClientRect().width,
       onStart: () => {

@@ -3844,8 +3844,9 @@ body.gm-resizing-v {
   opacity: 0;
 }
 
-/* A 区域：分支面板（220px） */
+/* A 区域：分支面板（默认 clamp(220px, 18vw, 300px)，可拖动调整宽度） */
 .gm-pane-branch {
+  flex: 0 0 auto;
   width: clamp(220px, 18vw, 300px);
   min-width: 220px;
   box-shadow: inset -0.5px 0 0 var(--gm-hairline);
@@ -4279,7 +4280,8 @@ body.gm-resizing-v {
 
 /* 工作区干净态隐藏整个详情栏与拖动条（display:flex 会覆盖 UA 的 [hidden]） */
 .gm-pane-detail[hidden],
-.gm-detail-resizer[hidden] {
+.gm-detail-resizer[hidden],
+.gm-branch-resizer[hidden] {
   display: none;
 }
 
@@ -4288,7 +4290,8 @@ body.gm-resizing-v {
   width: clamp(360px, 45vw, 900px);
 }
 
-/* 详情栏与提交列表之间的拖动条 */
+/* 分支栏与中栏之间、中栏与详情栏之间的纵向拖动条 */
+.gm-branch-resizer,
 .gm-detail-resizer {
   position: relative;
   flex: 0 0 7px;
@@ -4296,6 +4299,7 @@ body.gm-resizing-v {
   touch-action: none;
 }
 
+.gm-branch-resizer::before,
 .gm-detail-resizer::before {
   content: '';
   position: absolute;
@@ -4307,6 +4311,8 @@ body.gm-resizing-v {
   transition: background-color 120ms ease-out;
 }
 
+.gm-branch-resizer:hover::before,
+.gm-branch-resizer:focus-visible::before,
 .gm-detail-resizer:hover::before,
 .gm-detail-resizer:focus-visible::before {
   background: var(--gm-focus);

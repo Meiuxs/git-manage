@@ -273,6 +273,39 @@ describe('main 底部页签（Kit mountTabs）', () => {
     }
   });
 
+  it('左侧分支栏拖动可调整宽度，过宽受中栏/详情栏限制、窄窗口夹取，双击复位', async () => {
+    hostHooks.onDirectory?.('/repo');
+    await flush();
+
+    const resizer = root.querySelector('.gm-branch-resizer') as HTMLElement;
+    const panel = root.querySelector('.gm-pane-branch') as HTMLElement;
+    expect(resizer).toBeTruthy();
+    expect(resizer.hidden).toBe(false);
+    const originalWidth = window.innerWidth;
+
+    try {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1400 });
+      // 默认分支栏 252px（18vw），向右拖 300px → 552px（上限 1400 - 266 - 490 = 644）
+      resizer.dispatchEvent(new MouseEvent('pointerdown', { button: 0, clientX: 500, bubbles: true }));
+      resizer.dispatchEvent(new MouseEvent('pointermove', { clientX: 800, bubbles: true }));
+      expect(panel.style.width).toBe('552px');
+      resizer.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+
+      // 800px 窄窗口：给中栏与详情栏留空间，分支栏夹取到最小 220px
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 800 });
+      resizer.dispatchEvent(new MouseEvent('pointerdown', { button: 0, clientX: 500, bubbles: true }));
+      resizer.dispatchEvent(new MouseEvent('pointermove', { clientX: 1000, bubbles: true }));
+      expect(panel.style.width).toBe('220px');
+      resizer.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+
+      // 双击复位：清掉内联宽度，回到 CSS 默认
+      resizer.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      expect(panel.style.width).toBe('');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+    }
+  });
+
   it('未收到目录事件时应显示加载提示与当前步骤', async () => {
     // beforeEach 已 import main 并 flush；宿主未发送目录事件
     const boot = root.querySelector('.gm-boot') as HTMLElement | null;
