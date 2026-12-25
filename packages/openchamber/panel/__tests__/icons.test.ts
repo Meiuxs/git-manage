@@ -51,6 +51,16 @@ describe('icons', () => {
         expect(icon.svg).toContain('currentColor');
       }
     });
+
+    it('branchIcon 使用 IDEA Vcs.BranchNode 分叉节点字形（单条填充路径，随主题色）', () => {
+      const svg = ICONS['branchIcon'].svg;
+      expect(svg).toContain('viewBox="0 0 16 16"');
+      expect(svg).toContain('M12.1232 2.67714');
+      expect(svg).toContain('fill="currentColor"');
+      expect(svg).not.toContain('<circle');
+      expect(svg).not.toContain('stroke=');
+      expect(svg.match(/<path/g)).toHaveLength(1);
+    });
   });
 
   describe('getIcon', () => {
