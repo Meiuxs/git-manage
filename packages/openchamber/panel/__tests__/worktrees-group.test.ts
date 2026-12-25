@@ -341,7 +341,8 @@ describe('worktrees-group', () => {
     const second = rows[1]!;
     const branchLine = () => first.querySelector<HTMLElement>('.gm-worktree-line-branch')!;
 
-    expect(first.getAttribute('role')).toBe('button');
+    expect(first.getAttribute('role')).toBe('treeitem');
+    expect(first.getAttribute('aria-level')).toBe('2');
     expect(first.getAttribute('tabindex')).toBe('0');
     expect(first.getAttribute('aria-expanded')).toBe('true');
     expect(branchLine().hidden).toBe(false);
@@ -577,4 +578,55 @@ describe('worktrees-group', () => {
 
     expect(container.innerHTML).toBe('');
   });
+
+  it('树语义：头部 treeitem level=1、列表 role=group、行 treeitem level=2，并支持头部键盘折叠', async () => {
+    const service = {
+      listWorktrees: vi.fn().mockResolvedValue([wt()]),
+    } as unknown as ServiceClient;
+
+    create(service);
+    await flush();
+
+    const header = container.querySelector('[data-worktree-header]') as HTMLElement;
+    const list = container.querySelector('[data-worktree-list]') as HTMLElement;
+    const row = container.querySelector('[data-path]') as HTMLElement;
+    expect(header.getAttribute('role')).toBe('treeitem');
+    expect(header.getAttribute('aria-level')).toBe('1');
+    expect(header.getAttribute('tabindex')).toBe('0');
+    expect(header.getAttribute('aria-expanded')).toBe('true');
+    expect(list.getAttribute('role')).toBe('group');
+    expect(row.getAttribute('role')).toBe('treeitem');
+    expect(row.getAttribute('aria-level')).toBe('2');
+
+    header.focus();
+    header.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    expect(header.getAttribute('aria-expanded')).toBe('false');
+    expect(list.hidden).toBe(true);
+
+    header.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
+    expect(header.getAttribute('aria-expanded')).toBe('true');
+    expect(list.hidden).toBe(false);
+  });
+
+  it('空态与错误态使用状态/警报语义，错误态不伪装成空态', async () => {
+    const emptyService = { listWorktrees: vi.fn().mockResolvedValue([]) } as unknown as ServiceClient;
+    create(emptyService);
+    await flush();
+    const empty = container.querySelector('.gm-worktree-empty') as HTMLElement;
+    expect(empty.getAttribute('role')).toBe('status');
+    expect(container.querySelector('.gm-worktree-error')).toBeNull();
+    dispose?.();
+    dispose = null;
+    container.innerHTML = '';
+
+    const failingService = { listWorktrees: vi.fn().mockRejectedValue(new Error('boom')) } as unknown as ServiceClient;
+    create(failingService);
+    await flush();
+    const error = container.querySelector('.gm-worktree-error') as HTMLElement;
+    expect(error.getAttribute('role')).toBe('alert');
+    expect(error.textContent).toContain(t('worktree.loadFailed'));
+    expect(error.querySelector('[data-worktree-retry]')).toBeTruthy();
+    expect(container.querySelector('.gm-worktree-empty')).toBeNull();
+  });
+
 });

@@ -182,7 +182,7 @@ export function createWorkspaceView(
 
   const formHost = html`<div class="gm-workspace-form-host"></div>`;
   const refreshError = html`
-    <div class="gm-workspace-refresh-error" hidden>
+    <div class="gm-workspace-refresh-error" role="alert" hidden>
       <span>${t('workspace.refreshFailed')}</span>
       <button type="button" data-action="retry">${t('workspace.retry')}</button>
     </div>

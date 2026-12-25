@@ -22,7 +22,8 @@
       "panel": {
         "id": "git-manager",
         "name": "Git Manager",
-        "icon": "git-branch"
+        "icon": "git-branch",
+        "entry": "dist/panel/index.html"
       },
       "page": {
         "entry": "dist/panel/index.html",

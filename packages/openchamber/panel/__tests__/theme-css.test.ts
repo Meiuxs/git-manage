@@ -122,6 +122,35 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
     expect(css).toMatch(/\.gm-conflict-row\s*\{[^}]*font-size:\s*var\(--gm-text-sm\)/);
   });
 
+  it('侧栏面板窄宽：≤1040px 上下堆叠，分支树改浮层抽屉，顶部项目条与视图导航常驻', () => {
+    // 主区域由三栏 flex 改为「图标栏 + 顶部条 + 上下两行」网格
+    expect(css).toMatch(/@media \(max-width: 1040px\)\s*\{[\s\S]*?\.gm-content-area\s*\{[^}]*display:\s*grid/);
+    expect(css).toMatch(/grid-template-areas:\s*"sidebar top"\s*"sidebar main"\s*"sidebar detail"/);
+    // 顶部视图导航横向等分并常驻；窄宽下分支面板「收起」不再隐藏整个左栏
+    expect(css).toMatch(/\.gm-view-nav\s*\{[^}]*flex-direction:\s*row/);
+    expect(css).toMatch(/\.gm-pane-branch--collapsed\s*\{[^}]*display:\s*flex/);
+    expect(css).toMatch(/\.gm-pane-branch--collapsed\s+\.gm-branch-panel-host\s*\{[^}]*display:\s*none/);
+    // 顶部条分支按钮：宽屏隐藏，窄宽显示为当前分支入口（aria-expanded 驱动展开态与箭头旋转）
+    expect(css).toMatch(/\.gm-branch-chip\s*\{\s*display:\s*none;\s*\}/);
+    expect(css).toMatch(/@media \(max-width: 1040px\)\s*\{[\s\S]*?\.gm-branch-chip\s*\{[^}]*display:\s*flex/);
+    expect(css).toMatch(/\.gm-branch-chip\[aria-expanded="true"\]\s*\{[^}]*background:\s*var\(--gm-accent-tint\)/);
+    expect(css).toMatch(/\.gm-branch-chip-name\s*\{[^}]*text-overflow:\s*ellipsis/);
+    expect(css).toMatch(/\.gm-branch-chip-caret\s*\{[^}]*transition:\s*transform/);
+    // 分支树浮层抽屉：高度随内容收缩，最高 min(60vh, 420px)，不再固定占满 420px 留白
+    expect(css).toMatch(/\.gm-branch-panel-host\s*\{[^}]*position:\s*absolute/);
+    expect(css).toMatch(/\.gm-branch-panel-host\s*\{[^}]*height:\s*auto[^}]*max-height:\s*min\(60vh,\s*420px\)/);
+    expect(css).toMatch(/\.gm-branch-panel-host\s*>\s*\.gm-branch-list\s*\{[^}]*flex:\s*1 1 auto/);
+    // 中栏与详情栏宽度交给网格，忽略拖动内联宽度；拖动条隐藏
+    expect(css).toMatch(/\.gm-pane-detail\s*\{[^}]*width:\s*auto\s*!important/);
+    expect(css).toMatch(/\.gm-branch-resizer,\s*\.gm-detail-resizer\s*\{[^}]*display:\s*none/);
+    // 工作区干净隐藏详情栏时不留空行
+    expect(css).toMatch(/\.gm-content-area--detail-hidden\s*\{[^}]*grid-template-areas:\s*"sidebar top"\s*"sidebar main"/);
+    // 更窄面板隐藏日期与引用徽标，把宽度留给提交信息；工具栏换行避免尾部动作被挤出
+    expect(css).toMatch(/@media \(max-width: 420px\)\s*\{[\s\S]*?\.gm-commit-col-date,\s*\.gm-commit-refs\s*\{[^}]*display:\s*none/);
+    expect(css).toMatch(/@media \(max-width: 420px\)\s*\{[\s\S]*?\.gm-commit-toolbar\s*\{[^}]*flex-wrap:\s*wrap/);
+    expect(css).toMatch(/@media \(max-width: 420px\)\s*\{[\s\S]*?\.gm-commit-search-cluster\s*\{[^}]*flex:\s*1 1 100%/);
+  });
+
   it('控制台与工作树：侧栏/搜索工具条、输出自动换行、错误状态语义色、工作树两行与折叠', () => {
     expect(css).toMatch(/\.gm-console-side\s*\{[^}]*width:\s*clamp\(220px,\s*28%,\s*320px\)/);
     expect(css).toMatch(/\.gm-console-list\s*\{[^}]*overflow-y:\s*auto/);
@@ -149,4 +178,24 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
     expect(css).toMatch(/\.gm-worktree-branch\s*\{[^}]*overflow:\s*hidden/);
     expect(css).toMatch(/\.gm-worktree-branch\s*\{[^}]*text-overflow:\s*ellipsis/);
   });
+
+  it('窄宽提交表单折叠：≤480px 折叠 Description/Amend 到「更多选项」，表单限高可滚动', () => {
+    expect(css).toMatch(/\.gm-commit-advanced\s*\{[^}]*display:\s*flex/);
+    expect(css).toMatch(/\.gm-commit-more\s*\{[^}]*display:\s*none/);
+    expect(css).toMatch(/@media \(max-width: 480px\)\s*\{[\s\S]*?\.gm-workspace-form-host\s*\{[^}]*max-height:\s*42vh[^}]*overflow-y:\s*auto/);
+    expect(css).toMatch(/@media \(max-width: 480px\)\s*\{[\s\S]*?\.gm-commit-form:not\(\.gm-commit-form--expanded\)\s+\.gm-commit-advanced\s*\{[^}]*display:\s*none/);
+    expect(css).toMatch(/@media \(max-width: 480px\)\s*\{[\s\S]*?\.gm-commit-more\s*\{[^}]*display:\s*inline-flex/);
+    expect(css).toMatch(/@media \(max-width: 480px\)\s*\{[\s\S]*?\.gm-commit-actions\s+\.gm-commit-btn\s*\{[^}]*flex:\s*1 1 auto/);
+    // 窄宽断点统一为 1040px，不再残留 960px 的布局规则
+    expect(css).not.toMatch(/@media \(max-width: 960px\)/);
+  });
+
+  it('分支树键盘焦点与加载错误条：treeitem focus-visible、错误/重试样式', () => {
+    expect(css).toMatch(/\[role="treeitem"\]:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--gm-focus\)/);
+    expect(css).toMatch(/\.gm-commit-error\s*\{[^}]*color:\s*var\(--gm-warning-text\)/);
+    expect(css).toMatch(/\.gm-commit-error-retry\s*\{[^}]*color:\s*var\(--gm-primary-text\)/);
+    expect(css).toMatch(/\.gm-branch-error\s*\{[^}]*color:\s*var\(--gm-warning-text\)/);
+    expect(css).toMatch(/\.gm-branch-error-retry\s*\{[^}]*color:\s*var\(--gm-primary-text\)/);
+  });
+
 });

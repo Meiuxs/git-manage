@@ -98,6 +98,7 @@ describe('branch-panel', () => {
     onSelectionCleared: ReturnType<typeof vi.fn> = vi.fn(),
     service: ServiceClient = createServiceMock(),
     onOpenWorktree?: (worktree: WorktreeInfo) => void,
+    onRetryBranches?: () => void,
   ) {
     const host = { toast: vi.fn().mockResolvedValue(undefined) } as unknown as HostClient;
     const panel = createBranchPanel(
@@ -108,6 +109,7 @@ describe('branch-panel', () => {
       onBranchSelect,
       onSelectionCleared,
       onOpenWorktree,
+      onRetryBranches,
     );
     dispose = panel.dispose;
     return panel;
@@ -1234,4 +1236,224 @@ describe('branch-panel', () => {
     // 展开文件夹不影响根分支渲染
     expect(branchItem('root-a')).toBeTruthy();
   });
+
+  it('树语义完整：tree / treeitem / group、aria-level / expanded / selected / current', () => {
+    setState(s => { s.branches = makeBranches(); });
+    const panel = createPanel();
+    panel.expandAll();
+
+    const tree = container.querySelector('.gm-branch-list') as HTMLElement;
+    expect(tree.getAttribute('role')).toBe('tree');
+    expect(tree.getAttribute('aria-label')).toBe(t('branch.treeLabel'));
+    expect(tree.getAttribute('aria-multiselectable')).toBe('true');
+
+    // 一级分组头
+    const localHeader = groupHeader('本地');
+    expect(localHeader.getAttribute('role')).toBe('treeitem');
+    expect(localHeader.getAttribute('tabindex')).toBe('0');
+    expect(localHeader.getAttribute('aria-level')).toBe('1');
+    expect(localHeader.getAttribute('aria-expanded')).toBe('true');
+    const remoteHeader = groupHeader('远程');
+    expect(remoteHeader.getAttribute('role')).toBe('treeitem');
+    expect(remoteHeader.getAttribute('aria-level')).toBe('1');
+
+    // 文件夹头（二级）与其中分支（三级）
+    const folderHeader = groupHeader('feature');
+    expect(folderHeader.getAttribute('role')).toBe('treeitem');
+    expect(folderHeader.getAttribute('aria-level')).toBe('2');
+    expect(folderHeader.getAttribute('aria-expanded')).toBe('true');
+    expect(branchItem('feature/login').getAttribute('role')).toBe('treeitem');
+    expect(branchItem('feature/login').getAttribute('aria-level')).toBe('3');
+
+    // 本地根分支（二级），当前分支带 aria-current，选中态用 aria-selected
+    const mainItem = branchItem('main');
+    expect(mainItem.getAttribute('role')).toBe('treeitem');
+    expect(mainItem.getAttribute('tabindex')).toBe('0');
+    expect(mainItem.getAttribute('aria-level')).toBe('2');
+    expect(mainItem.getAttribute('aria-current')).toBe('true');
+    expect(mainItem.getAttribute('aria-selected')).toBe('false');
+    expect(branchItem('develop').getAttribute('aria-current')).toBeNull();
+
+    // 远程：一级远程分区 → 二级 origin → 三级根分支
+    const originHeader = groupHeader('remote:origin');
+    expect(originHeader.getAttribute('role')).toBe('treeitem');
+    expect(originHeader.getAttribute('aria-level')).toBe('2');
+    const remoteBranch = branchItem('origin/main');
+    expect(remoteBranch.getAttribute('aria-level')).toBe('3');
+
+    // 子项容器是 role=group
+    const groups = container.querySelectorAll('[role="group"]');
+    expect(groups.length).toBeGreaterThan(0);
+  });
+
+  it('键盘上下/Home/End 在可见树节点间移动焦点', () => {
+    setState(s => { s.branches = makeBranches(); });
+    createPanel();
+
+    const tree = container.querySelector('.gm-branch-list') as HTMLElement;
+    const items = () => [...tree.querySelectorAll<HTMLElement>('[role="treeitem"]')];
+    const localHeader = groupHeader('本地');
+    localHeader.focus();
+    expect(document.activeElement).toBe(localHeader);
+
+    const press = (key: string) => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    };
+
+    // 初始可见顺序：Worktrees 头 → 本地头 → main → develop → feature 文件夹 → 远程头
+    press('ArrowDown');
+    expect(document.activeElement).toBe(branchItem('main'));
+    press('ArrowDown');
+    expect(document.activeElement).toBe(branchItem('develop'));
+    press('ArrowUp');
+    expect(document.activeElement).toBe(branchItem('main'));
+    press('Home');
+    expect(document.activeElement).toBe(items()[0]);
+    expect((document.activeElement as HTMLElement).hasAttribute('data-worktree-header')).toBe(true);
+    press('End');
+    expect(document.activeElement).toBe(groupHeader('远程'));
+    // 末尾继续 ArrowDown 不越界
+    press('ArrowDown');
+    expect(document.activeElement).toBe(groupHeader('远程'));
+  });
+
+  it('键盘左右键可折叠/展开分组、进入子级与回到父级，并在重绘后恢复焦点', () => {
+    setState(s => { s.branches = makeBranches(); });
+    createPanel();
+    const press = (key: string) => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    };
+
+    // 本地分组已展开：→ 进入第一个子分支
+    groupHeader('本地').focus();
+    press('ArrowRight');
+    expect(document.activeElement).toBe(branchItem('main'));
+
+    // 分支项 ← 回到父分组
+    press('ArrowLeft');
+    expect(document.activeElement).toBe(groupHeader('本地'));
+
+    // 展开态 ← 折叠；焦点保持在重新渲染后的同一分组头
+    press('ArrowLeft');
+    expect(groupHeader('本地').getAttribute('aria-expanded')).toBe('false');
+    expect(branchItem('main')).toBeFalsy();
+    expect(document.activeElement).toBe(groupHeader('本地'));
+
+    // 折叠态 ← 无父级时不移动焦点
+    press('ArrowLeft');
+    expect(document.activeElement).toBe(groupHeader('本地'));
+
+    // 折叠态 → 展开；再按 → 进入子级
+    press('ArrowRight');
+    expect(groupHeader('本地').getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(groupHeader('本地'));
+    press('ArrowRight');
+    expect(document.activeElement).toBe(branchItem('main'));
+
+    // 文件夹：默认折叠 → 展开 → 进入子分支 → ← 回文件夹 → ← 折叠
+    groupHeader('feature').focus();
+    expect(groupHeader('feature').getAttribute('aria-expanded')).toBe('false');
+    press('ArrowRight');
+    expect(groupHeader('feature').getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(groupHeader('feature'));
+    press('ArrowRight');
+    expect(document.activeElement).toBe(branchItem('feature/login'));
+    press('ArrowLeft');
+    expect(document.activeElement).toBe(groupHeader('feature'));
+    press('ArrowLeft');
+    expect(groupHeader('feature').getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(groupHeader('feature'));
+  });
+
+  it('键盘 Enter/Space 折叠分组与选择分支，选中态写入 aria-selected', () => {
+    setState(s => { s.branches = makeBranches(); });
+    const onBranchSelect = vi.fn();
+    createPanel(onBranchSelect);
+
+    // Enter 折叠「本地」→ 列表中分支消失
+    const localHeader = groupHeader('本地');
+    localHeader.focus();
+    localHeader.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    expect(groupHeader('本地').getAttribute('aria-expanded')).toBe('false');
+    expect(branchItem('main')).toBeFalsy();
+
+    // Space 重新展开
+    const collapsedHeader = groupHeader('本地');
+    collapsedHeader.focus();
+    collapsedHeader.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
+    expect(groupHeader('本地').getAttribute('aria-expanded')).toBe('true');
+
+    // Enter 激活分支：触发选择回调并更新 aria-selected
+    const develop = branchItem('develop');
+    develop.focus();
+    develop.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    expect(onBranchSelect).toHaveBeenCalledTimes(1);
+    expect(onBranchSelect.mock.calls[0]![0].name).toBe('develop');
+    expect(branchItem('develop').getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(branchItem('develop'));
+
+    // Space 同样可激活另一分支
+    const mainItem = branchItem('main');
+    mainItem.focus();
+    mainItem.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
+    expect(onBranchSelect).toHaveBeenCalledTimes(2);
+    expect(onBranchSelect.mock.calls[1]![0].name).toBe('main');
+    expect(branchItem('develop').getAttribute('aria-selected')).toBe('false');
+  });
+
+  it('Worktrees 头部可键盘折叠，折叠后箭头导航跳过隐藏的工作树行', async () => {
+    const service = createServiceMock();
+    (service.listWorktrees as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { path: '/repo', head: 'abc1234', branch: 'refs/heads/main', bare: false, detached: false, locked: null, isMain: true },
+    ]);
+    setState(s => { s.branches = makeBranches(); });
+    createPanel(vi.fn(), vi.fn(), service);
+    await new Promise(r => setTimeout(r, 0));
+
+    const header = container.querySelector('[data-worktree-header]') as HTMLElement;
+    const list = container.querySelector('[data-worktree-list]') as HTMLElement;
+    expect(header.getAttribute('role')).toBe('treeitem');
+    expect(header.getAttribute('aria-level')).toBe('1');
+    expect(header.getAttribute('tabindex')).toBe('0');
+    expect(list.getAttribute('role')).toBe('group');
+
+    header.focus();
+    header.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    expect(header.getAttribute('aria-expanded')).toBe('false');
+    expect(list.hidden).toBe(true);
+
+    // 折叠后按 ↓ 直接到「本地」分组头，跳过隐藏的工作树行
+    header.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(groupHeader('本地'));
+
+    // 回到头部按 Space 重新展开
+    header.focus();
+    header.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
+    expect(header.getAttribute('aria-expanded')).toBe('true');
+    expect(list.hidden).toBe(false);
+  });
+
+  it('分支加载失败时显示 role=alert 错误条与重试入口，而不是空树', () => {
+    setState(s => {
+      s.branches = [];
+      s.branchesError = true;
+    });
+    const onRetry = vi.fn();
+    createPanel(vi.fn(), vi.fn(), createServiceMock(), undefined, onRetry);
+
+    const error = container.querySelector('.gm-branch-error') as HTMLElement;
+    expect(error).toBeTruthy();
+    expect(error.getAttribute('role')).toBe('alert');
+    expect(error.textContent).toContain(t('branch.loadFailed'));
+    const retry = error.querySelector('[data-branch-retry]') as HTMLButtonElement;
+    expect(retry).toBeTruthy();
+    retry.click();
+    expect(onRetry).toHaveBeenCalledTimes(1);
+
+    // 重试成功后错误条消失
+    setState(s => { s.branchesError = false; s.branches = makeBranches(); });
+    expect(container.querySelector('.gm-branch-error')).toBeNull();
+    expect(branchItem('main')).toBeTruthy();
+  });
+
 });

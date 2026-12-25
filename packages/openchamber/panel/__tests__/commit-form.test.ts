@@ -297,6 +297,69 @@ describe('createCommitForm', () => {
     expect(changes.at(-1)?.amend).toBe(false);
   });
 
+
+  it('窄宽「更多选项」按钮具备 aria-expanded / aria-controls 并折叠 Description 与 Amend', () => {
+    const { container, body, amend } = setup();
+    const more = container.querySelector('[data-action="more"]') as HTMLButtonElement;
+    const advanced = container.querySelector('[data-role="advanced"]') as HTMLElement;
+    expect(more).toBeTruthy();
+    expect(advanced).toBeTruthy();
+    expect(more.getAttribute('aria-controls')).toBe(advanced.id);
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    expect(more.textContent).toBe('More options');
+    expect(advanced.contains(body)).toBe(true);
+    expect(advanced.contains(amend)).toBe(true);
+    expect(container.querySelector('.gm-commit-form')!.classList.contains('gm-commit-form--expanded')).toBe(false);
+
+    more.click();
+    expect(more.getAttribute('aria-expanded')).toBe('true');
+    expect(more.textContent).toBe('Fewer options');
+    expect(container.querySelector('.gm-commit-form')!.classList.contains('gm-commit-form--expanded')).toBe(true);
+
+    more.click();
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    expect(more.textContent).toBe('More options');
+    expect(container.querySelector('.gm-commit-form')!.classList.contains('gm-commit-form--expanded')).toBe(false);
+  });
+
+  it('窄宽环境下 Description 默认 2 行、最多 6 行，dispose 时解绑媒体查询监听', () => {
+    const listeners: Array<() => void> = [];
+    const mql = {
+      matches: true,
+      media: '(max-width: 480px)',
+      addEventListener: (_type: string, cb: () => void) => { listeners.push(cb); },
+      removeEventListener: (_type: string, cb: () => void) => {
+        const idx = listeners.indexOf(cb);
+        if (idx >= 0) listeners.splice(idx, 1);
+      },
+    };
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: () => mql,
+    });
+    try {
+      const { body, form } = setup();
+      expect(body.rows).toBe(2);
+      typeInto(body, '1\n2\n3\n4\n5\n6\n7\n8');
+      expect(body.rows).toBe(6);
+      expect(body.style.overflowY).toBe('auto');
+      typeInto(body, '1');
+      expect(body.rows).toBe(2);
+      expect(body.style.overflowY).toBe('');
+      expect(listeners.length).toBe(1);
+      form.dispose();
+      expect(listeners.length).toBe(0);
+    } finally {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: originalMatchMedia,
+      });
+    }
+  });
+
   it('dispose 清空容器，之后的 update 不再渲染', () => {
     const { container, form } = setup();
     form.dispose();

@@ -17,15 +17,16 @@ const pkg = JSON.parse(readFileSync(path.join(PKG_ROOT, 'package.json'), 'utf8')
   };
 };
 
-describe('扩展清单：全屏页面', () => {
-  it('界面由全屏页面提供，不再挂侧栏面板', () => {
+describe('扩展清单：侧栏面板与全屏页面并存', () => {
+  it('同一份 HTML 同时注册侧栏面板与全屏页面', () => {
     const { panel, page } = pkg.openchamber.contributes;
-    // 没有 panel.entry 才不会在上下文栏里出现图标与面板
-    expect(panel.entry).toBeUndefined();
+    // panel.entry 让上下文栏显示 Git Manager 图标并打开侧栏面板
+    expect(panel.entry).toBe('dist/panel/index.html');
+    // 全屏页面仍从 Extension pages 菜单打开，使用同一份构建产物
     expect(page?.entry).toBe('dist/panel/index.html');
     // 页面标题显示在左侧栏的页面分区
     expect(page?.title).toBe('Git Manager');
-    // 身份信息仍保留（设置页、审批卡片使用）
+    // 身份信息保留在 panel 内（2.14 仍读取 panel.id/name/icon）
     expect(panel.id).toBe('git-manager');
     expect(panel.icon).toBe('git-branch');
   });
@@ -58,7 +59,7 @@ describe('扩展清单：全屏页面', () => {
     expect(pkg.openchamber.contributes.capabilities ?? []).toContain('sessions');
   });
 
-  it('engines 覆盖「仅页面扩展」的起始版本 2.7.1', () => {
+  it('engines 覆盖 panel + page 并存的起始版本 2.7.1', () => {
     const minimum = pkg.openchamber.engines.openchamber.replace(/^>=\s*/, '');
     const [major, minor, patch] = minimum.split('.').map(Number);
     const atLeast = major > 2

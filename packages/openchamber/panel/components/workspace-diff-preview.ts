@@ -143,6 +143,7 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
     if (loading) {
       const loadingEl = document.createElement('div');
       loadingEl.className = 'gm-workspace-diff-loading';
+      loadingEl.setAttribute('role', 'status');
       loadingEl.textContent = t('compare.loading');
       contentEl.appendChild(loadingEl);
       return;
@@ -150,6 +151,7 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
     if (error) {
       const errorEl = document.createElement('div');
       errorEl.className = 'gm-workspace-diff-error';
+      errorEl.setAttribute('role', 'alert');
       const message = document.createElement('span');
       message.textContent = t('workspace.diffLoadFailed');
       const retry = document.createElement('button');

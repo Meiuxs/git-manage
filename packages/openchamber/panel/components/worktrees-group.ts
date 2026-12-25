@@ -114,10 +114,13 @@ export function createWorktreesGroup(
 
   container.innerHTML = '';
   const root = html`
-    <div class="gm-worktree-group" data-worktrees>
+    <div class="gm-worktree-group" data-worktrees role="none">
       <div
         data-worktree-header
         class="gm-branch-group-header gm-worktree-header"
+        role="treeitem"
+        tabindex="0"
+        aria-level="1"
         aria-expanded="true"
         aria-controls="${listId}"
         title="${t('worktree.hint')}"
@@ -125,7 +128,7 @@ export function createWorktreesGroup(
         ${treeCaret(true)}<span class="gm-worktree-title">${t('worktree.title')}</span>
         <span data-worktree-count class="gm-branch-group-count"></span>
       </div>
-      <div data-worktree-list id="${listId}" class="gm-worktree-list"></div>
+      <div data-worktree-list id="${listId}" class="gm-worktree-list" role="group"></div>
     </div>
   `;
   container.appendChild(root);
@@ -160,7 +163,7 @@ export function createWorktreesGroup(
   /** 渲染加载失败兜底：一行文字 + 刷新入口，避免无按钮可点 */
   const renderError = (): HTMLElement => {
     const row = html`
-      <div class="gm-worktree-error">
+      <div class="gm-worktree-error" role="alert">
         <span>${t('worktree.loadFailed')}</span>
         <button type="button" class="gm-worktree-link" data-worktree-retry>${t('worktree.refresh')}</button>
       </div>
@@ -172,7 +175,7 @@ export function createWorktreesGroup(
   /** 渲染空态兜底：一行文字 + 新建入口 */
   const renderEmpty = (): HTMLElement => {
     const row = html`
-      <div class="gm-worktree-empty">
+      <div class="gm-worktree-empty" role="status">
         <span>${t('worktree.empty')}</span>
         <button type="button" class="gm-worktree-link" data-worktree-add>${t('worktree.add')}</button>
       </div>
@@ -231,7 +234,7 @@ export function createWorktreesGroup(
         : item.path;
       const row = html`
         <div class="gm-worktree-row${rowExpanded ? '' : ' gm-worktree-row-collapsed'}" data-path="${item.path}"
-          role="button" tabindex="0" aria-expanded="${rowExpanded ? 'true' : 'false'}"
+          role="treeitem" tabindex="0" aria-level="2" aria-expanded="${rowExpanded ? 'true' : 'false'}"
           title="${rowTitle}">
           ${treeCaret(rowExpanded)}
           <span class="gm-worktree-icon" aria-hidden="true">${getIcon('folder')}</span>
@@ -431,6 +434,12 @@ export function createWorktreesGroup(
   };
 
   header.addEventListener('click', () => {
+    expanded = !expanded;
+    syncExpanded();
+  });
+  header.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
     expanded = !expanded;
     syncExpanded();
   });

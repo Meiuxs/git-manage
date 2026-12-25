@@ -61,7 +61,7 @@
 | 分区计数 | `(15)`、`(56)`、`(6)` | 12px / 400、`tabular-nums` | `subtle`；所有分区共用 `.gm-branch-group-count` |
 | 文件夹 / 远程 origin | 本地文件夹、`origin`、远程文件夹 | **13px** / 500 | `muted`，悬停 `fg`；层级靠 28px/48px 缩进与 caret/图标表达 |
 | 分支行 | 分支名 | 13px / 400；当前分支 600 | 当前分支 `primary-text` + `✓`；选中态用 `selection` 底 |
-| 工作树行 | 首行 caret + 目录名 + main/锁标记；次行分支图标 + 绑定分支 | 首行 13px / 400；次行 12.5px / 400 | 默认展开绑定分支；行首 caret / 整行可点击折叠展开（`role="button"` + `aria-expanded`，Enter/Space），折叠后隐藏次行；次行 `subtle`，detached 显示短哈希，无分支明确提示；超长省略，完整路径通过 `title` 查看；提供打开入口时 `title` 追加双击提示，bare 行追加不可用原因 |
+| 工作树行 | 首行 caret + 目录名 + main/锁标记；次行分支图标 + 绑定分支 | 首行 13px / 400；次行 12.5px / 400 | 默认展开绑定分支；行首 caret / 整行可点击折叠展开（`role="treeitem"` + `aria-level="2"` + `aria-expanded`，Enter/Space），折叠后隐藏次行；次行 `subtle`，detached 显示短哈希，无分支明确提示；超长省略，完整路径通过 `title` 查看；提供打开入口时 `title` 追加双击提示，bare 行追加不可用原因 |
 | 领先/落后徽标 | `3↑`、`2↓` | 12.5px / 700、`tabular-nums` | 领先 `success-text`、落后 `info-text` |
 
 > 注意：分组标题的 `font-weight: 600` 会向子元素继承，计数必须显式 `font-weight: 400` 或复用已有计数 class；文件夹标题与分支项同为 `--gm-text-sm`。
@@ -80,7 +80,10 @@
 - 圆角由 `--gm-radius` 派生：`--gm-control-radius`、`--gm-small-radius`、`--gm-popup-radius`，不写裸数值。
 - 滚动区域必须带 `min-width: 0` / `min-height: 0`；各分区独立滚动，工具栏过窄时横向滚动且隐藏滚动条，不挤坏尾部按钮。
 - 控制台底栏：左侧命令列宽 `clamp(220px, 28%, 320px)`（顶部固定搜索/仅失败工具条 + 下方列表独立滚动），右侧输出 `flex: 1` 独立滚动、命令头吸顶。
-- 响应式：`≥1500px` 历史视图详情栏加宽到 `clamp(560px, 40vw, 860px)`（差异对比优先，提交列表仍保留可读宽度）；`≤1180px` 详情栏收窄到 340px（下限 260px）；`≤1040px` 隐藏作者等次要列。
+- 响应式：`≥1500px` 历史视图详情栏加宽到 `clamp(560px, 40vw, 860px)`（差异对比优先，提交列表仍保留可读宽度）；`≤1180px` 详情栏收窄到 340px（下限 260px）；`≤1040px` 隐藏作者等次要列，并同步切换到下方窄宽单列布局——保证 `>1040px` 的全屏页面仍保持三栏，`≤1040px` 的侧栏/窄窗不再出现三栏挤压。
+- 窄宽侧栏面板（`≤1040px`，含宿主 rail panel 常见 320–700px，以及全屏窗口收缩到 1041–1180 临界区）：改为上下堆叠的单列布局——左侧 44px 图标栏通高；顶部条常驻「项目切换 + 视图导航（本地更改 / 所有提交）+ 当前分支按钮」；中栏（提交列表 / 工作区）在上、详情栏（差异 / 提交详情）在下，各占约一半高度（本地更改视图列表占 `1.15fr`）；横向拖动条隐藏，拖动产生的内联宽度由网格接管。分支树改为从顶部条下方展开的浮层抽屉（高度随内容收缩、最大 `min(60vh, 420px)`，超出由列表内部滚动）；入口有两个且共用同一状态：侧栏图标（`aria-expanded` + `aria-controls="gm-branch-panel-host"`）与顶部条分支按钮（分支图标 + 当前分支名 + 箭头，`aria-expanded` 驱动高亮与箭头旋转；宽屏隐藏），窄宽下即使引用徽标被隐藏也能看到当前分支。窄宽下默认收起，选择分支/视图/工作树、点击下方内容或按 `Esc` 后收起；打开时焦点移入抽屉搜索框，`Esc` 或选择分支收起后若焦点原先在抽屉内则归还给分支入口，点击外部收起不抢焦点；工作区干净时详情栏隐藏且不再保留空行（`gm-content-area--detail-hidden`）。`≤420px` 进一步隐藏提交日期与引用徽标（把宽度留给提交信息），提交工具栏改为两行（搜索框独占一行、筛选与动作按钮同行）避免尾部动作被挤出视野。
+- 提交表单窄宽适配：`≤1040px` 压缩表单外边距与字段间距；`≤480px` 把 Description 与 Amend 折叠到「更多选项」按钮（原生 button，`aria-expanded` + `aria-controls`，展开后文案切换为收起选项），默认只保留提交标题与提交/提交并推送按钮，表单高度由约 198px 降到约 90px，避免把上方列表与详情挤没；展开后表单容器限高 `42vh` 且内部可滚动，Description 默认 2 行、最多 6 行（宽屏仍为 3–8 行），按钮等宽铺满操作行，320px 宽下仍可输入标题并提交/取消展开；窄宽折叠规则与组件内 `matchMedia('(max-width: 480px)')` 行数计算保持一致。
+- 侧栏面板与全屏页面共用同一份构建产物：manifest 的 `panel.entry` 与 `page.entry` 指向同一个 `dist/panel/index.html`；全屏页面在 `>1040px` 时沿用三栏布局，`≤1040px` 与侧栏面板共用同一套窄宽布局。
 - 用 `hidden` 控制的 flex 容器必须补 `[hidden] { display: none; }`，避免 `display: flex` 覆盖浏览器默认样式。
 
 ---
@@ -96,14 +99,15 @@
 - **浮层（菜单/弹窗/Toast）**：使用 `--gm-popup-bg` / `--gm-popup-shadow` 的玻璃表面；入场动效只动 `opacity` / `transform`（`gm-popup-in` / `gm-dialog-in`），并在 `prefers-reduced-motion: reduce` 下关闭。
 - **空态 / 加载 / 错误**：
   - 空态：居中图标（`--gm-accent-tint` 底）+ 说明 + 可执行入口（如「新建分支」「添加 worktree」）。
-  - 加载：首屏用 `role="status"` 提示；耗时操作顶部显示细进度条，期间禁用重入。
-  - 错误：错误色文案 + 重试/复制入口；加载失败不得伪装成空态。
+  - 加载：首屏用 `role="status"` + `aria-live="polite"` 提示当前步骤（慢启动提示 2.5s、超时重试 20s 且超时区 `role="alert"`）；耗时操作顶部显示细进度条，期间禁用重入；差异/详情加载态用 `role="status"`。
+  - 错误：错误色文案 + 重试/复制入口；加载失败不得伪装成空态。提交列表加载失败展示 `.gm-commit-error`（`role="alert"`、`commit.loadListFailed` 文案 + 重试按钮，重试按当前分支/路径过滤重新拉取），无数据时只显示错误条、不显示「暂无提交」空态，刷新/加载更多失败时保留已有列表并在顶部挂错误条；分支加载失败在树顶部展示 `.gm-branch-error`（`role="alert"` + 重试），不显示为空树；工作区刷新失败、差异加载失败、worktree 加载失败同样用 `role="alert"` + 重试入口，空态用 `role="status"`。仓库探测请求失败（网络/服务异常，非服务未授权）不得展示「非 Git 仓库」空态，改为 `.oc-sdk-empty[role="alert"]` 的 `main.probeFailedTitle/Body` 错误文案 + 重试按钮，点击重试重新走首屏加载与仓库探测；仅 `isGitRepository` 明确返回 `false` 才显示 not-repo 空态。
 
 ---
 
 ## 6. 交互规则
 
 - 分支点击：单击选中并加载该分支提交，同时回到历史视图；`Ctrl/Cmd` 点击累加多选（用于两分支比较）；点击空白清除选中与分支过滤。
+- 分支树可访问语义与键盘：`.gm-branch-list` 作为 `role="tree"`（`aria-label="分支与工作树"`、`aria-multiselectable="true"`）；工作树头、本地/远程分区、origin、文件夹与分支行统一为 `role="treeitem"` + `tabindex="0"` + `aria-level`（分区 1、本地文件夹/origin 2、根分支 2、文件夹内分支 3、远程文件夹 3、远程文件夹内分支 4），可折叠项带 `aria-expanded`，分支行带 `aria-selected`，当前分支带 `aria-current`；子项容器为 `role="group"`，纯布局容器 `role="none"`。键盘：↑/↓ 在可见树节点（含工作树行，跳过折叠隐藏项）移动；Home/End 到首/尾；→ 展开折叠项或进入第一个子项；← 折叠或回到父项；Enter/Space 切换折叠或激活分支（复用 click 事件处理，重绘后焦点回到对应分组/分支；窄宽抽屉收起时不把焦点抢回隐藏抽屉）。所有 `role="treeitem"` 必须有 `:focus-visible` 焦点环；右键菜单、双击打开工作树、Ctrl/Cmd 多选等既有行为保持不变。
 - 树节点折叠：点击分组/文件夹标题切换展开，不触发空白清除；当前分支首次加载自动展开所在文件夹并滚入视野。工作树行默认展开并显示绑定分支，点击整行/caret 或按 Enter/Space 可单独折叠/展开该行的绑定分支，折叠状态在搜索/刷新后保留。
 - 右键是操作入口：分支、提交、文件、worktree 的操作集中在右键菜单；菜单项带 `disabled/danger` 语义，危险操作必须二次确认；禁用项通过 `title` 说明不可用原因。
 - 打开工作树本地更改：Worktrees 行右键菜单提供「查看本地更改」，行双击为快捷入口；单次点击 / Enter / Space 仍只折叠展开绑定分支，不触发打开。bare 工作树不可打开：菜单项置灰并给出原因，双击时弹出可见提示。
@@ -130,7 +134,7 @@
 
 ## 8. 可访问性
 
-- 所有可交互元素可用键盘到达且焦点可见；组件语义与 ARIA 对齐：`role="tablist/tab/tabpanel"`、`aria-selected`、`aria-expanded`、`aria-pressed`、`aria-label`、`role="separator" + aria-orientation`。
+- 所有可交互元素可用键盘到达且焦点可见；组件语义与 ARIA 对齐：`role="tree/treeitem/group"`、`role="tablist/tab/tabpanel"`、`aria-selected`、`aria-current`、`aria-expanded`、`aria-pressed`、`aria-label`、`role="separator" + aria-orientation`；加载/空态用 `role="status"`，错误条用 `role="alert"`。
 - 响应 `prefers-reduced-motion: reduce`：关闭动画并把过渡时长降到接近 0。
 - 文字对比度：元信息使用 `--gm-subtle`（约 4.4:1）；`--gm-faint` 仅用于极次要辅助信息，不承载关键状态。
 - 颜色不作为唯一信息通道；图标/文字/字重至少再提供一个冗余信号。
@@ -145,7 +149,7 @@
 2. **组件样式断言**：测试用 `theme-helpers.ts` 的 `expectThemedClass` / `expectNoHardcodedHex` / `expectOnlyRuntimeInlineStyles`；只断言语义 class 与无硬编码色值，不断言像素。
 3. **回归用例**：修复视觉/交互问题后，在对应测试补充断言（如计数复用 `gm-branch-group-count`、文件夹标题字号与分支一致）。
 4. **i18n**：新增文案同步 12 种语言并跑 `i18n.test.ts`。
-5. **实测**：亮/暗主题、窄窗（1024/1180px）、长文本省略、`hidden` 显隐、键盘 Tab/方向键/Esc 各走一遍；端到端等待用 `waitFor` 条件轮询，不用固定 sleep。
+5. **实测**：亮/暗主题、窄宽断点边界与常用宽度（320/380/480/700/960/1000/1040/1041/1100/1722px，重点确认 1040 与 1041 的布局切换）、提交表单折叠/展开、`>1040px` 全屏三栏无回归、长文本省略、`hidden` 显隐、分支树键盘（Tab/↑↓←→/Home/End/Enter/Space/Esc）与焦点可见、加载态/空态/错误态（无仓库、无提交、分支失败、提交加载失败、网络错误、重试恢复）各走一遍；端到端等待用 `waitFor` 条件轮询，不用固定 sleep。
 
 ---
 

@@ -173,6 +173,7 @@ export function createCommitListPanel(
           setState(s => {
             s.allCommits = page.commits;
             s.commitsHasMore = page.hasMore;
+            s.commitsError = false;
           });
           filterCommits();
           if (!localBranchCommit) {
@@ -190,6 +191,12 @@ export function createCommitListPanel(
           }
         } catch (e) {
           if (!disposed && requestId === commitRequestSeq) {
+            setState(s => {
+              s.allCommits = [];
+              s.filteredCommits = [];
+              s.commitsHasMore = false;
+              s.commitsError = true;
+            });
             showOperationError(e, 'commit.loadListFailed', '[commit-list]', 'goto_branch_load_error');
           }
         }
@@ -588,9 +595,13 @@ export function createCommitListPanel(
     }, true);
 
     listContainer.addEventListener('click', (e) => {
-      // 底部「加载更多」不是提交行，先单独处理
+      // 底部「加载更多」与错误条「重试」不是提交行，先单独处理
       if ((e.target as HTMLElement).closest('[data-action="load-more"]')) {
         void loadMoreCommits();
+        return;
+      }
+      if ((e.target as HTMLElement).closest('[data-action="retry-commits"]')) {
+        void refreshCommits(service, directory);
         return;
       }
       const commit = findCommitFromEvent(e);
@@ -664,6 +675,7 @@ export function createCommitListPanel(
         'filteredCommits',
         'allCommits',
         'commitsHasMore',
+        'commitsError',
         'branches',
         'logBranch',
         'selectedCommit',
@@ -709,6 +721,9 @@ export function createCommitListPanel(
         }
         // commitSearch 变化 → 重新计算 filteredCommits（会再次触发订阅，由 filteredCommits 分支渲染列表）
         if (changed.includes('commitSearch')) {
+          // 同步 Kit 搜索框内部值：Kit 只在 update 时刷新 data-active，
+          // 不同步会导致有输入时清除按钮（X）永不出现，外部清空搜索时输入框残留旧文本
+          searchHandle?.update({ value: getState().commitSearch });
           filterCommits();
           return;
         }
@@ -721,6 +736,7 @@ export function createCommitListPanel(
         if (
           changed.includes('filteredCommits') ||
           changed.includes('commitsHasMore') ||
+          changed.includes('commitsError') ||
           changed.includes('branches') ||
           changed.includes('selectedCommit') ||
           changed.includes('selectedCommits')
@@ -1078,6 +1094,7 @@ export function createCommitListPanel(
       setState(s => {
         s.allCommits = [...s.allCommits, ...page.commits];
         s.commitsHasMore = page.hasMore;
+        s.commitsError = false;
       });
       filterCommits();
       console.debug(JSON.stringify({
@@ -1088,6 +1105,7 @@ export function createCommitListPanel(
       }));
     } catch (e) {
       if (requestId === commitRequestSeq) {
+        setState(s => { s.commitsError = true; });
         showOperationError(e, 'commit.loadListFailed', '[commit-list]', 'load_more_error');
       }
     } finally {
@@ -1104,12 +1122,23 @@ export function createCommitListPanel(
     listContainer.innerHTML = '';
 
     const commits = state.filteredCommits;
+    // 加载失败要与「暂无提交」空态区分：错误提示 + 重试，不渲染空态图标文案
+    if (state.commitsError) {
+      listContainer.appendChild(html`
+        <div class="gm-commit-error" role="alert">
+          <span class="gm-commit-error-text">${t('commit.loadListFailed')}</span>
+          <button type="button" class="gm-commit-error-retry" data-action="retry-commits">${t('workspace.retry')}</button>
+        </div>
+      `);
+      if (commits.length === 0) return;
+    }
     if (commits.length === 0) {
-      listContainer.innerHTML = `
-        <div class="gm-commit-empty">
-          <span class="gm-commit-empty-icon" aria-hidden="true">${getIcon('history').value}</span>
+      listContainer.appendChild(html`
+        <div class="gm-commit-empty" role="status">
+          <span class="gm-commit-empty-icon" aria-hidden="true">${raw(getIcon('history').value)}</span>
           <span>${t('commit.empty')}</span>
-        </div>`;
+        </div>
+      `);
       // 过滤后为空但还有下一页时仍允许继续加载
       if (state.commitsHasMore) {
         listContainer.appendChild(html`
@@ -1466,10 +1495,12 @@ export async function refreshCommits(service: ServiceClient, directory: string):
     setState(s => {
       s.allCommits = page.commits;
       s.commitsHasMore = page.hasMore;
+      s.commitsError = false;
     });
     filterCommits();
   } catch (e) {
     if (requestId === commitRequestSeq) {
+      setState(s => { s.commitsError = true; });
       showOperationError(e, 'commit.loadListFailed', '[commit-list]', 'refresh_commits_error');
     }
   }

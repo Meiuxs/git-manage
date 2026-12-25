@@ -282,7 +282,8 @@ select:focus-visible,
 [role="tab"]:focus-visible,
 [role="menuitem"]:focus-visible,
 [role="listbox"]:focus-visible,
-[role="tree"]:focus-visible {
+[role="tree"]:focus-visible,
+[role="treeitem"]:focus-visible {
   outline: 2px solid var(--gm-focus);
   outline-offset: -2px;
 }
@@ -1048,6 +1049,42 @@ select:focus-visible,
 .gm-commit-empty-icon svg {
   width: 20px;
   height: 20px;
+}
+
+/* 提交列表加载失败：错误条 + 重试，与「暂无提交」空态明确区分 */
+.gm-commit-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 10px;
+  padding: 8px 10px;
+  border-radius: var(--gm-control-radius);
+  background: color-mix(in srgb, var(--gm-warning) 10%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--gm-warning) 28%, transparent);
+  color: var(--gm-warning-text);
+  font-size: var(--gm-text-label);
+}
+
+.gm-commit-error-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.gm-commit-error-retry {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--gm-control-radius);
+  background: transparent;
+  color: var(--gm-primary-text);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-xs);
+  cursor: pointer;
+}
+
+.gm-commit-error-retry:hover {
+  background: var(--gm-hover);
 }
 
 /* 提交列表底部分页入口 */
@@ -3801,6 +3838,41 @@ body.gm-resizing-v {
   text-decoration: underline;
 }
 
+/* 分支加载失败：显式错误条 + 重试，避免空树被误读为「没有分支」 */
+.gm-branch-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 6px;
+  padding: 6px 8px;
+  border-radius: var(--gm-control-radius);
+  background: color-mix(in srgb, var(--gm-warning) 10%, transparent);
+  color: var(--gm-warning-text);
+  font-size: var(--gm-text-xs);
+}
+
+.gm-branch-error-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.gm-branch-error-retry {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--gm-control-radius);
+  background: transparent;
+  color: var(--gm-primary-text);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-xs);
+  cursor: pointer;
+}
+
+.gm-branch-error-retry:hover {
+  background: var(--gm-hover);
+}
+
 /* ============ main-chrome ============ */
 
 /**
@@ -6045,6 +6117,40 @@ body.gm-resizing-h {
   gap: 7px;
 }
 
+/* Description + Amend：窄宽下折叠进「更多选项」，宽屏始终展开 */
+.gm-commit-advanced {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+/* 「更多选项」仅窄宽显示；宽屏高级项常驻，不需要入口 */
+.gm-commit-more {
+  display: none;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  margin-right: auto;
+  padding: 0 6px;
+  border: none;
+  border-radius: var(--gm-control-radius);
+  background: transparent;
+  color: var(--gm-muted);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-label);
+  cursor: pointer;
+  transition: background-color var(--gm-dur-fast) ease-out, color var(--gm-dur-fast) ease-out;
+}
+
+.gm-commit-more:hover {
+  background: var(--gm-hover);
+  color: var(--gm-fg);
+}
+
+.gm-commit-more[aria-expanded="true"] {
+  color: var(--gm-fg);
+}
+
 .gm-commit-form input[type="text"],
 .gm-commit-form textarea {
   width: 100%;
@@ -6161,4 +6267,288 @@ body.gm-resizing-h {
   font-family: var(--gm-mono);
   font-size: var(--gm-text-xs);
   line-height: 1.55;
+}
+
+/* ============ 窄宽侧栏面板布局适配 ============ */
+
+/**
+ * 宿主侧栏面板（rail panel）宽度通常在 320–700px，三栏并排会互相挤压甚至溢出。
+ * ≤1040px 改为：左侧图标栏通高；右侧自上而下为「项目切换 + 视图导航」顶部条、
+ * 中栏（提交列表 / 工作区）、详情栏（差异预览 / 提交详情）；
+ * 分支树改为从顶部条下方展开的浮层抽屉；宽屏与全屏页面保持原有三栏布局。
+ */
+/* 分支按钮只在窄宽顶部条出现（宽屏分支树常驻左栏，不需要入口） */
+.gm-branch-chip {
+  display: none;
+}
+
+@media (max-width: 1040px) {
+  .gm-content-area {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas:
+      "sidebar top"
+      "sidebar main"
+      "sidebar detail";
+  }
+
+  /* 图标栏通高并占满整列，超出高度时内部滚动且不显示滚动条 */
+  .gm-sidebar {
+    grid-area: sidebar;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-width: none;
+  }
+
+  .gm-sidebar::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* 顶部条：项目切换 + 视图导航（分支树改浮层，不再占横向空间） */
+  .gm-pane-branch {
+    grid-area: top;
+    position: relative;
+    z-index: 20;
+    width: auto !important;
+    min-width: 0;
+    overflow: visible;
+    box-shadow: inset 0 -0.5px 0 var(--gm-hairline);
+  }
+
+  /* 窄宽下「收起」只收起分支抽屉，项目切换与视图导航常驻顶部 */
+  .gm-pane-branch--collapsed {
+    display: flex;
+  }
+
+  .gm-pane-branch--collapsed .gm-branch-panel-host {
+    display: none;
+  }
+
+  .gm-project-bar-host {
+    padding: 6px 8px 0;
+  }
+
+  .gm-view-nav-host {
+    min-width: 0;
+  }
+
+  .gm-view-nav {
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 8px 7px;
+    border-bottom: none;
+  }
+
+  .gm-view-nav-item {
+    flex: 1 1 0;
+    min-width: 0;
+    height: 30px;
+    padding: 0 6px;
+    gap: 6px;
+  }
+
+  /* 顶部条分支按钮：展示当前分支名，同时作为分支抽屉的可见入口与展开态指示 */
+  .gm-branch-chip {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    height: 28px;
+    margin: 0 8px 7px;
+    padding: 0 8px;
+    border: none;
+    border-radius: var(--gm-control-radius);
+    background: transparent;
+    color: var(--gm-muted);
+    font-family: var(--gm-font);
+    cursor: pointer;
+    text-align: left;
+    transition: background-color var(--gm-dur-fast) ease-out, color var(--gm-dur-fast) ease-out;
+  }
+
+  .gm-branch-chip:hover {
+    background: var(--gm-hover);
+    color: var(--gm-fg);
+  }
+
+  .gm-branch-chip:focus-visible {
+    outline: 2px solid var(--gm-focus);
+    outline-offset: -2px;
+  }
+
+  .gm-branch-chip[aria-expanded="true"] {
+    background: var(--gm-accent-tint);
+  }
+
+  .gm-branch-chip-icon,
+  .gm-branch-chip-caret {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+  }
+
+  .gm-branch-chip[aria-expanded="true"] .gm-branch-chip-icon {
+    color: var(--gm-primary-text);
+  }
+
+  .gm-branch-chip-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--gm-fg);
+    font-size: var(--gm-text-xs);
+    font-weight: 500;
+  }
+
+  .gm-branch-chip[aria-expanded="true"] .gm-branch-chip-name {
+    color: var(--gm-primary-text);
+  }
+
+  .gm-branch-chip-caret {
+    color: var(--gm-subtle);
+    transition: transform var(--gm-dur-fast) ease-out;
+  }
+
+  .gm-branch-chip[aria-expanded="true"] .gm-branch-chip-caret {
+    transform: rotate(180deg);
+    color: var(--gm-primary-text);
+  }
+
+  /* 分支树浮层：从顶部条下方展开并覆盖下方内容；高度随内容收缩，最高 min(60vh, 420px)，超出由列表内部滚动 */
+  .gm-branch-panel-host {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    z-index: 30;
+    height: auto;
+    max-height: min(60vh, 420px);
+    min-height: 0;
+    background: var(--gm-panel-bg);
+    border-radius: 0 0 var(--gm-popup-radius) var(--gm-popup-radius);
+    box-shadow: var(--gm-popup-shadow), inset 0 -0.5px 0 var(--gm-hairline);
+    overflow: hidden;
+  }
+
+  /* 列表基准尺寸取内容高度，超过抽屉最大高度时收缩并滚动 */
+  .gm-branch-panel-host > .gm-branch-list {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  /* 中栏与详情栏上下堆叠，宽度交给网格，忽略拖动产生的内联像素宽度 */
+  .gm-pane-commits,
+  .gm-workspace-pane {
+    grid-area: main;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .gm-pane-commits[hidden],
+  .gm-workspace-pane[hidden] {
+    display: none;
+  }
+
+  /* 上下堆叠后不再需要栏间竖线，改由详情栏顶部 hairline 分隔 */
+  .gm-workspace-pane {
+    box-shadow: none;
+  }
+
+  .gm-pane-detail {
+    grid-area: detail;
+    width: auto !important;
+    min-width: 0;
+    min-height: 0;
+    box-shadow: inset 0 0.5px 0 var(--gm-hairline);
+  }
+
+  .gm-pane-detail.gm-pane-detail--workspace {
+    width: auto !important;
+  }
+
+  /* 详情栏隐藏（工作区干净态）时不再保留空行，中栏占满剩余高度 */
+  .gm-content-area--detail-hidden {
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas:
+      "sidebar top"
+      "sidebar main";
+  }
+
+  /* 本地更改视图：给带固定提交表单的文件列表多留一些高度 */
+  .gm-content-area--workspace {
+    grid-template-rows: auto minmax(0, 1.15fr) minmax(0, 1fr);
+  }
+
+  .gm-content-area--workspace.gm-content-area--detail-hidden {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  /* 窄宽下不再需要横向拖动条 */
+  .gm-branch-resizer,
+  .gm-detail-resizer {
+    display: none;
+  }
+
+  /* 窄宽提交表单：压缩外边距与间距，把更多高度留给上方列表/详情 */
+  .gm-workspace-form-host {
+    padding: 8px 10px 10px;
+  }
+
+  .gm-commit-form,
+  .gm-commit-advanced {
+    gap: 6px;
+  }
+}
+
+/* 窄宽侧栏（提交区曾固定 198px）：Description/Amend 折叠到「更多选项」，
+ * 默认只保留标题与提交按钮；展开后限制表单高度并可内部滚动，避免挤占列表与详情。 */
+@media (max-width: 480px) {
+  .gm-workspace-form-host {
+    max-height: 42vh;
+    overflow-y: auto;
+  }
+
+  .gm-commit-form:not(.gm-commit-form--expanded) .gm-commit-advanced {
+    display: none;
+  }
+
+  .gm-commit-more {
+    display: inline-flex;
+  }
+
+  .gm-commit-actions .gm-commit-btn {
+    flex: 1 1 auto;
+    justify-content: center;
+    padding: 0 8px;
+    white-space: nowrap;
+  }
+
+  .gm-commit-advanced textarea {
+    max-height: 22vh;
+    resize: none;
+  }
+}
+
+/* 更窄的侧栏面板：隐藏提交日期与引用徽标，工具栏改两行避免尾部动作按钮被挤出视野 */
+@media (max-width: 420px) {
+  .gm-commit-col-date,
+  .gm-commit-refs {
+    display: none;
+  }
+
+  .gm-commit-toolbar {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    row-gap: 6px;
+  }
+
+  .gm-commit-search-cluster {
+    flex: 1 1 100%;
+    max-width: none;
+  }
 }

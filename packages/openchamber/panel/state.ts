@@ -145,10 +145,14 @@ export interface PanelState {
   /** 工作区（本地更改）切片；与历史视图字段互不影响 */
   workspace: WorkspaceState;
   branches: Branch[];
+  /** 最近一次分支列表加载是否失败（视图展示错误条与重试，不伪装成空树） */
+  branchesError: boolean;
   allCommits: CommitInfo[];
   filteredCommits: CommitInfo[];
   /** 提交历史是否还有下一页（底部「加载更多」按钮的显示条件） */
   commitsHasMore: boolean;
+  /** 最近一次提交列表加载是否失败（与「暂无提交」空态区分，视图展示错误条与重试） */
+  commitsError: boolean;
   selectedCommit: CommitInfo | null;
   /** 多选提交哈希集合（不可变替换） */
   selectedCommits: Set<string>;
@@ -218,9 +222,11 @@ export function createInitialState(): PanelState {
       busy: false,
     },
     branches: [],
+    branchesError: false,
     allCommits: [],
     filteredCommits: [],
     commitsHasMore: false,
+    commitsError: false,
     selectedCommit: null,
     selectedCommits: new Set<string>(),
     selectedBranch: null,

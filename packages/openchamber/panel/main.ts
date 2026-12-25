@@ -20,7 +20,8 @@ import type { TabsHandle } from "@openchamber/sdk/ui";
 
 import { html } from './html';
 import { host } from './host';
-import { createInitialState, getState, setState, WORKSPACE_REFRESH_EVENT } from './state';
+import { createInitialState, getState, setState, subscribeFields, WORKSPACE_REFRESH_EVENT } from './state';
+import { getIcon } from './icons';
 import { setLocale, t } from './i18n';
 import { createServiceClient } from './service';
 import { deleteBranches, resolveDeleteTargets } from './components/batch-delete';
@@ -92,7 +93,7 @@ let bootStepKey = 'boot.connecting';
 let bootSlowTimer: ReturnType<typeof setTimeout> | null = null;
 let bootTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
 /** 最近一次仓库探测结果：reset 流程与 render 复用，避免重复 git 往返 */
-let lastProbe: 'repo' | 'not-repo' | 'service-unavailable' | null = null;
+let lastProbe: 'repo' | 'not-repo' | 'service-unavailable' | 'error' | null = null;
 /** clearBranchFilter 进行中标志：清除分支过滤期间重复点击空白直接跳过 */
 let clearingBranchFilter = false;
 /** 提交列表请求序号：分支过滤 / 清除过滤 / 刷新并发时丢弃过期响应 */
@@ -101,6 +102,12 @@ let commitListSeq = 0;
 let commitDetailSeq = 0;
 /** 「我的分支」结果缓存对应的目录：同一项目重复切换筛选时复用，切换项目时清空 */
 let myBranchesLoadedFor: string | null = null;
+/** 侧栏面板窄宽断点（与 styles.css 中 @media (max-width: 1040px) 保持一致） */
+const NARROW_LAYOUT_MAX_WIDTH = 1040;
+/** 窄宽布局下是否由程序自动收起了分支抽屉（用户手动切换后不再干预） */
+let branchDrawerAutoHidden = false;
+/** 用户是否手动切换过分支面板显隐（本次会话内尊重用户选择） */
+let branchPanelUserToggled = false;
 
 function getDir(): string {
   if (!directory) throw new Error("目录未初始化");
@@ -153,7 +160,7 @@ function renderBootScreen(): void {
       <div class="gm-boot-title">${t('boot.title')}</div>
       <div class="gm-boot-step" data-boot-step>${t('boot.connecting')}</div>
       <div class="gm-boot-hint" data-boot-hint hidden>${t('boot.slowHint')}</div>
-      <div class="gm-boot-actions" data-boot-actions hidden>
+      <div class="gm-boot-actions" data-boot-actions role="alert" hidden>
         <span class="gm-boot-error">${t('boot.timeout')}</span>
         <button type="button" class="gm-boot-retry" data-action="boot-retry">${t('boot.retry')}</button>
       </div>
@@ -348,7 +355,7 @@ async function openWorktreeLocalChanges(worktree: WorktreeInfo): Promise<void> {
     openWorkspace: true,
   });
   // 切换成功但探测为非仓库（例如探测与切换之间目录被移除）：已渲染 not-repo 空态，补可见错误
-  if (directory && sameDirectory(targetDirectory, directory) && lastProbe !== 'repo') {
+  if (directory && sameDirectory(targetDirectory, directory) && lastProbe === 'not-repo') {
     void host.toast({ kind: 'error', message: t('worktree.notGitRepo') }).catch(() => {});
   }
 }
@@ -362,6 +369,23 @@ function renderNotGitEmptyState(): void {
       showProjectMenu(anchor, getProjectMenuOptions());
     },
   });
+}
+
+/** 仓库探测失败（网络/服务异常）空态：明确错误文案 + 重试，不伪装成「非 Git 仓库」 */
+function renderProbeErrorEmptyState(): void {
+  renderEmptyState('main.probeFailedTitle', 'main.probeFailedBody', {
+    label: t('workspace.retry'),
+    onClick: () => { void retryProbeAfterError(); },
+  });
+  root.querySelector('.oc-sdk-empty')?.setAttribute('role', 'alert');
+}
+
+/** 探测失败后重试：重新走首屏加载与仓库探测，避免停留在错误空态 */
+async function retryProbeAfterError(): Promise<void> {
+  if (loadingData) return;
+  lastProbe = null;
+  renderBootScreen();
+  await loadData({ reset: true });
 }
 
 /**
@@ -390,6 +414,11 @@ async function render(): Promise<void> {
     if (probe === 'not-repo') {
       forceWorkspaceView = false;
       renderNotGitEmptyState();
+      return;
+    }
+    if (probe === 'error') {
+      forceWorkspaceView = false;
+      renderProbeErrorEmptyState();
       return;
     }
     // 本次渲染是否需要在首次探测后强制进入本地更改视图（打开工作树场景）
@@ -433,19 +462,83 @@ async function render(): Promise<void> {
       <div class="gm-branch-resizer" role="separator" aria-orientation="vertical" tabindex="0"
         aria-label="${t('branch.resizePanel')}" title="${t('branch.resizePanel')}"></div>
     `;
-    // 会话级保留上次的显隐状态：收起时隐藏整个左栏（项目切换 + 视图导航 + 分支面板）
+    // 窄宽顶部条的分支按钮：显示当前分支名，同时作为分支抽屉的可见入口（宽屏由 CSS 隐藏）
+    const branchChip = html`
+      <button type="button" class="gm-branch-chip" aria-controls="gm-branch-panel-host" aria-expanded="true">
+        <span class="gm-branch-chip-icon" aria-hidden="true">${getIcon('branchIcon')}</span>
+        <span class="gm-branch-chip-name"></span>
+        <span class="gm-branch-chip-caret" aria-hidden="true">${getIcon('chevronDown')}</span>
+      </button>
+    `;
+    const branchChipName = branchChip.querySelector<HTMLElement>('.gm-branch-chip-name')!;
+    const branchHost = html`<div id="gm-branch-panel-host" class="gm-branch-panel-host"></div>`;
+
+    /** 同步窄宽分支按钮：当前分支名 + 展开态（与侧栏切换按钮的 aria-expanded 保持一致） */
+    const syncBranchChip = (): void => {
+      const state = getState();
+      const currentName = state.branches.find(b => b.isCurrent)?.name ?? 'HEAD';
+      const label = t('branch.currentLabel', { name: currentName });
+      branchChip.setAttribute('aria-expanded', state.branchPanelHidden ? 'false' : 'true');
+      branchChip.setAttribute('aria-label', label);
+      branchChip.title = label;
+      branchChipName.textContent = currentName;
+    };
+    // 会话级保留上次的显隐状态：宽屏收起时隐藏整个左栏（项目切换 + 视图导航 + 分支面板）；
+    // 窄宽（侧栏面板）下收起时只隐藏分支树抽屉，项目切换与视图导航常驻顶部
     const applyBranchPanelVisibility = (): void => {
       const collapsed = getState().branchPanelHidden;
       branchPanel.classList.toggle('gm-pane-branch--collapsed', collapsed);
       branchResizer.hidden = collapsed;
+      syncBranchChip();
     };
+    /** 是否处于侧栏面板窄宽布局（与 CSS 断点一致） */
+    const isNarrowLayout = (): boolean => window.innerWidth <= NARROW_LAYOUT_MAX_WIDTH;
+    /** 窄宽下把键盘焦点移入分支抽屉（搜索框优先），打开后可直接输入筛选 */
+    const focusBranchDrawer = (): void => {
+      const target = branchHost.querySelector<HTMLElement>('.gm-branch-search-slot .oc-sdk-input')
+        ?? branchHost.querySelector<HTMLElement>('input, button, [tabindex="0"]');
+      target?.focus();
+    };
+    /** 分支抽屉/左栏收起后，把焦点还给当前布局下的分支入口（窄宽顶部分支按钮 / 宽屏侧栏切换按钮） */
+    const focusBranchTrigger = (): void => {
+      const target = isNarrowLayout()
+        ? branchChip
+        : sidebarHost.querySelector<HTMLElement>('[data-sidebar="hideBranches"]');
+      target?.focus();
+    };
+    /** 切换分支抽屉/左栏显隐：侧栏图标与窄宽顶部条分支按钮共用同一入口 */
+    const toggleBranchDrawer = (): void => {
+      branchPanelUserToggled = true;
+      branchDrawerAutoHidden = false;
+      const wasHidden = getState().branchPanelHidden;
+      setState(s => { s.branchPanelHidden = !s.branchPanelHidden; });
+      applyBranchPanelVisibility();
+      if (wasHidden && isNarrowLayout()) focusBranchDrawer();
+    };
+    /** 窄宽下选择分支/视图/工作树后收起分支抽屉，让出下方内容；焦点原先在抽屉内时归还给入口 */
+    const collapseBranchDrawerIfNarrow = (options?: { restoreFocus?: boolean }): void => {
+      if (!isNarrowLayout() || getState().branchPanelHidden) return;
+      const focusInDrawer = branchHost.contains(document.activeElement);
+      setState(s => { s.branchPanelHidden = true; });
+      applyBranchPanelVisibility();
+      if (options?.restoreFocus && focusInDrawer) focusBranchTrigger();
+    };
+    // 窄宽默认收起分支抽屉（用户未手动切换过时），避免遮挡下方列表
+    if (isNarrowLayout() && !branchPanelUserToggled) {
+      if (!getState().branchPanelHidden) {
+        setState(s => { s.branchPanelHidden = true; });
+      }
+      branchDrawerAutoHidden = true;
+    }
     applyBranchPanelVisibility();
     contentArea.append(branchPanel, branchResizer);
 
     const projectBarHost = html`<div class="gm-project-bar-host"></div>`;
     const viewNavHost = html`<div class="gm-view-nav-host"></div>`;
-    const branchHost = html`<div class="gm-branch-panel-host"></div>`;
-    branchPanel.append(projectBarHost, viewNavHost, branchHost);
+    branchPanel.append(projectBarHost, viewNavHost, branchChip, branchHost);
+    branchChip.addEventListener('click', toggleBranchDrawer);
+    disposables.push({ dispose: () => branchChip.removeEventListener('click', toggleBranchDrawer) });
+    disposables.push({ dispose: subscribeFields(['branchPanelHidden', 'branches'], syncBranchChip) });
 
     const projectSwitcherComp = createProjectSwitcher(projectBarHost, {
       ...getProjectMenuOptions(),
@@ -457,7 +550,10 @@ async function render(): Promise<void> {
     disposables.push(projectSwitcherComp);
 
     // 「本地更改 / 所有提交」两个目的地；setView 在下方定义，点击时才会执行
-    const viewNavComp = createViewNav(viewNavHost, (view) => { setView(view); });
+    const viewNavComp = createViewNav(viewNavHost, (view) => {
+      setView(view);
+      collapseBranchDrawerIfNarrow();
+    });
     disposables.push(viewNavComp);
 
     const branchPanelComp = createBranchPanel(
@@ -470,11 +566,17 @@ async function render(): Promise<void> {
         // 点分支即回到历史视图，再由 loadCommitsForBranch 应用分支过滤
         setView('history');
         loadCommitsForBranch(branch.name);
+        collapseBranchDrawerIfNarrow({ restoreFocus: true });
       },
       // 点击分支面板空白区域：取消选中并清除分支过滤，恢复全部提交
       () => { clearBranchFilter(); },
       // Worktrees 分组：打开某个工作树的本地更改
-      (worktree) => { void openWorktreeLocalChanges(worktree); },
+      (worktree) => {
+        collapseBranchDrawerIfNarrow({ restoreFocus: true });
+        void openWorktreeLocalChanges(worktree);
+      },
+      // 分支加载失败时的重试入口
+      () => { void loadBranches(); },
     );
     disposables.push(branchPanelComp);
 
@@ -498,8 +600,7 @@ async function render(): Promise<void> {
     // 左侧图标工具栏：12 个图标全部接线（依赖分支面板、提交列表、分支面板组件）
     const sidebarComp = createSidebar(sidebarHost, {
       onToggleBranchPanel: () => {
-        setState(s => { s.branchPanelHidden = !s.branchPanelHidden; });
-        applyBranchPanelVisibility();
+        toggleBranchDrawer();
       },
       onNewBranch: () => {
         try {
@@ -654,6 +755,24 @@ async function render(): Promise<void> {
     });
     disposables.push(sidebarComp);
 
+    // 窄宽下分支树以浮层展开：点击下方内容或按 Esc 收起，侧栏图标按钮自身负责切换
+    const onContentPointerDown = (event: PointerEvent): void => {
+      if (!isNarrowLayout() || getState().branchPanelHidden) return;
+      const target = event.target as Node | null;
+      if (target && (branchPanel.contains(target) || sidebarHost.contains(target))) return;
+      setState(s => { s.branchPanelHidden = true; });
+      applyBranchPanelVisibility();
+    };
+    contentArea.addEventListener('pointerdown', onContentPointerDown);
+    disposables.push({ dispose: () => contentArea.removeEventListener('pointerdown', onContentPointerDown) });
+
+    const onDocumentKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      collapseBranchDrawerIfNarrow({ restoreFocus: true });
+    };
+    document.addEventListener('keydown', onDocumentKeyDown);
+    disposables.push({ dispose: () => document.removeEventListener('keydown', onDocumentKeyDown) });
+
     // C 区域: 右侧详情面板 (自适应宽度，可拖动左侧分隔条调整)
     const detailResizer = html`
       <div class="gm-detail-resizer" role="separator" aria-orientation="vertical" tabindex="0"
@@ -722,12 +841,29 @@ async function render(): Promise<void> {
     };
     applyDetailWidth();
 
+    /** 宽窄布局切换时同步分支抽屉：窄宽自动收起，回到宽屏时恢复自动收起前的状态 */
+    const syncBranchDrawerWithViewport = (): void => {
+      if (isNarrowLayout()) {
+        if (!branchPanelUserToggled) {
+          if (!getState().branchPanelHidden) {
+            setState(s => { s.branchPanelHidden = true; });
+          }
+          branchDrawerAutoHidden = true;
+        }
+      } else if (branchDrawerAutoHidden && !branchPanelUserToggled) {
+        branchDrawerAutoHidden = false;
+        setState(s => { s.branchPanelHidden = false; });
+      }
+      applyBranchPanelVisibility();
+    };
+
     // 窗口尺寸变化后重新夹取人为设置的宽度，避免溢出
     const onWindowResize = (): void => {
       if (branchWidth !== null) branchWidth = clampBranchWidth(branchWidth);
       if (detailWidth !== null) detailWidth = clampDetailWidth(detailWidth);
       applyBranchWidth();
       applyDetailWidth();
+      syncBranchDrawerWithViewport();
     };
     window.addEventListener('resize', onWindowResize);
     disposables.push({ dispose: () => window.removeEventListener('resize', onWindowResize) });
@@ -856,6 +992,9 @@ async function render(): Promise<void> {
       workspacePreview.hidden = view !== 'workspace' || cleanWorkspace;
       detailPanel.hidden = cleanWorkspace;
       detailPanel.classList.toggle('gm-pane-detail--workspace', view === 'workspace');
+      // 窄宽堆叠布局据此收起详情栏对应的网格行 / 调整本地更改视图的上下比例
+      contentArea.classList.toggle('gm-content-area--detail-hidden', cleanWorkspace);
+      contentArea.classList.toggle('gm-content-area--workspace', view === 'workspace');
       detailResizer.hidden = cleanWorkspace;
       workspaceComp.setActive(view === 'workspace');
     };
@@ -1316,11 +1455,19 @@ async function loadCommitsForBranch(branchName: string): Promise<void> {
       s.allCommits = page.commits;
       s.filteredCommits = page.commits;
       s.commitsHasMore = page.hasMore;
+      s.commitsError = false;
     });
     filterCommits();
     console.debug(JSON.stringify({ prefix: '[main]', event: 'commits_set', count: page.commits.length }));
   } catch (e) {
     if (seq !== commitListSeq) return;
+    // 切换分支失败：清掉旧分支列表并展示错误态，避免旧提交挂在当前分支选择下
+    setState(s => {
+      s.allCommits = [];
+      s.filteredCommits = [];
+      s.commitsHasMore = false;
+      s.commitsError = true;
+    });
     showOperationError(e, 'commit.loadListFailed', '[main]', 'load_branch_error');
   }
 }
@@ -1358,12 +1505,19 @@ async function clearBranchFilter(): Promise<void> {
       s.allCommits = page.commits;
       s.filteredCommits = page.commits;
       s.commitsHasMore = page.hasMore;
+      s.commitsError = false;
     });
     // 重应用活动过滤与排序，清除分支过滤不丢失用户的搜索/作者/日期/路径条件
     filterCommits();
     console.debug(JSON.stringify({ prefix: '[main]', event: 'branch_filter_cleared', count: page.commits.length }));
   } catch (e) {
     if (seq !== commitListSeq) return;
+    setState(s => {
+      s.allCommits = [];
+      s.filteredCommits = [];
+      s.commitsHasMore = false;
+      s.commitsError = true;
+    });
     showOperationError(e, 'commit.loadListFailed', '[main]', 'clear_branch_filter_error');
   } finally {
     clearingBranchFilter = false;
@@ -1392,8 +1546,12 @@ async function loadCommitDetail(hash: string): Promise<void> {
 async function loadBranches(): Promise<void> {
   try {
     const branches = await service.getBranches(getDir());
-    setState(s => { s.branches = branches; });
+    setState(s => {
+      s.branches = branches;
+      s.branchesError = false;
+    });
   } catch (e) {
+    setState(s => { s.branchesError = true; });
     showOperationError(e, 'branch.loadFailed', '[main]', 'load_branches_error');
   }
 }
@@ -1447,8 +1605,8 @@ async function loadFavorites(): Promise<void> {
   }
 }
 
-/** 仓库探测结果：可用 / 不是仓库 / 本地服务未批准 */
-type RepoProbe = 'repo' | 'not-repo' | 'service-unavailable';
+/** 仓库探测结果：可用 / 不是仓库 / 本地服务未批准 / 探测请求失败 */
+type RepoProbe = 'repo' | 'not-repo' | 'service-unavailable' | 'error';
 
 /**
  * 判断错误是否来自「本地服务不可用」
@@ -1465,7 +1623,8 @@ async function probeGitRepository(): Promise<RepoProbe> {
   try {
     return await service.isGitRepository(getDir()) ? 'repo' : 'not-repo';
   } catch (e) {
-    return isServiceUnavailable(e) ? 'service-unavailable' : 'not-repo';
+    // 服务不可用与请求失败都不能当成「不是 Git 仓库」：前者提示授权，后者给出重试入口
+    return isServiceUnavailable(e) ? 'service-unavailable' : 'error';
   }
 }
 
@@ -1595,9 +1754,11 @@ async function loadData(options: { reset?: boolean } = {}): Promise<void> {
       myBranchesLoadedFor = null;
       setState(s => {
         s.branches = [];
+        s.branchesError = false;
         s.allCommits = [];
         s.filteredCommits = [];
         s.commitsHasMore = false;
+        s.commitsError = false;
         s.logBranch = null;
         s.selectedBranch = null;
         s.selectedCommit = null;
@@ -1635,6 +1796,10 @@ async function loadData(options: { reset?: boolean } = {}): Promise<void> {
         renderNotGitEmptyState();
         return;
       }
+      if (probe === 'error') {
+        renderProbeErrorEmptyState();
+        return;
+      }
     }
     // 刷新场景跳过 checkGitRepository：界面已存在，省一次往返
 
@@ -1648,6 +1813,8 @@ async function loadData(options: { reset?: boolean } = {}): Promise<void> {
     const commitTask = fetchCommitPage(service, getDir(), { branch, paths }).catch((e) => {
       if (loadSeq === commitListSeq) {
         showOperationError(e, 'commit.loadListFailed', '[main]', 'load_data_commits_error');
+        // 加载失败必须进入显式错误态，避免提交列表以「暂无提交」空态误导用户
+        setState(s => { s.commitsError = true; });
       }
       return null;
     });
@@ -1661,6 +1828,7 @@ async function loadData(options: { reset?: boolean } = {}): Promise<void> {
         s.allCommits = commits;
         s.filteredCommits = commits;
         s.commitsHasMore = page.hasMore;
+        s.commitsError = false;
         // 清理悬空选择：新列表里已不存在的选中项一并移除，仍在的保留
         const hashes = new Set(commits.map(c => c.hash));
         if (s.selectedCommit && !hashes.has(s.selectedCommit.hash)) {
