@@ -45,6 +45,8 @@ Pour une construction unique (sans watcher) :
 pnpm build
 ```
 
+> Si `pnpm` n'est pas installé globalement, remplacez `pnpm` par `corepack pnpm` dans les commandes ci-dessus (`corepack pnpm install` / `corepack pnpm dev` / `corepack pnpm build`).
+
 ### 3. Depuis une URL Git
 
 Collez l'URL du dépôt ; l'hôte le clone en profondeur 1 puis l'installe (le dépôt doit aussi contenir les fichiers construits) :

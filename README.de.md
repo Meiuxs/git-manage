@@ -45,6 +45,8 @@ Für einen einmaligen Build (ohne Watcher):
 pnpm build
 ```
 
+> Falls `pnpm` nicht global installiert ist, ersetze `pnpm` in den obigen Befehlen durch `corepack pnpm` (`corepack pnpm install` / `corepack pnpm dev` / `corepack pnpm build`).
+
 ### 3. Aus einer Git-URL
 
 Die Repository-URL einfügen; der Host klont sie flach und installiert (das Repository muss ebenfalls die gebauten Dateien enthalten):

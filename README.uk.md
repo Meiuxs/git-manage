@@ -45,6 +45,8 @@ pnpm dev        # стежить за змінами й пише в packages/ope
 pnpm build
 ```
 
+> Якщо `pnpm` не встановлено глобально, замініть `pnpm` на `corepack pnpm` у наведених командах (`corepack pnpm install` / `corepack pnpm dev` / `corepack pnpm build`).
+
 ### 3. З Git URL
 
 Вставте URL репозиторію; хост зробить поверхневий клон і встановить (репозиторій також має містити зібрані файли):

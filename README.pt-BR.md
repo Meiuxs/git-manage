@@ -45,6 +45,8 @@ Para uma compilação única (sem watcher):
 pnpm build
 ```
 
+> Se `pnpm` não estiver instalado globalmente, troque `pnpm` por `corepack pnpm` nos comandos acima (`corepack pnpm install` / `corepack pnpm dev` / `corepack pnpm build`).
+
 ### 3. Por URL do Git
 
 Cole a URL do repositório; o host faz um clone raso e instala (o repositório também precisa conter os arquivos compilados):

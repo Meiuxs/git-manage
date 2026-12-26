@@ -45,6 +45,8 @@ pnpm dev        # 소스 변경을 감시하고 packages/openchamber/dist에 출
 pnpm build
 ```
 
+> `pnpm`이 전역 설치되어 있지 않다면 위 명령의 `pnpm`을 `corepack pnpm`으로 바꾸세요(`corepack pnpm install` / `corepack pnpm dev` / `corepack pnpm build`).
+
 ### 3. Git URL에서 설치
 
 저장소 주소를 입력하면 호스트가 얕은 복제 후 설치합니다(저장소에도 빌드 산출물이 포함되어 있어야 합니다).

@@ -45,6 +45,8 @@ For a one-off build (no watcher):
 pnpm build
 ```
 
+> If `pnpm` is not installed globally, replace `pnpm` with `corepack pnpm` in the commands above (`corepack pnpm install` / `corepack pnpm dev` / `corepack pnpm build`).
+
 ### 3. From a Git URL
 
 Paste the repository URL; the host shallow-clones it and installs (the repository must contain the built files too):

@@ -45,6 +45,8 @@ Dla jednorazowego budowania (bez obserwatora):
 pnpm build
 ```
 
+> Jeśli `pnpm` nie jest zainstalowany globalnie, zastąp `pnpm` przez `corepack pnpm` w powyższych poleceniach (`corepack pnpm install` / `corepack pnpm dev` / `corepack pnpm build`).
+
 ### 3. Z adresu URL Git
 
 Wklej adres repozytorium; host sklonuje je płytko i zainstaluje (repozytorium także musi zawierać zbudowane pliki):
