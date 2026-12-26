@@ -4,7 +4,7 @@
  * 样式与交互参考右键菜单 context-menu：fixed 定位、外部点击关闭、悬停高亮
  */
 
-import { getState, setState, PanelState } from '../state';
+import { getState, setState, PanelState, createInitialState } from '../state';
 import { t } from '../i18n';
 import { bindMenuKeyboard } from './menu-keyboard';
 
@@ -31,7 +31,6 @@ const SETTINGS_ITEMS: readonly SettingsItem[] = [
   // 表格与提交图显示项
   { key: 'showTagNames', labelKey: 'settings.showTagNames' },
   { key: 'compactReferences', labelKey: 'settings.compactReferences' },
-  { key: 'showLongEdges', labelKey: 'settings.showLongEdges' },
   { key: 'preferCommitDate', labelKey: 'settings.preferCommitDate' },
   { key: 'referencesOnLeft', labelKey: 'settings.referencesOnLeft' },
 ];
@@ -126,6 +125,15 @@ export function showSettingsMenu(e: MouseEvent): void {
     }
   }
 
+  const resetSep = document.createElement('div');
+  resetSep.className = 'gm-settings-sep';
+  menu.appendChild(resetSep);
+  const resetItem = document.createElement('div');
+  resetItem.className = 'gm-settings-item gm-settings-item-reset';
+  resetItem.dataset.action = 'reset-defaults';
+  resetItem.textContent = t('settings.resetDefaults');
+  menu.appendChild(resetItem);
+
   syncChecks(menu);
   document.body.appendChild(menu);
 
@@ -138,14 +146,14 @@ export function showSettingsMenu(e: MouseEvent): void {
   // 悬停高亮（仅开关项，标题与分隔线不响应）
   menu.addEventListener('mouseenter', (ev) => {
     const target = (ev.target as HTMLElement).closest('div');
-    if (target && target.parentElement === menu && target.dataset.key) {
+    if (target && target.parentElement === menu && (target.dataset.key || target.dataset.action)) {
       target.classList.add('gm-settings-item-hover');
     }
   }, true);
 
   menu.addEventListener('mouseleave', (ev) => {
     const target = (ev.target as HTMLElement).closest('div');
-    if (target && target.parentElement === menu && target.dataset.key) {
+    if (target && target.parentElement === menu && (target.dataset.key || target.dataset.action)) {
       target.classList.remove('gm-settings-item-hover');
     }
   }, true);
@@ -154,6 +162,14 @@ export function showSettingsMenu(e: MouseEvent): void {
   menu.addEventListener('click', (ev) => {
     const target = (ev.target as HTMLElement).closest('div') as HTMLElement | null;
     if (!target || target.parentElement !== menu) return;
+    if (target.dataset.action === 'reset-defaults') {
+      setState(s => {
+        s.displaySettings = { ...createInitialState().displaySettings };
+        s.sortMode = 'default';
+      });
+      syncChecks(menu);
+      return;
+    }
     const key = target.dataset.key as DisplaySettingKey | undefined;
     if (!key) return;
     setState(s => {

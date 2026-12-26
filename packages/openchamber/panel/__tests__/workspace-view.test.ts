@@ -2,7 +2,7 @@
  * workspace-view 组件测试：默认选中、操作推进、轮询、提交与推送
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { createInitialState, stateManager, getState, type WorkspaceStatus } from '../state';
+import { createInitialState, stateManager, getState, type WorkspaceStatus, NAV_DIFF_FILE_EVENT } from '../state';
 
 vi.mock('../host', () => ({
   host: {
@@ -863,4 +863,56 @@ describe('createWorkspaceView', () => {
     });
     expect(service.stageAll).toHaveBeenCalledWith('/repo');
   });
+
+  it('切换忽略空白会以 ignoreWhitespace 重新获取当前文件差异', async () => {
+    const service = createService();
+    service.getWorkspaceDiff.mockResolvedValue({
+      path: 'u1.ts',
+      additions: 1,
+      deletions: 0,
+      lines: [{ type: 'add', content: 'line', newLine: 1 }],
+    });
+    const { view } = setup(service);
+    await view.refreshNow();
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-action="ignore-whitespace"]')).toBeTruthy();
+    });
+
+    (document.querySelector('[data-action="ignore-whitespace"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(getState().diffIgnoreWhitespace).toBe(true);
+      expect(service.getWorkspaceDiff).toHaveBeenLastCalledWith(
+        '/repo', 'u1.ts', 'unstaged', undefined, true,
+      );
+    });
+    const toggle = document.querySelector('[data-action="ignore-whitespace"]') as HTMLElement;
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('支持预览按钮与 Alt+↑/↓ 事件在文件间快捷跳转', async () => {
+    const service = createService();
+    service.getWorkspaceDiff.mockResolvedValue({
+      path: 'u1.ts',
+      additions: 1,
+      deletions: 0,
+      lines: [{ type: 'add', content: 'line', newLine: 1 }],
+    });
+    const { view } = setup(service);
+    await view.refreshNow();
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-action="next-file"]')).toBeTruthy();
+    });
+
+    view.setActive(true);
+    (document.querySelector('[data-action="next-file"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(getState().workspace.selected).toEqual({ path: 'u2.ts', section: 'unstaged' });
+    });
+
+    window.dispatchEvent(new CustomEvent(NAV_DIFF_FILE_EVENT, { detail: { delta: -1 } }));
+    await vi.waitFor(() => {
+      expect(getState().workspace.selected).toEqual({ path: 'u1.ts', section: 'unstaged' });
+    });
+  });
+
 });

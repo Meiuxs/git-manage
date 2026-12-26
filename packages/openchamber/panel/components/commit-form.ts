@@ -12,6 +12,21 @@
 import { html } from '../html';
 import { t } from '../i18n';
 
+/**
+ * 把完整提交信息拆成 Subject / Description
+ * 第一行为 Subject，其余为 Description（去掉紧随其后的空行）
+ * @param message 完整提交信息
+ * @returns Subject 与 Description
+ */
+export function splitCommitMessage(message: string): { subject: string; body: string } {
+  const normalized = message.replace(/\r\n/g, '\n');
+  const newline = normalized.indexOf('\n');
+  if (newline === -1) return { subject: normalized.trim(), body: '' };
+  const subject = normalized.slice(0, newline).trim();
+  const body = normalized.slice(newline + 1).replace(/^\n+/, '').replace(/\s+$/, '');
+  return { subject, body };
+}
+
 /** 表单值 */
 export interface CommitFormValues {
   subject: string;

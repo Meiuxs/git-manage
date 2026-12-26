@@ -37,7 +37,7 @@ describe('state', () => {
       s.searchCaseSensitive = false;
       s.branchPanelHidden = false;
       s.sortMode = 'default';
-      s.displaySettings = { showAuthor: true, showDate: true, showHash: true, showLongEdges: true, showTagNames: true, compactReferences: false, preferCommitDate: false, referencesOnLeft: false };
+      s.displaySettings = { showAuthor: true, showDate: true, showHash: true, showTagNames: true, compactReferences: false, preferCommitDate: false, referencesOnLeft: false };
       s.view = 'history';
       s.workspace = createInitialState().workspace;
     });
@@ -74,7 +74,6 @@ describe('state', () => {
         showAuthor: true,
         showDate: true,
         showHash: true,
-        showLongEdges: true,
         showTagNames: true,
         compactReferences: false,
         preferCommitDate: false,

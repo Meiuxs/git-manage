@@ -8,7 +8,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createBranchPanel } from '../components/branch-panel';
 import type { WorktreeInfo } from '../components/worktrees-group';
-import { showContextMenu } from '../components/context-menu';
+import { showContextMenu, showTagContextMenu, performBranchCheckout, performBranchMerge } from '../components/context-menu';
 import { createInitialState, getState, setState, stateManager, Branch } from '../state';
 import { ServiceClient } from '../service';
 import { setLocale, t } from '../i18n';
@@ -23,6 +23,9 @@ import {
 // 右键菜单模块打桩：分支面板只关心是否以正确参数触发 showContextMenu，菜单自身渲染由 context-menu 测试覆盖
 vi.mock('../components/context-menu', () => ({
   showContextMenu: vi.fn(),
+  showTagContextMenu: vi.fn(),
+  performBranchCheckout: vi.fn(),
+  performBranchMerge: vi.fn(),
   hideContextMenu: vi.fn(),
   showCommitContextMenu: vi.fn(),
 }));
@@ -99,6 +102,7 @@ describe('branch-panel', () => {
     service: ServiceClient = createServiceMock(),
     onOpenWorktree?: (worktree: WorktreeInfo) => void,
     onRetryBranches?: () => void,
+    onTagSelect?: (tagName: string) => void,
   ) {
     const host = { toast: vi.fn().mockResolvedValue(undefined) } as unknown as HostClient;
     const panel = createBranchPanel(
@@ -110,6 +114,7 @@ describe('branch-panel', () => {
       onSelectionCleared,
       onOpenWorktree,
       onRetryBranches,
+      onTagSelect,
     );
     dispose = panel.dispose;
     return panel;
@@ -283,8 +288,9 @@ describe('branch-panel', () => {
     // 收藏分支带星标 svg（title 为「取消收藏」），未收藏分支没有
     const star = branchItem('develop').querySelector('span[title="取消收藏"]');
     expect(star?.querySelector('svg')).toBeTruthy();
-    // 星标在名字右侧，不再把名字列挤歪
-    expect(branchItem('develop').lastElementChild).toBe(star);
+    // 星标在名字右侧，行内动作条位于行尾
+    expect(star).toBeTruthy();
+    expect(branchItem('develop').querySelector('.gm-branch-row-actions')).toBeTruthy();
     expect(branchItem('main').querySelector('span[title="取消收藏"]')).toBeNull();
   });
 
@@ -1136,10 +1142,10 @@ describe('branch-panel', () => {
 
     panel.expandAll();
 
-    // 集合 = 初始 {'本地','remote:origin'} + '远程' + 多级分支首段 'a' + 远程首段 'origin' = 5；
+    // 集合 = 初始 {'本地','remote:origin'} + '远程' + '标签' + 多级分支首段 'a' + 远程首段 'origin' = 6；
     // 无 '/' 的根分支（main/develop）不产生文件夹 key，'a/b/c' 只取第一段
     expect(parsePayloads(debugSpy.mock.calls)).toEqual([
-      { prefix: '[branch-panel]', event: 'expand_all', groupCount: 5 },
+      { prefix: '[branch-panel]', event: 'expand_all', groupCount: 6 },
     ]);
 
     expect(branchItem('a/b/c')).toBeTruthy();
@@ -1454,6 +1460,113 @@ describe('branch-panel', () => {
     setState(s => { s.branchesError = false; s.branches = makeBranches(); });
     expect(container.querySelector('.gm-branch-error')).toBeNull();
     expect(branchItem('main')).toBeTruthy();
+  });
+
+
+  it('标签分组可展开、点击按标签过滤日志、右键打开标签菜单', () => {
+    setState(s => {
+      s.branches = makeBranches();
+      s.tags = [{ name: 'v1.0.0', commit: 'abc1234567890' }];
+    });
+    const selectTag = vi.fn();
+    createPanel(vi.fn(), vi.fn(), createServiceMock(), undefined, undefined, selectTag);
+
+    const header = groupHeader('标签');
+    expect(header).toBeTruthy();
+    header.click();
+    const tag = container.querySelector('[data-tag="v1.0.0"]') as HTMLElement;
+    expect(tag).toBeTruthy();
+    expect(tag.textContent).toContain('v1.0.0');
+    expect(tag.textContent).toContain('abc1234');
+
+    tag.click();
+    expect(selectTag).toHaveBeenCalledWith('v1.0.0');
+
+    const freshTag = container.querySelector('[data-tag="v1.0.0"]') as HTMLElement;
+    freshTag.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 }));
+    expect(showTagContextMenu).toHaveBeenCalledWith(
+      expect.any(MouseEvent),
+      { name: 'v1.0.0', commit: 'abc1234567890' },
+      expect.anything(),
+      '/repo',
+    );
+  });
+
+  it('分支搜索支持多词与子序列模糊匹配，并显示命中计数', () => {
+    setState(s => {
+      s.branches = [
+        { name: 'main', isCurrent: true, isRemote: false },
+        { name: 'feature/user-login', isCurrent: false, isRemote: false },
+        { name: 'feature/payment', isCurrent: false, isRemote: false },
+      ];
+    });
+    const panel = createPanel();
+    panel.expandAll();
+    expect(container.querySelector('[data-branch="feature/user-login"]')).toBeTruthy();
+
+    setState(s => { s.branchFilter = 'feat login'; });
+    expect(container.querySelector('[data-branch="feature/user-login"]')).toBeTruthy();
+    expect(container.querySelector('[data-branch="feature/payment"]')).toBeNull();
+    expect(container.querySelector('[data-branch="main"]')).toBeNull();
+    const count = container.querySelector('[data-branch-count]') as HTMLElement;
+    expect(count.hidden).toBe(false);
+    expect(count.textContent).toBe('1/3');
+
+    // 子序列模糊匹配
+    setState(s => { s.branchFilter = 'fl'; });
+    expect(container.querySelector('[data-branch="feature/payment"]')).toBeNull();
+    expect(container.querySelector('[data-branch="feature/user-login"]')).toBeTruthy();
+  });
+
+  it('搜索框按 ArrowDown 聚焦首个树节点，按 Esc 清空搜索', () => {
+    setState(s => { s.branches = makeBranches(); });
+    createPanel();
+    const input = container.querySelector('.gm-branch-search-slot input') as HTMLInputElement;
+    expect(input).toBeTruthy();
+
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    const active = document.activeElement as HTMLElement | null;
+    expect(active?.getAttribute('role')).toBe('treeitem');
+
+    setState(s => { s.branchFilter = 'dev'; });
+    expect(getState().branchFilter).toBe('dev');
+    const nextInput = container.querySelector('.gm-branch-search-slot input') as HTMLInputElement;
+    nextInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(getState().branchFilter).toBe('');
+  });
+
+
+  it('分支行内动作条：签出/合并/更多按钮触发对应动作且不选中分支', () => {
+    setState(s => { s.branches = makeBranches(); });
+    const onBranchSelect = vi.fn();
+    createPanel(onBranchSelect);
+
+    const develop = branchItem('develop');
+    const buttons = Array.from(develop.querySelectorAll<HTMLButtonElement>('[data-branch-action]'));
+    expect(buttons.map(b => b.getAttribute('data-branch-action'))).toEqual(['checkout', 'merge', 'menu']);
+
+    buttons[0]!.click();
+    expect(performBranchCheckout).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'develop' }),
+      expect.anything(),
+      '/repo',
+    );
+    expect(onBranchSelect).not.toHaveBeenCalled();
+
+    buttons[1]!.click();
+    expect(performBranchMerge).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'develop' }),
+      expect.anything(),
+      '/repo',
+    );
+
+    buttons[2]!.click();
+    expect(showContextMenu).toHaveBeenCalled();
+
+    // 当前分支不提供签出/合并按钮，只保留更多菜单
+    const main = branchItem('main');
+    expect(Array.from(main.querySelectorAll('[data-branch-action]')).map(b => b.getAttribute('data-branch-action')))
+      .toEqual(['menu']);
   });
 
 });

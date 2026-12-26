@@ -8,7 +8,7 @@
 
 import { html } from '../html';
 import { t } from '../i18n';
-import type { FileDiff, WorkspaceEntryRef } from '../state';
+import { getState, setState, type FileDiff, type WorkspaceEntryRef } from '../state';
 import { renderDiffLines, syncSplitScroll, type DiffLayout } from './diff-lines';
 import {
   createDiffLayoutToggle,
@@ -44,6 +44,9 @@ export interface WorkspaceDiffPreviewUpdate {
   onRetry?: () => void;
   /** 可选：未选中时展示的统计合计；不传则不显示 */
   emptyStats?: WorkspaceDiffEmptyStats | null;
+  /** 上一个/下一个文件（文件间快捷跳转） */
+  onPrevFile?: () => void;
+  onNextFile?: () => void;
 }
 
 /** 预览句柄 */
@@ -94,6 +97,8 @@ function samePreviewState(a: WorkspaceDiffPreviewUpdate, b: WorkspaceDiffPreview
     && a.loading === b.loading
     && Boolean(a.error) === Boolean(b.error)
     && Boolean(a.onRetry) === Boolean(b.onRetry)
+    && Boolean(a.onPrevFile) === Boolean(b.onPrevFile)
+    && Boolean(a.onNextFile) === Boolean(b.onNextFile)
     && sameStats(a.emptyStats, b.emptyStats);
 }
 
@@ -247,8 +252,28 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
       `);
     }
 
+    const actions = html`<span class="gm-file-diff-preview-actions"></span>`;
+    if (state.onPrevFile || state.onNextFile) {
+      const prevBtn = html`
+        <button type="button" class="gm-file-diff-wrap" data-action="prev-file"
+          ${state.onPrevFile ? '' : 'disabled'}
+          title="${t('file.prevFile')}" aria-label="${t('file.prevFile')}">↑</button>
+      `;
+      const nextBtn = html`
+        <button type="button" class="gm-file-diff-wrap" data-action="next-file"
+          ${state.onNextFile ? '' : 'disabled'}
+          title="${t('file.nextFile')}" aria-label="${t('file.nextFile')}">↓</button>
+      `;
+      prevBtn.addEventListener('click', () => {
+        if (state.onPrevFile) state.onPrevFile();
+      });
+      nextBtn.addEventListener('click', () => {
+        if (state.onNextFile) state.onNextFile();
+      });
+      actions.appendChild(prevBtn);
+      actions.appendChild(nextBtn);
+    }
     if (hasLineContent) {
-      const actions = html`<span class="gm-file-diff-preview-actions"></span>`;
       const layoutToggle = createDiffLayoutToggle(layout, (next) => {
         layout = next;
         layoutPinned = true;
@@ -278,8 +303,19 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
       });
       wrapButton = wrap instanceof HTMLButtonElement ? wrap : null;
       actions.appendChild(wrap);
-      title.appendChild(actions);
+
+      const wsToggle = html`
+        <button type="button" class="gm-file-diff-wrap" data-action="ignore-whitespace"
+          aria-pressed="${getState().diffIgnoreWhitespace ? 'true' : 'false'}"
+          title="${t('file.ignoreWhitespace')}">${t('file.ignoreWhitespace')}</button>
+      `;
+      wsToggle.addEventListener('click', () => {
+        setState(st => { st.diffIgnoreWhitespace = !st.diffIgnoreWhitespace; });
+        wsToggle.setAttribute('aria-pressed', getState().diffIgnoreWhitespace ? 'true' : 'false');
+      });
+      actions.appendChild(wsToggle);
     }
+    if (actions.childElementCount > 0) title.appendChild(actions);
 
     root.appendChild(title);
 

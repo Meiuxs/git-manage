@@ -1327,7 +1327,7 @@ describe('commit-list', () => {
     createPanel();
 
     setState(s => {
-      s.displaySettings = { showAuthor: false, showDate: false, showHash: false, showLongEdges: true, showTagNames: true, compactReferences: false, preferCommitDate: false, referencesOnLeft: false };
+      s.displaySettings = { showAuthor: false, showDate: false, showHash: false, showTagNames: true, compactReferences: false, preferCommitDate: false, referencesOnLeft: false };
     });
 
     expect(container.querySelectorAll('[data-hash]').length).toBe(4);
@@ -1583,9 +1583,10 @@ describe('commit-list', () => {
     const offsetDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetTop');
     Object.defineProperty(HTMLElement.prototype, 'offsetTop', { configurable: true, get: () => 120 });
 
-    // 捕获对 container.scrollTop 的写入
+    // 捕获对列表容器 scrollTop 的写入
     let scrolledTo: number | null = null;
-    Object.defineProperty(container, 'scrollTop', {
+    const listEl = container.querySelector('.gm-commit-list') as HTMLElement;
+    Object.defineProperty(listEl, 'scrollTop', {
       configurable: true,
       get: () => scrolledTo ?? 0,
       set: (v: number) => { scrolledTo = v; },
@@ -1603,7 +1604,7 @@ describe('commit-list', () => {
       if (ownerProto && sivDesc) Object.defineProperty(ownerProto, 'scrollIntoView', sivDesc);
       if (offsetDesc) Object.defineProperty(HTMLElement.prototype, 'offsetTop', offsetDesc);
       else delete (HTMLElement.prototype as unknown as Record<string, unknown>)['offsetTop'];
-      delete (container as unknown as Record<string, unknown>)['scrollTop'];
+      delete (listEl as unknown as Record<string, unknown>)['scrollTop'];
     }
   });
 
@@ -2806,6 +2807,16 @@ describe('commit-list', () => {
     return commits;
   }
 
+  it('state.tags 中的标签应作为提交引用徽标渲染', () => {
+    const commits = setupCommits();
+    setState(s => {
+      s.branches = [];
+      s.tags = [{ name: 'v2.0', commit: commits[0].hash }];
+    });
+    createPanel();
+    expect(refNames('h1')).toEqual(['tag:v2.0']);
+  });
+
   it('紧凑引用视图应该只显示第一个引用', () => {
     setupRefs();
     createPanel();
@@ -2942,4 +2953,27 @@ describe('commit-list', () => {
     expect(findItem('编辑提交信息')?.classList.contains('gm-ctx-item-disabled')).toBe(false);
     expect(findItem('删除提交')?.classList.contains('gm-ctx-item-disabled')).toBe(false);
   });
+
+  it('超过 200 条提交时启用窗口化渲染并保留滚动占位', () => {
+    const many: CommitInfo[] = Array.from({ length: 400 }, (_, i) => ({
+      hash: (i + 1).toString(16).padStart(40, '0'),
+      shortHash: (i + 1).toString(16).padStart(7, '0').slice(0, 7),
+      message: `commit ${i}`,
+      authorName: 'Meux',
+      authorEmail: 'meux@example.com',
+      date: '2026-01-01T00:00:00.000Z',
+      parents: [],
+    }));
+    setupCommits(many);
+    createPanel();
+
+    const rows = container.querySelectorAll('.gm-commit-row');
+    expect(rows.length).toBeGreaterThan(10);
+    expect(rows.length).toBeLessThan(200);
+    const spacers = container.querySelectorAll<HTMLElement>('.gm-commit-virtual-spacer');
+    expect(spacers.length).toBeGreaterThan(0);
+    const totalHeight = Array.from(spacers).reduce((sum, el) => sum + parseInt(el.style.height || '0', 10), 0);
+    expect(totalHeight).toBeGreaterThan(0);
+  });
+
 });

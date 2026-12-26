@@ -12,6 +12,7 @@
 import { html } from '../html';
 import { FileDiff } from '../state';
 import { t } from '../i18n';
+import { getState } from '../state';
 import { ServiceClient } from '../service';
 import { host } from '../host';
 import { showConfirmDialog, showPromptDialog } from './dialogs';
@@ -144,7 +145,10 @@ export function showFileContextMenu(
       action: async () => {
         if (!commit) return;
         try {
-          const diffs = await service.diffVsLocal(directory, commit);
+          const ignoreWs = getState().diffIgnoreWhitespace;
+          const diffs = ignoreWs
+            ? await service.diffVsLocal(directory, commit, true)
+            : await service.diffVsLocal(directory, commit);
           if (diffs.length === 0) {
             void host.toast({ kind: 'info', message: t('file.localNoDiff') }).catch(() => {});
             return;
@@ -162,13 +166,10 @@ export function showFileContextMenu(
       action: async () => {
         if (!commit || !base) return;
         try {
-          const diff = await service.getFileDiff(
-            directory,
-            fileDiff.path,
-            base,
-            '',
-            fileDiff.oldPath,
-          );
+          const ignoreWs = getState().diffIgnoreWhitespace;
+          const diff = ignoreWs
+            ? await service.getFileDiff(directory, fileDiff.path, base, '', fileDiff.oldPath, true)
+            : await service.getFileDiff(directory, fileDiff.path, base, '', fileDiff.oldPath);
           openWindow([diff], diff.path, `${t('file.compareBeforeLocal')} · ${shortHash(base)}`);
         } catch (error) {
           showOperationError(error, 'file.compareFailed', '[file-context-menu]', 'compare_before_local_error');

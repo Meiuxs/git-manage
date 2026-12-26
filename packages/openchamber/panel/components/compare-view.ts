@@ -17,7 +17,7 @@
  */
 
 import { html } from '../html';
-import { CommitInfo, FileDiff, Branch } from '../state';
+import { getState, CommitInfo, FileDiff, Branch } from '../state';
 import { ServiceClient } from '../service';
 import { t, getLang } from '../i18n';
 import { formatOperationError } from './errors';
@@ -528,7 +528,10 @@ export function showCompareBranchesView(
     detailEl.innerHTML = `<div class="gm-compare-error">${t('compare.loading')}</div>`;
     try {
       // core 的 git-commit-detail 已同时计算并返回 diffs，直接复用，省掉一次重复的差异计算
-      const detail = await service.getCommitDetail(directory, commit.hash);
+      const ignoreWs = getState().diffIgnoreWhitespace;
+      const detail = ignoreWs
+        ? await service.getCommitDetail(directory, commit.hash, true)
+        : await service.getCommitDetail(directory, commit.hash);
       const diffs = detail?.diffs ?? [];
       if (closed || selectedHash !== commit.hash) return;
       rendered = { commit, detail, diffs };

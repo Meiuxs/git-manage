@@ -7,6 +7,7 @@
  */
 
 import { html } from '../html';
+import { matchesSearch } from '../search-match';
 import { t } from '../i18n';
 import { getState, subscribeFields } from '../state';
 import type { ServiceClient } from '../service';
@@ -155,9 +156,9 @@ export function createWorktreesGroup(
    */
   const matches = (worktree: WorktreeInfo, filter: string): boolean => (
     !filter
-    || worktreeName(worktree).toLowerCase().includes(filter)
-    || branchLabel(worktree).toLowerCase().includes(filter)
-    || worktree.path.toLowerCase().includes(filter)
+    || matchesSearch(worktreeName(worktree), filter)
+    || matchesSearch(branchLabel(worktree), filter)
+    || matchesSearch(worktree.path, filter)
   );
 
   /** 渲染加载失败兜底：一行文字 + 刷新入口，避免无按钮可点 */

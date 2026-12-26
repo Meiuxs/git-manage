@@ -3,7 +3,7 @@
  * 覆盖分支右键菜单、单提交/批量提交右键菜单与菜单隐藏逻辑
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { showContextMenu, showCommitContextMenu, hideContextMenu, isMergeConflictFailure, resolveUpdateTargets } from '../components/context-menu';
+import { showContextMenu, showCommitContextMenu, showTagContextMenu, hideContextMenu, isMergeConflictFailure, resolveUpdateTargets } from '../components/context-menu';
 import { host } from '../host';
 import { getState, setState, createInitialState, Branch, CommitInfo, FileDiff, WORKSPACE_REFRESH_EVENT } from '../state';
 import { setLocale, t } from '../i18n';
@@ -87,6 +87,10 @@ function createMockService(): ServiceClient {
     push: vi.fn().mockResolvedValue(undefined),
     saveFavorites: vi.fn().mockResolvedValue(undefined),
     deleteBranch: vi.fn().mockResolvedValue(deleteOk),
+    createTag: vi.fn().mockResolvedValue(undefined),
+    deleteTag: vi.fn().mockResolvedValue(undefined),
+    checkoutTag: vi.fn().mockResolvedValue(undefined),
+    getTags: vi.fn().mockResolvedValue([{ name: 'v1.0', commit: 'abc123' }]),
     restoreBranch: vi.fn().mockResolvedValue({ success: true }),
     deleteRemoteBranch: vi.fn().mockResolvedValue({ success: true }),
     cherryPick: vi.fn().mockResolvedValue(undefined),
@@ -1268,17 +1272,6 @@ describe('context-menu', () => {
       expect(document.getElementById('git-context-menu')).toBeNull();
     });
 
-    it('点击新建标签应记录日志并关闭菜单', async () => {
-      const service = createMockService();
-      showCommitContextMenu(createContextMenuEvent(), createCommit(), service, DIRECTORY);
-
-      findMenuItem(getMenu(), '新建标签')!.click();
-      await flush();
-
-      expect(console.log).toHaveBeenCalledWith('[git-manager] New Tag from commit:', 'abc123');
-      expect(document.getElementById('git-context-menu')).toBeNull();
-    });
-
     it('点击重置应打开对话框并按默认 soft 模式执行', async () => {
       const service = createMockService();
       showCommitContextMenu(createContextMenuEvent(), createCommit(), service, DIRECTORY);
@@ -1316,6 +1309,49 @@ describe('context-menu', () => {
         { name: 'feature', isCurrent: false, isRemote: false },
       ]);
       expect(branchInputNode()).toBeNull();
+    });
+
+    it('点击新建标签应打开输入对话框、创建 git 标签并刷新提交列表', async () => {
+      const service = createMockService();
+      showCommitContextMenu(createContextMenuEvent(), createCommit(), service, DIRECTORY);
+
+      findMenuItem(getMenu(), '新建标签')!.click();
+      await flush();
+
+      const input = document.querySelector('[data-prompt-index="0"] .oc-sdk-input') as HTMLInputElement;
+      expect(input).toBeTruthy();
+      input.value = 'v1.0';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      (document.querySelector('[data-prompt-ok] .oc-sdk-btn') as HTMLButtonElement).click();
+      await flush();
+
+      expect(service.createTag).toHaveBeenCalledWith(DIRECTORY, 'v1.0', 'abc123');
+      expect(service.getTags).toHaveBeenCalledWith(DIRECTORY);
+      expect(getState().tags).toEqual([{ name: 'v1.0', commit: 'abc123' }]);
+      expect(host.toast).toHaveBeenCalledWith({ kind: 'success', message: '已创建标签 v1.0' });
+      expect(service.getLog).toHaveBeenCalled();
+      expect(document.querySelector('[data-prompt-ok]')).toBeNull();
+    });
+
+    it('新建标签失败时应提示错误而不更新标签状态', async () => {
+      const service = createMockService();
+      vi.mocked(service.createTag).mockRejectedValueOnce(new Error('tag already exists'));
+      showCommitContextMenu(createContextMenuEvent(), createCommit(), service, DIRECTORY);
+
+      findMenuItem(getMenu(), '新建标签')!.click();
+      await flush();
+
+      const input = document.querySelector('[data-prompt-index="0"] .oc-sdk-input') as HTMLInputElement;
+      input.value = 'v1.0';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      (document.querySelector('[data-prompt-ok] .oc-sdk-btn') as HTMLButtonElement).click();
+      await flush();
+
+      expect(host.toast).toHaveBeenCalledWith(expect.objectContaining({
+        kind: 'error',
+        message: expect.stringContaining('创建标签失败'),
+      }));
+      expect(getState().tags).toEqual([]);
     });
 
     it('点击分隔线不应关闭单提交菜单', () => {
@@ -2017,4 +2053,51 @@ describe('context-menu', () => {
     const toastArg = toastMock.mock.calls.at(-1)?.[0] as { message: string } | undefined;
     expect(toastArg?.message).toContain('分支已存在');
   });
+
+  describe('showTagContextMenu', () => {
+    it('点击检出标签应调用 checkoutTag 并刷新分支/标签与提交列表', async () => {
+      const service = createMockService();
+      showTagContextMenu(createContextMenuEvent(), { name: 'v1.0', commit: 'abc123' }, service, DIRECTORY);
+      await flush();
+
+      const menu = getMenu();
+      expect(getItems(menu).map(el => el.textContent)).toEqual([
+        '检出标签（分离 HEAD）',
+        '复制标签名',
+        '删除标签',
+      ]);
+      findMenuItem(menu, '检出标签（分离 HEAD）')!.click();
+      await flush();
+
+      expect(service.checkoutTag).toHaveBeenCalledWith(DIRECTORY, 'v1.0');
+      expect(service.getBranches).toHaveBeenCalledWith(DIRECTORY);
+      expect(host.toast).toHaveBeenCalledWith(expect.objectContaining({ kind: 'success', message: expect.stringContaining('v1.0') }));
+      expect(document.getElementById('git-context-menu')).toBeNull();
+    });
+
+    it('点击删除标签应二次确认后调用 deleteTag', async () => {
+      const service = createMockService();
+      showTagContextMenu(createContextMenuEvent(), { name: 'v1.0', commit: 'abc123' }, service, DIRECTORY);
+      findMenuItem(getMenu(), '删除标签')!.click();
+      await flush();
+
+      expect(service.deleteTag).not.toHaveBeenCalled();
+      expect(document.querySelector('[data-confirm-ok]')).toBeTruthy();
+      (document.querySelector('[data-confirm-ok] .oc-sdk-btn') as HTMLButtonElement).click();
+      await flush();
+
+      expect(service.deleteTag).toHaveBeenCalledWith(DIRECTORY, 'v1.0');
+      expect(getState().tags).toEqual([{ name: 'v1.0', commit: 'abc123' }]);
+      expect(host.toast).toHaveBeenCalledWith({ kind: 'success', message: '已删除标签 v1.0' });
+    });
+
+    it('点击复制标签名应写入剪贴板', async () => {
+      const service = createMockService();
+      showTagContextMenu(createContextMenuEvent(), { name: 'v1.0', commit: 'abc123' }, service, DIRECTORY);
+      findMenuItem(getMenu(), '复制标签名')!.click();
+      await flush();
+      expect(writeClipboardMock).toHaveBeenCalledWith('v1.0');
+    });
+  });
+
 });
