@@ -365,13 +365,14 @@ export async function getWorkspaceFileDiff(
   path: string,
   section: WorkspaceDiffSection,
   options: GitCommandOptions,
-  oldPath?: string
+  oldPath?: string,
+  ignoreWhitespace = false
 ): Promise<FileDiff> {
   assertRepoRelativePath(path);
   if (section === 'staged') {
     if (oldPath) assertRepoRelativePath(oldPath);
-    return getStagedFileDiff(path, options, oldPath);
+    return getStagedFileDiff(path, options, oldPath, ignoreWhitespace);
   }
   if (section === 'untracked') return getUntrackedDiff(path, options);
-  return getFileDiff(path, options);
+  return getFileDiff(path, options, ignoreWhitespace);
 }

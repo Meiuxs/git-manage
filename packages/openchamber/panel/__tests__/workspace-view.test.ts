@@ -10,6 +10,11 @@ vi.mock('../host', () => ({
     readFile: vi.fn().mockResolvedValue({ content: '' }),
     writeFile: vi.fn().mockResolvedValue({ written: true }),
     toast: vi.fn().mockResolvedValue(undefined),
+    storage: {
+      get: vi.fn().mockResolvedValue(undefined),
+      set: vi.fn().mockResolvedValue(undefined),
+      delete: vi.fn().mockResolvedValue(undefined),
+    },
   },
 }));
 
@@ -18,6 +23,7 @@ vi.mock('../components/file-dialogs', () => ({
 }));
 
 import { createWorkspaceView } from '../components/workspace-view';
+import { host } from '../host';
 
 const baseStatus: WorkspaceStatus = {
   currentBranch: 'main',
@@ -52,6 +58,11 @@ function createService() {
     unstageAll: vi.fn(),
     createCommit: vi.fn().mockResolvedValue({ hash: 'abcdef1234567890' }),
     push: vi.fn().mockResolvedValue(undefined),
+    continueMerge: vi.fn().mockResolvedValue(undefined),
+    abortMerge: vi.fn().mockResolvedValue(undefined),
+    rebaseContinue: vi.fn().mockResolvedValue(undefined),
+    rebaseAbort: vi.fn().mockResolvedValue(undefined),
+    getCommitDetail: vi.fn().mockResolvedValue({ message: '' }),
   };
 }
 
@@ -697,6 +708,133 @@ describe('createWorkspaceView', () => {
     } finally {
       errorSpy.mockRestore();
     }
+  });
+
+  it('存在进行中的合并时展示横幅，可继续合并或确认后放弃', async () => {
+    const service = createService();
+    const mergeStatus: WorkspaceStatus = {
+      ...baseStatus,
+      operation: 'merge',
+      staged: [],
+      unstaged: [{ path: 'u1.ts', status: 'conflicted', additions: 0, deletions: 0 }],
+      conflicted: ['u1.ts'],
+    };
+    service.getWorkspaceStatus.mockResolvedValue(mergeStatus);
+    service.getWorkspaceDiff.mockResolvedValue({ path: 'u1.ts', additions: 0, deletions: 0, lines: [] });
+    const { view, options } = setup(service);
+
+    await view.refreshNow();
+    const banner = document.querySelector('.gm-workspace-operation') as HTMLElement;
+    expect(banner.hidden).toBe(false);
+    expect(banner.textContent).toContain('合并进行中');
+    expect(banner.dataset.operation).toBe('merge');
+
+    (banner.querySelector('[data-action="op-continue"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(service.continueMerge).toHaveBeenCalledWith('/repo');
+    });
+    await vi.waitFor(() => {
+      expect(getState().workspace.busy).toBe(false);
+    });
+
+    (document.querySelector('[data-action="op-abort"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(service.abortMerge).toHaveBeenCalledWith('/repo');
+    });
+    expect(options.confirm).toHaveBeenCalledWith(expect.stringContaining('放弃当前操作'), true);
+  });
+
+  it('进行中的变基横幅使用变基文案并调用 rebase 继续/放弃接口', async () => {
+    const service = createService();
+    service.getWorkspaceStatus.mockResolvedValue({
+      ...baseStatus,
+      operation: 'rebase',
+      conflicted: [],
+    });
+    const { view, options } = setup(service);
+    await view.refreshNow();
+
+    const banner = document.querySelector('.gm-workspace-operation') as HTMLElement;
+    expect(banner.hidden).toBe(false);
+    expect(banner.textContent).toContain('变基进行中');
+    expect((banner.querySelector('[data-action="op-continue"]') as HTMLButtonElement).textContent).toBe('继续变基');
+
+    (banner.querySelector('[data-action="op-continue"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(service.rebaseContinue).toHaveBeenCalledWith('/repo');
+    });
+    await vi.waitFor(() => {
+      expect(getState().workspace.busy).toBe(false);
+    });
+
+    options.confirm.mockResolvedValueOnce(false);
+    (document.querySelector('[data-action="op-abort"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(options.confirm).toHaveBeenCalledWith(expect.stringContaining('放弃当前操作'), true);
+    });
+    expect(service.rebaseAbort).not.toHaveBeenCalled();
+  });
+
+  it('勾选 Amend 且表单为空时自动回填 HEAD 提交信息', async () => {
+    const service = createService();
+    service.getCommitDetail.mockResolvedValue({ message: 'feat: head title\n\nbody line\n' });
+    const { view } = setup(service);
+    await view.refreshNow();
+
+    const amend = document.querySelector('input[data-role="amend"]') as HTMLInputElement;
+    amend.click();
+
+    await vi.waitFor(() => {
+      expect((document.querySelector('[data-role="subject"]') as HTMLInputElement).value).toBe('feat: head title');
+    });
+    expect((document.querySelector('[data-role="body"]') as HTMLTextAreaElement).value).toBe('body line');
+    expect(getState().workspace.form).toEqual({ subject: 'feat: head title', body: 'body line', amend: true });
+    expect(service.getCommitDetail).toHaveBeenCalledWith('/repo', 'HEAD');
+  });
+
+  it('表单已有内容时勾选 Amend 不覆盖用户输入', async () => {
+    const service = createService();
+    const { view } = setup(service);
+    await view.refreshNow();
+    fillSubject('my pending message');
+
+    (document.querySelector('input[data-role="amend"]') as HTMLInputElement).click();
+    await vi.waitFor(() => {
+      expect(getState().workspace.form.amend).toBe(true);
+    });
+    expect((document.querySelector('[data-role="subject"]') as HTMLInputElement).value).toBe('my pending message');
+    expect(service.getCommitDetail).not.toHaveBeenCalled();
+  });
+
+  it('创建时读取该仓库草稿并回填表单', async () => {
+    vi.mocked(host.storage.get).mockResolvedValueOnce({
+      subject: 'draft subject',
+      body: 'draft body',
+      amend: false,
+    });
+    const service = createService();
+    const { view } = setup(service);
+    await view.refreshNow();
+    await vi.waitFor(() => {
+      expect((document.querySelector('[data-role="subject"]') as HTMLInputElement).value).toBe('draft subject');
+    });
+    expect((document.querySelector('[data-role="body"]') as HTMLTextAreaElement).value).toBe('draft body');
+    expect(getState().workspace.form.subject).toBe('draft subject');
+  });
+
+  it('输入提交信息后防抖保存草稿到扩展存储', async () => {
+    vi.mocked(host.storage.get).mockResolvedValue(undefined);
+    vi.mocked(host.storage.set).mockClear();
+    vi.useFakeTimers();
+    const service = createService();
+    const { view } = setup(service);
+    await view.refreshNow();
+    fillSubject('persist me');
+    vi.advanceTimersByTime(300);
+    expect(host.storage.set).toHaveBeenCalledWith(
+      expect.stringContaining('draft:'),
+      { subject: 'persist me', body: '', amend: false },
+    );
   });
 
   it('全部暂存后选中已暂存列表的第一个文件', async () => {

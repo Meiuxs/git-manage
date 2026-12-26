@@ -4,6 +4,17 @@ import { parsePatchSections, unquoteGitPath } from './paths.js';
 import type { GitCommandOptions, FileDiff, DiffLine, FileStatus } from './types.js';
 
 /**
+ * 按需给 git diff/show 参数加 `-w`（忽略全部空白差异）
+ * @param args 原始参数数组
+ * @param ignoreWhitespace 是否忽略空白
+ * @returns 新参数数组
+ */
+function withWhitespace(args: string[], ignoreWhitespace: boolean): string[] {
+  if (!ignoreWhitespace) return args;
+  return [args[0]!, '-w', ...args.slice(1)];
+}
+
+/**
  * 解析差异行
  * @param line - 差异行文本
  * @param lineType - 行类型
@@ -225,9 +236,13 @@ export function parseNumstat(output: string): NumstatEntry[] {
  */
 async function getDiffFileStats(
   args: string[],
-  options: GitCommandOptions
+  options: GitCommandOptions,
+  ignoreWhitespace = false
 ): Promise<NumstatEntry[]> {
-  const result = await gitExec([...args, '--numstat', '-z'], { ...options, rawOutput: true });
+  const result = await gitExec(
+    [...withWhitespace(args, ignoreWhitespace), '--numstat', '-z'],
+    { ...options, rawOutput: true },
+  );
   return result.stdout ? parseNumstat(result.stdout) : [];
 }
 
@@ -245,11 +260,12 @@ async function getDiffFileStats(
 async function diffFiles(
   patchArgs: string[],
   statsArgs: string[],
-  options: GitCommandOptions
+  options: GitCommandOptions,
+  ignoreWhitespace = false
 ): Promise<FileDiff[]> {
   const [patch, stats] = await Promise.all([
-    gitExec(patchArgs, { ...options, rawOutput: true }),
-    getDiffFileStats(statsArgs, options),
+    gitExec(withWhitespace(patchArgs, ignoreWhitespace), { ...options, rawOutput: true }),
+    getDiffFileStats(statsArgs, options, ignoreWhitespace),
   ]);
 
   if (!patch.stdout) return [];
@@ -262,9 +278,16 @@ async function diffFiles(
  * @param options - Git 命令选项
  * @returns 文件差异
  */
-export async function getFileDiff(path: string, options: GitCommandOptions): Promise<FileDiff> {
+export async function getFileDiff(
+  path: string,
+  options: GitCommandOptions,
+  ignoreWhitespace = false
+): Promise<FileDiff> {
   // 用数组传参：路径含空格时字符串形式会被 gitExec 按空白拆成多个 pathspec
-  const result = await gitExec(['diff', '--', path], { ...options, rawOutput: true });
+  const result = await gitExec(
+    withWhitespace(['diff', '--', path], ignoreWhitespace),
+    { ...options, rawOutput: true },
+  );
   return parseFilePatch(path, result.stdout);
 }
 
@@ -316,10 +339,14 @@ async function findStagedRenameSource(
 export async function getStagedFileDiff(
   path: string,
   options: GitCommandOptions,
-  oldPathHint?: string
+  oldPathHint?: string,
+  ignoreWhitespace = false
 ): Promise<FileDiff> {
   assertRepoRelativePath(path);
-  const result = await gitExec(['diff', '--cached', '--', path], { ...options, rawOutput: true });
+  const result = await gitExec(
+    withWhitespace(['diff', '--cached', '--', path], ignoreWhitespace),
+    { ...options, rawOutput: true },
+  );
   const diff = parseFilePatch(path, result.stdout);
   if (diff.status !== 'added') return diff;
   let oldPath: string | undefined;
@@ -331,7 +358,10 @@ export async function getStagedFileDiff(
   }
   if (!oldPath) return diff;
   // 旧路径来自 status 输出（放在 `--` 之后），合法文件名可能以 `-` 开头，不再做相对路径校验
-  const renameResult = await gitExec(['diff', '--cached', '--', oldPath, path], { ...options, rawOutput: true });
+  const renameResult = await gitExec(
+    withWhitespace(['diff', '--cached', '--', oldPath, path], ignoreWhitespace),
+    { ...options, rawOutput: true },
+  );
   return parseFilePatch(path, renameResult.stdout);
 }
 
@@ -340,8 +370,11 @@ export async function getStagedFileDiff(
  * @param options - Git 命令选项
  * @returns 文件差异列表
  */
-export async function getStagedDiff(options: GitCommandOptions): Promise<FileDiff[]> {
-  return diffFiles(['diff', '--cached'], ['diff', '--cached'], options);
+export async function getStagedDiff(
+  options: GitCommandOptions,
+  ignoreWhitespace = false
+): Promise<FileDiff[]> {
+  return diffFiles(['diff', '--cached'], ['diff', '--cached'], options, ignoreWhitespace);
 }
 
 /**
@@ -349,8 +382,11 @@ export async function getStagedDiff(options: GitCommandOptions): Promise<FileDif
  * @param options - Git 命令选项
  * @returns 文件差异列表
  */
-export async function getWorkingDiff(options: GitCommandOptions): Promise<FileDiff[]> {
-  return diffFiles(['diff'], ['diff'], options);
+export async function getWorkingDiff(
+  options: GitCommandOptions,
+  ignoreWhitespace = false
+): Promise<FileDiff[]> {
+  return diffFiles(['diff'], ['diff'], options, ignoreWhitespace);
 }
 
 /**
@@ -363,7 +399,8 @@ export async function getWorkingDiff(options: GitCommandOptions): Promise<FileDi
 export async function getCommitDiff(
   from: string,
   to: string,
-  options: GitCommandOptions
+  options: GitCommandOptions,
+  ignoreWhitespace = false
 ): Promise<FileDiff[]> {
   // 根提交没有父提交：`diff '' <hash>` 会退化成「工作区 vs 提交」，改用 show 取补丁
   if (!from) {
@@ -371,13 +408,14 @@ export async function getCommitDiff(
     return diffFiles(
       ['show', '--format=', '--patch', to],
       ['show', '--format=', to],
-      options
+      options,
+      ignoreWhitespace,
     );
   }
 
   // to 为空表示与工作区比较（`git diff <commit>`），不能把空串当参数传给 git
   const args = to ? ['diff', from, to] : ['diff', from];
-  return diffFiles(args, args, options);
+  return diffFiles(args, args, options, ignoreWhitespace);
 }
 
 /**
@@ -390,9 +428,13 @@ export async function getCommitDiff(
 export async function getFileDiffAtCommit(
   path: string,
   commit: string = 'HEAD',
-  options: GitCommandOptions
+  options: GitCommandOptions,
+  ignoreWhitespace = false
 ): Promise<FileDiff> {
-  const result = await gitExec(['diff', commit, '--', path], { ...options, rawOutput: true });
+  const result = await gitExec(
+    withWhitespace(['diff', commit, '--', path], ignoreWhitespace),
+    { ...options, rawOutput: true },
+  );
   return parseFilePatch(path, result.stdout);
 }
 
@@ -414,7 +456,8 @@ export async function getFileDiffBetween(
   from: string,
   to: string,
   options: GitCommandOptions,
-  oldPath?: string
+  oldPath?: string,
+  ignoreWhitespace = false
 ): Promise<FileDiff> {
   assertRepoRelativePath(path);
   if (oldPath) assertRepoRelativePath(oldPath);
@@ -423,7 +466,10 @@ export async function getFileDiffBetween(
 
   if (!from) {
     if (!to) return { path, additions: 0, deletions: 0, lines: [] };
-    const result = await gitExec(['show', '--format=', to, '--', ...(oldPath ? [oldPath] : []), path], { ...options, rawOutput: true });
+    const result = await gitExec(
+      withWhitespace(['show', '--format=', to, '--', ...(oldPath ? [oldPath] : []), path], ignoreWhitespace),
+      { ...options, rawOutput: true },
+    );
     return parseFilePatch(path, result.stdout);
   }
 
@@ -433,7 +479,7 @@ export async function getFileDiffBetween(
   const args = to
     ? ['diff', from, to, '--', ...pathArgs]
     : ['diff', from, '--', ...pathArgs];
-  const result = await gitExec(args, { ...options, rawOutput: true });
+  const result = await gitExec(withWhitespace(args, ignoreWhitespace), { ...options, rawOutput: true });
   return parseFilePatch(path, result.stdout);
 }
 
@@ -488,7 +534,8 @@ export async function getFilePatch(
 export async function getBranchDiffFiles(
   from: string,
   to: string,
-  options: GitCommandOptions
+  options: GitCommandOptions,
+  ignoreWhitespace = false
 ): Promise<FileDiff[]> {
-  return diffFiles(['diff', `${from}...${to}`], ['diff', `${from}...${to}`], options);
+  return diffFiles(['diff', `${from}...${to}`], ['diff', `${from}...${to}`], options, ignoreWhitespace);
 }

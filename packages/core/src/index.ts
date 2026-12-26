@@ -53,6 +53,10 @@ export {
 // 智能签出（携带未提交改动切换分支）
 export { checkoutSmart } from './git/smart-checkout.js';
 
+// 标签管理
+export { listTags, createTag, deleteTag, checkoutTag } from './git/tags.js';
+export type { TagInfo } from './git/tags.js';
+
 // worktree 管理
 export {
   listWorktrees,
@@ -258,8 +262,12 @@ export async function getCommitLog(cwd: string, limit: number = 50, branch?: str
  * @param commitHash - 提交哈希
  * @returns 提交详情
  */
-export async function getCommitDetail(cwd: string, commitHash: string): Promise<CommitDetail | null> {
-  return _showCommit(commitHash, { cwd });
+export async function getCommitDetail(
+  cwd: string,
+  commitHash: string,
+  ignoreWhitespace = false,
+): Promise<CommitDetail | null> {
+  return _showCommit(commitHash, { cwd }, ignoreWhitespace);
 }
 
 /**
@@ -268,10 +276,14 @@ export async function getCommitDetail(cwd: string, commitHash: string): Promise<
  * @param commitHash - 提交哈希
  * @returns 文件差异列表
  */
-export async function getCommitFileDiffs(cwd: string, commitHash: string): Promise<FileDiff[]> {
+export async function getCommitFileDiffs(
+  cwd: string,
+  commitHash: string,
+  ignoreWhitespace = false,
+): Promise<FileDiff[]> {
   // 只取第一父提交（1 次 rev-list），再跑一次 diff（patch + numstat）：
   // 不再调用带 diffs 的 showCommit，避免整份提交差异被重复计算与解析
   const parent = await _getCommitParent(commitHash, { cwd }).catch(() => '');
   // 根提交没有父提交：传空串让 getCommitDiff 走 `git show`，否则变更文件永远是空的
-  return _getCommitDiff(parent, commitHash, { cwd });
+  return _getCommitDiff(parent, commitHash, { cwd }, ignoreWhitespace);
 }
