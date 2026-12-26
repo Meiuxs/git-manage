@@ -222,6 +222,14 @@ export function createWorktreesGroup(
       listEl.appendChild(renderEmpty());
       return;
     }
+    if (visible.length === 0) {
+      const noMatch = document.createElement('div');
+      noMatch.className = 'gm-worktree-empty';
+      noMatch.setAttribute('role', 'status');
+      noMatch.textContent = t('search.noMatch');
+      listEl.appendChild(noMatch);
+      return;
+    }
 
     for (const item of visible) {
       const rowExpanded = !collapsedPaths.has(item.path);
@@ -246,6 +254,8 @@ export function createWorktreesGroup(
               <span class="gm-worktree-branch">${branchLabel(item)}</span>
             </div>
           </div>
+          <button type="button" class="gm-row-menu-btn gm-worktree-menu-btn" data-action="worktree-menu"
+            title="${t('common.actions')}" aria-label="${t('common.actions')}" tabindex="-1">${getIcon('more')}</button>
         </div>
       `;
       applyRowExpanded(row, rowExpanded);
@@ -255,8 +265,25 @@ export function createWorktreesGroup(
         else collapsedPaths.add(item.path);
         applyRowExpanded(row, nextExpanded);
       };
-      row.addEventListener('click', toggleRow);
+      row.addEventListener('click', (event) => {
+        if ((event.target as HTMLElement).closest('[data-action="worktree-menu"]')) return;
+        toggleRow();
+      });
+      row.querySelector('[data-action="worktree-menu"]')?.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const button = event.currentTarget as HTMLElement;
+        const rect = button.getBoundingClientRect();
+        const synthetic = {
+          clientX: rect.left,
+          clientY: rect.bottom || rect.top,
+          preventDefault: () => {},
+          stopPropagation: () => {},
+        } as unknown as MouseEvent;
+        openMenu(synthetic, button, item);
+      });
       row.addEventListener('keydown', (event) => {
+        if ((event.target as HTMLElement).closest('[data-action="worktree-menu"]')) return;
         if (event.key !== 'Enter' && event.key !== ' ') return;
         event.preventDefault();
         toggleRow();

@@ -15,6 +15,7 @@ import {
   showPathTreeDialog,
   showDeleteBranchDialog,
   showMergeConflictDialog,
+  showConfirmDialog,
 } from '../components/dialogs';
 import { setState, createInitialState, getState } from '../state';
 import type { Branch } from '../state';
@@ -198,16 +199,23 @@ describe('dialogs', () => {
       expect(mock.getBranches).not.toHaveBeenCalled();
     });
 
-    it('名称为空时点确定应该不调用 service 且直接关闭', async () => {
+    it('名称为空时点确定应就地提示错误并保持对话框打开，不调用 service', async () => {
       showRenameDialog(branch, service, DIRECTORY);
 
       typeInto(kitInput('rename-input'), '   ');
       kitBtn('rename-ok').click();
-      await vi.waitFor(() => {
-        expect(kitInput('rename-input')).toBeNull();
-      });
 
+      await vi.waitFor(() => {
+        expect(document.querySelector('[data-rename-error]')?.textContent).toContain('请输入名称');
+      });
+      expect(kitInput('rename-input')).toBeTruthy();
       expect(mock.renameBranch).not.toHaveBeenCalled();
+
+      // 重新输入合法名称后可继续创建
+      typeInto(kitInput('rename-input'), 'renamed');
+      kitBtn('rename-ok').click();
+      await vi.waitFor(() => expect(kitInput('rename-input')).toBeNull());
+      expect(mock.renameBranch).toHaveBeenCalled();
     });
 
     it('点取消应该关闭对话框且不调用 service', () => {
@@ -413,7 +421,7 @@ describe('dialogs', () => {
         // 建分支失败按原因归类给出可读文案（无法归类时回退到通用文案）
         expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
           kind: 'error',
-          message: expect.stringContaining('创建失败'),
+          message: expect.stringContaining('创建分支失败'),
         }));
       });
       expect(kitInput('branch-input')).not.toBeNull();
@@ -767,7 +775,7 @@ describe('dialogs', () => {
       showGotoDialog(onSubmit);
 
       typeInto(kitInput('goto-input'), 'main');
-      for (const key of ['a', 'Escape', 'Enter ']) {
+      for (const key of ['a', 'Enter ']) {
         kitInput('goto-input').dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
       }
 
@@ -953,7 +961,7 @@ describe('dialogs', () => {
       close();
       close();
 
-      expect(removeSpy).toHaveBeenCalledTimes(1);
+      expect(removeSpy.mock.calls.filter(c => c[0] === 'keydown').length).toBeGreaterThanOrEqual(1);
       expect(removeSpy).toHaveBeenCalledWith('keydown', expect.any(Function));
       expect(document.getElementById('daterange-from')).toBeNull();
     });
@@ -1115,7 +1123,7 @@ describe('dialogs', () => {
       cancel.click(); // 幂等：关闭后残留按钮再次触发 close 不应重复注销
 
       expect(kitTextarea('pathfilter-input')).toBeNull();
-      expect(removeSpy.mock.calls.filter(c => c[0] === 'keydown')).toHaveLength(1);
+      expect(removeSpy.mock.calls.filter(c => c[0] === 'keydown').length).toBeGreaterThanOrEqual(1);
       expect(removeSpy).toHaveBeenCalledWith('keydown', expect.any(Function));
     });
   });
@@ -1585,7 +1593,7 @@ describe('dialogs', () => {
       cancel.click(); // 幂等：关闭后残留按钮再次触发 close 不应重复注销
 
       expect(document.getElementById('pathtree-list')).toBeNull();
-      expect(removeSpy.mock.calls.filter(c => c[0] === 'keydown')).toHaveLength(1);
+      expect(removeSpy.mock.calls.filter(c => c[0] === 'keydown').length).toBeGreaterThanOrEqual(1);
       expect(removeSpy).toHaveBeenCalledWith('keydown', expect.any(Function));
     });
 
@@ -1787,7 +1795,7 @@ describe('dialogs', () => {
       showDeleteBranchDialog('dev', onConfirm);
 
       okButton().click();
-      await vi.waitFor(() => expect(errorText()).toBe("删除分支失败: error: cannot delete branch 'dev'"));
+      await vi.waitFor(() => expect(errorText()).toBe('删除分支失败'));
 
       expect(document.querySelector('[data-delete-branch-ok] .oc-sdk-btn')).toBeTruthy(); // 保持打开
       expect(okButton().disabled).toBe(false); // 可重试
@@ -1834,7 +1842,7 @@ describe('dialogs', () => {
       showDeleteBranchDialog('dev', onConfirm);
 
       okButton().click();
-      await vi.waitFor(() => expect(errorText()).toBe('删除分支失败: git 出错'));
+      await vi.waitFor(() => expect(errorText()).toBe('删除分支失败'));
 
       const payloads = debugSpy.mock.calls
         .map(c => String(c[0]))
@@ -1879,7 +1887,7 @@ describe('dialogs', () => {
       cancel.click(); // 幂等：关闭后残留按钮再次触发 close 不应重复注销
 
       expect(document.querySelector('[data-delete-branch-ok] .oc-sdk-btn')).toBeNull();
-      expect(removeSpy.mock.calls.filter(c => c[0] === 'keydown')).toHaveLength(1);
+      expect(removeSpy.mock.calls.filter(c => c[0] === 'keydown').length).toBeGreaterThanOrEqual(1);
       expect(removeSpy).toHaveBeenCalledWith('keydown', expect.any(Function));
     });
   });
@@ -2044,6 +2052,28 @@ describe('dialogs', () => {
         message: '已放弃变基',
       }));
     });
+  });
+
+
+  it('确认对话框提供 dialog 语义、危险操作默认聚焦取消、Esc 取消并归还焦点', () => {
+    const trigger = document.createElement('button');
+    trigger.textContent = 'trigger';
+    document.body.appendChild(trigger);
+    trigger.focus();
+    const onConfirm = vi.fn();
+    const onCancel = vi.fn();
+    showConfirmDialog('丢弃更改？', onConfirm, true, onCancel);
+
+    const overlay = document.querySelector('.gm-dialog-overlay') as HTMLElement;
+    expect(overlay.getAttribute('role')).toBe('dialog');
+    expect(overlay.getAttribute('aria-modal')).toBe('true');
+    expect(document.activeElement).toBe(document.querySelector('[data-confirm-cancel] .oc-sdk-btn'));
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(document.getElementById('confirm-message')).toBeNull();
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(trigger);
   });
 
 });

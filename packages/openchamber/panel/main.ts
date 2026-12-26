@@ -48,6 +48,7 @@ import { showSettingsMenu } from './components/settings-menu';
 import { bindResizer } from './components/resizer';
 import { filterCommits } from './components/commit-list';
 import { fetchCommitPage } from './commits';
+import { beginOperation, isOperationActive, subscribeOperation } from './operation-status';
 import { loadFavorites as loadFavoritesFromStorage, saveFavorites as saveFavoritesToStorage } from './favorites';
 
 const root = document.querySelector<HTMLElement>("#root")!;
@@ -101,6 +102,11 @@ let commitListSeq = 0;
 let commitDetailSeq = 0;
 /** 「我的分支」结果缓存对应的目录：同一项目重复切换筛选时复用，切换项目时清空 */
 let myBranchesLoadedFor: string | null = null;
+/** 进行中操作文案的 aria-live 区域（进度条视觉同步） */
+let operationStatusEl: HTMLElement | null = null;
+/** 全局操作状态订阅是否已挂载，以及进度条是否因操作状态而显示 */
+let operationSubscribed = false;
+let operationProgressShown = false;
 
 function getDir(): string {
   if (!directory) throw new Error("目录未初始化");
@@ -111,6 +117,7 @@ function clearAll(): void {
   clearBootTimers();
   bootStepEl = null;
   openWorkspaceView = null;
+  operationStatusEl = null;
   for (const d of disposables) {
     d.dispose();
   }
@@ -353,6 +360,16 @@ async function openWorktreeLocalChanges(worktree: WorktreeInfo): Promise<void> {
   }
 }
 
+/** 本地服务未启用空态：提供重试入口，避免死胡同 */
+function renderServiceUnavailableState(): void {
+  renderEmptyState('main.serviceNotApprovedTitle', 'main.serviceNotApprovedBody', {
+    label: t('project.retry'),
+    onClick: () => {
+      void loadData({ reset: true });
+    },
+  });
+}
+
 /** not-repo 空态：提供「切换项目」入口，避免用户被迫切会话 */
 function renderNotGitEmptyState(): void {
   renderEmptyState('main.notGitTitle', 'main.notGitBody', {
@@ -384,7 +401,7 @@ async function render(): Promise<void> {
     lastProbe = probe;
     if (probe === 'service-unavailable') {
       forceWorkspaceView = false;
-      renderEmptyState('main.serviceNotApprovedTitle', 'main.serviceNotApprovedBody');
+      renderServiceUnavailableState();
       return;
     }
     if (probe === 'not-repo') {
@@ -403,11 +420,18 @@ async function render(): Promise<void> {
 
     // 顶部细进度条：Fetch 等耗时操作期间显示流动动画，空闲时高度为 0 不占位
     const progressBar = html`
-      <div data-progress class="gm-progress">
+      <div data-progress class="gm-progress" aria-hidden="true">
         <div data-progress-inner class="gm-progress-inner"></div>
       </div>
     `;
     mainLayout.appendChild(progressBar);
+    // 进行中操作文案：读屏与视觉状态同步（进度条本身为装饰）
+    const operationStatus = html`
+      <div class="gm-operation-status" role="status" aria-live="polite"></div>
+    `;
+    mainLayout.appendChild(operationStatus);
+    operationStatusEl = operationStatus;
+    if (operationProgressShown) operationStatus.textContent = '';
 
     /** 进度条控制器（fetch 等操作期间显示/隐藏），赋值给模块级变量供各操作使用 */
     progress = createProgressBar(progressBar);
@@ -480,7 +504,7 @@ async function render(): Promise<void> {
 
     // B 区域: 提交列表 (中间 - 占大部分空间)
     const commitListPanel = html`
-      <div class="gm-pane-commits"></div>
+      <div class="gm-pane-commits" id="gm-pane-commits" role="tabpanel" aria-labelledby="gm-view-tab-history"></div>
     `;
     contentArea.appendChild(commitListPanel);
 
@@ -491,7 +515,8 @@ async function render(): Promise<void> {
 
     // B2 区域: 工作区（本地更改）——与提交列表互斥显示，不来回销毁
     const workspacePanel = html`
-      <div class="gm-workspace-pane" hidden></div>
+      <div class="gm-workspace-pane" id="gm-pane-workspace" role="tabpanel"
+        aria-labelledby="gm-view-tab-workspace" hidden></div>
     `;
     contentArea.appendChild(workspacePanel);
 
@@ -556,7 +581,7 @@ async function render(): Promise<void> {
           return;
         }
 
-        void (async () => {
+        const runDelete = async (): Promise<void> => {
           await deleteBranches(service, host, getDir(), resolved.targets);
           // 删除后清空多选集合，避免下次操作仍指向已删除分支
           setState(s => { s.selectedBranches = new Set<string>(); });
@@ -567,7 +592,18 @@ async function render(): Promise<void> {
           } catch (err) {
             console.error(JSON.stringify({ prefix: '[sidebar]', event: 'reload_branches_error', error: String(err) }));
           }
-        })();
+        };
+        if (resolved.targets.length > 1) {
+          showConfirmDialog(
+            t('branch.batchDeleteConfirm', { n: resolved.targets.length }),
+            runDelete,
+            true,
+            undefined,
+            { confirmLabel: t('branch.delete') },
+          );
+        } else {
+          void runDelete();
+        }
       },
       onCompareBranch: () => {
         // 分支来源优先级：Cmd 多选的两个分支 > 单选分支 + 当前分支
@@ -820,6 +856,8 @@ async function render(): Promise<void> {
     // 工作区是否整体干净：干净时收起右侧差异预览与拖动条，只保留中栏一处居中提示
     let workspaceClean = false;
 
+    /** setView 在 workspaceComp 之后定义；干净态「查看所有提交」经此引用回调 */
+    let setViewRef: ((view: 'history' | 'workspace') => void) | null = null;
     const workspaceComp = createWorkspaceView(workspacePanel, workspacePreview, {
       service,
       directory: getDir(),
@@ -829,14 +867,21 @@ async function render(): Promise<void> {
         done: () => progress.done(),
       },
       // 现有确认框只有确认回调，包一层 Promise 以便工作区逻辑按分支处理
-      confirm: (message, danger) => new Promise<boolean>((resolve) => {
-        showConfirmDialog(message, () => resolve(true), danger ?? false, () => resolve(false));
+      confirm: (message, danger, confirmLabel) => new Promise<boolean>((resolve) => {
+        showConfirmDialog(
+          message,
+          () => resolve(true),
+          danger ?? false,
+          () => resolve(false),
+          confirmLabel ? { confirmLabel } : undefined,
+        );
       }),
-      alert: (message) => { showAlertDialog(message); },
+      alert: (message, titleKey) => { showAlertDialog(message, titleKey); },
       toast: (kind, message) => {
         void host.toast({ kind, message }).catch(() => {});
       },
       onCommitted: async () => { await loadData(); },
+      onViewHistory: () => { setViewRef?.('history'); },
       onCleanChange: (clean) => {
         workspaceClean = clean;
         if (getState().view === 'workspace') setView('workspace');
@@ -859,6 +904,7 @@ async function render(): Promise<void> {
       detailResizer.hidden = cleanWorkspace;
       workspaceComp.setActive(view === 'workspace');
     };
+    setViewRef = setView;
     // 供分支面板「查看本地更改」在同目录场景直接切视图并刷新（无需整体重建）
     openWorkspaceView = () => {
       setView('workspace');
@@ -874,12 +920,28 @@ async function render(): Promise<void> {
         const active = btn.getAttribute('data-tab') === tab;
         btn.classList.toggle('gm-detail-tab-active', active);
         btn.setAttribute('aria-selected', active ? 'true' : 'false');
+        btn.setAttribute('tabindex', active ? '0' : '-1');
       }
     };
     detailTabs.addEventListener('click', (event) => {
       const btn = (event.target as HTMLElement).closest<HTMLElement>('[data-tab]');
       const tab = btn?.getAttribute('data-tab');
       if (tab === 'changes' || tab === 'details') setDetailTab(tab);
+    });
+    // 页签键盘交互：←/→/Home/End 切换并同步焦点与 tabindex
+    detailTabs.addEventListener('keydown', (event) => {
+      const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
+      if (!keys.includes(event.key)) return;
+      const btn = (event.target as HTMLElement).closest<HTMLElement>('[data-tab]');
+      if (!btn) return;
+      event.preventDefault();
+      const nextTab = event.key === 'Home'
+        ? 'changes'
+        : event.key === 'End'
+          ? 'details'
+          : btn.getAttribute('data-tab') === 'changes' ? 'details' : 'changes';
+      setDetailTab(nextTab);
+      detailTabs.querySelector<HTMLElement>(`[data-tab="${nextTab}"]`)?.focus();
     });
     setDetailTab(activeDetailTab);
 
@@ -1015,6 +1077,10 @@ async function render(): Promise<void> {
       onChange: (id) => { switchTab(id as 'git' | 'console'); },
     });
     disposables.push(tabsHandle);
+    // 明确「Git」页签点击即收起底部面板，避免页签名与行为脱节
+    const tabButtons = Array.from(root.querySelectorAll<HTMLElement>('.oc-sdk-tab'));
+    const gitTabButton = tabButtons.find(btn => btn.textContent?.trim() === 'Git') ?? tabButtons[0];
+    if (gitTabButton) gitTabButton.setAttribute('title', t('main.tabGitHint'));
 
     disposables.push({
       dispose: () => { bottomHandle?.dispose(); },
@@ -1054,14 +1120,18 @@ function createProgressBar(element: HTMLElement): ProgressBar {
     element.style.height = '2px';
     if (inner) {
       inner.style.opacity = '1';
-      // 左右往复的流动效果：从左侧滑到右侧再返回
-      animation = inner.animate(
-        [
-          { transform: 'translateX(-100%)' },
-          { transform: 'translateX(340%)' },
-        ],
-        { duration: 1100, iterations: Infinity, easing: 'ease-in-out' },
-      );
+      const reduceMotion = typeof window.matchMedia === 'function'
+        && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (!reduceMotion && typeof inner.animate === 'function') {
+        // 左右往复的流动效果：从左侧滑到右侧再返回（减少动效时保持静态细条）
+        animation = inner.animate(
+          [
+            { transform: 'translateX(-100%)' },
+            { transform: 'translateX(340%)' },
+          ],
+          { duration: 1100, iterations: Infinity, easing: 'ease-in-out' },
+        );
+      }
     }
   };
 
@@ -1119,15 +1189,10 @@ async function runSidebarFavorite(): Promise<void> {
   }
 }
 
-/** 侧边栏更新所选：获取远程引用并刷新分支与提交 */
+/** 侧边栏刷新：重新读取分支/提交/工作区状态（不执行远程 fetch，避免与「获取」按钮语义重复） */
 async function runSidebarUpdate(): Promise<void> {
-  try {
-    await service.fetch(getDir());
-    await loadData();
-  } catch (e) {
-    // 回归：此前只写 console，点「更新」失败时界面毫无反应
-    showOperationError(e, 'sidebar.fetchFailed', '[sidebar]', 'update_error');
-  }
+  await loadData();
+  window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
 }
 
 /** 侧边栏 Fetch：只获取远程引用并刷新分支列表，不重载提交历史 */
@@ -1190,8 +1255,12 @@ async function runSidebarFetch(): Promise<void> {
     console.debug(JSON.stringify({ prefix: '[sidebar]', event: 'fetch_skipped_running' }));
     return;
   }
+  if (isOperationActive()) {
+    void host.toast({ kind: 'info', message: t('op.inProgressBusy') }).catch(() => {});
+    return;
+  }
   setState(s => { s.fetching = true; });
-  progress.start();
+  const endFetchOperation = beginOperation(t('op.inProgress', { action: t('sidebar.fetch') }));
   const startedAt = Date.now();
   console.debug(JSON.stringify({ prefix: '[sidebar]', event: 'fetch_start' }));
 
@@ -1239,8 +1308,8 @@ async function runSidebarFetch(): Promise<void> {
       console.error(JSON.stringify({ prefix: '[sidebar]', event: 'fetch_toast_error', error: String(toastErr) }));
     });
   } finally {
+    endFetchOperation();
     setState(s => { s.fetching = false; });
-    progress.done();
   }
 }
 
@@ -1512,6 +1581,19 @@ function revealPanel(): void {
 
 async function init(): Promise<void> {
   if (!root) return;
+  if (!operationSubscribed) {
+    operationSubscribed = true;
+    subscribeOperation(({ busy, label }) => {
+      if (operationStatusEl) operationStatusEl.textContent = label ?? '';
+      if (busy && !operationProgressShown) {
+        operationProgressShown = true;
+        progress.start();
+      } else if (!busy && operationProgressShown) {
+        operationProgressShown = false;
+        progress.done();
+      }
+    });
+  }
   // 先画加载提示：宿主 ready 与首个 git 往返期间用户能看到明确进度
   renderBootScreen();
   // 首屏隐藏，等首个 ready 注入主题后再显示；兜底计时器防宿主静默
@@ -1628,7 +1710,7 @@ async function loadData(options: { reset?: boolean } = {}): Promise<void> {
         ms: Math.round(performance.now() - probeStarted),
       }));
       if (probe === 'service-unavailable') {
-        renderEmptyState('main.serviceNotApprovedTitle', 'main.serviceNotApprovedBody');
+        renderServiceUnavailableState();
         return;
       }
       if (probe === 'not-repo') {

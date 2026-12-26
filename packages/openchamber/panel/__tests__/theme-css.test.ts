@@ -149,4 +149,17 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
     expect(css).toMatch(/\.gm-worktree-branch\s*\{[^}]*overflow:\s*hidden/);
     expect(css).toMatch(/\.gm-worktree-branch\s*\{[^}]*text-overflow:\s*ellipsis/);
   });
+
+  it('体验升级组件样式：行内菜单、空态清除、多选操作条、操作状态与表单提示使用语义 token', () => {
+    expect(css).toMatch(/\.gm-row-menu-btn\s*\{[^}]*background:\s*transparent/);
+    expect(css).toMatch(/\.gm-row-menu-btn\s*\{[^}]*color:\s*var\(--gm-muted\)/);
+    expect(css).toMatch(/\.gm-commit-filter-chip\s*\{[^}]*background:\s*var\(--gm-accent-soft\)/);
+    expect(css).toMatch(/\.gm-commit-selection-bar\s*\{[^}]*background:\s*var\(--gm-accent-soft\)/);
+    expect(css).toMatch(/\.gm-commit-selection-bar\[hidden\]\s*\{[^}]*display:\s*none/);
+    expect(css).toMatch(/\.gm-operation-status\s*\{[^}]*background:\s*var\(--gm-popup-bg\)/);
+    expect(css).toMatch(/\.gm-operation-status:empty\s*\{[^}]*display:\s*none/);
+    expect(css).toMatch(/\.gm-commit-hint\s*\{[^}]*color:\s*var\(--gm-subtle\)/);
+    expect(css).toMatch(/\.gm-workspace-clean-action--primary\s*\{[^}]*background:\s*var\(--gm-primary\)/);
+  });
+
 });

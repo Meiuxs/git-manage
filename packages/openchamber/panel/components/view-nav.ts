@@ -46,15 +46,21 @@ export function createViewNav(
     container.innerHTML = '';
 
     const nav = html`
-      <div class="gm-view-nav" role="tablist">
-        <button type="button" class="gm-view-nav-item${state.view === 'workspace' ? ' gm-view-nav-active' : ''}"
-          role="tab" aria-selected="${state.view === 'workspace' ? 'true' : 'false'}" data-view="workspace">
+      <div class="gm-view-nav" role="tablist" aria-label="${t('workspace.localChanges')} / ${t('workspace.allCommits')}">
+        <button type="button" id="gm-view-tab-workspace"
+          class="gm-view-nav-item${state.view === 'workspace' ? ' gm-view-nav-active' : ''}"
+          role="tab" aria-controls="gm-pane-workspace"
+          aria-selected="${state.view === 'workspace' ? 'true' : 'false'}"
+          tabindex="${state.view === 'workspace' ? '0' : '-1'}" data-view="workspace">
           <span class="gm-view-nav-icon" aria-hidden="true">${getIcon('changes')}</span>
           <span class="gm-view-nav-label">${t('workspace.localChanges')}</span>
           <span class="gm-view-nav-badge" data-badge>${count}</span>
         </button>
-        <button type="button" class="gm-view-nav-item${state.view === 'history' ? ' gm-view-nav-active' : ''}"
-          role="tab" aria-selected="${state.view === 'history' ? 'true' : 'false'}" data-view="history">
+        <button type="button" id="gm-view-tab-history"
+          class="gm-view-nav-item${state.view === 'history' ? ' gm-view-nav-active' : ''}"
+          role="tab" aria-controls="gm-pane-commits"
+          aria-selected="${state.view === 'history' ? 'true' : 'false'}"
+          tabindex="${state.view === 'history' ? '0' : '-1'}" data-view="history">
           <span class="gm-view-nav-icon" aria-hidden="true">${getIcon('history')}</span>
           <span class="gm-view-nav-label">${t('workspace.allCommits')}</span>
         </button>
@@ -68,6 +74,22 @@ export function createViewNav(
       const button = (event.target as HTMLElement).closest<HTMLElement>('[data-view]');
       const view = button?.getAttribute('data-view');
       if (view === 'history' || view === 'workspace') onSelect(view);
+    });
+    // WAI-ARIA Tabs 键盘交互：←/→/Home/End 在两个视图间切换并跟随焦点
+    nav.addEventListener('keydown', (event) => {
+      const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
+      if (!keys.includes(event.key)) return;
+      const tab = (event.target as HTMLElement).closest<HTMLElement>('[data-view]');
+      if (!tab) return;
+      event.preventDefault();
+      const nextView: 'history' | 'workspace' = event.key === 'Home'
+        ? 'workspace'
+        : event.key === 'End'
+          ? 'history'
+          : tab.getAttribute('data-view') === 'workspace' ? 'history' : 'workspace';
+      onSelect(nextView);
+      const nextTab = nav.querySelector<HTMLElement>(`[data-view="${nextView}"]`);
+      nextTab?.focus();
     });
 
     container.appendChild(nav);

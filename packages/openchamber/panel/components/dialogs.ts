@@ -84,6 +84,106 @@ class KitHandles {
   }
 }
 
+/** 可聚焦元素选择器（Dialog 焦点陷阱与初始焦点共用） */
+const DIALOG_FOCUSABLE = [
+  'button:not([disabled])',
+  '[href]',
+  'input:not([disabled])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(', ');
+
+/** 对话框壳句柄 */
+export interface DialogShellHandle {
+  dispose: () => void;
+}
+
+/**
+ * 判断弹窗内元素是否可聚焦且可见（隐藏容器内的控件不参与 Tab 循环）
+ * @param el 目标元素
+ * @returns 是否可聚焦
+ */
+function isDialogFocusable(el: HTMLElement): boolean {
+  if ((el as HTMLButtonElement).disabled) return false;
+  if (el.closest('[hidden]')) return false;
+  if (el.getAttribute('aria-hidden') === 'true') return false;
+  return true;
+}
+
+/** 取弹窗内当前可聚焦元素列表 */
+function dialogFocusables(overlay: HTMLElement): HTMLElement[] {
+  return Array.from(overlay.querySelectorAll<HTMLElement>(DIALOG_FOCUSABLE))
+    .filter(isDialogFocusable);
+}
+
+/**
+ * 统一对话框壳行为：aria 语义、Tab 焦点陷阱、Escape 关闭与关闭后焦点归还
+ * @param overlay 遮罩根元素（role="dialog" 加在它上面）
+ * @param options.onEscape 提供时接管 Esc 关闭（不提供则保留调用方自己的 Esc 监听）
+ * @returns dispose：关闭时必须调用，恢复触发元素焦点
+ */
+export function setupDialogShell(
+  overlay: HTMLElement,
+  options: { onEscape?: () => void } = {},
+): DialogShellHandle {
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  const title = overlay.querySelector<HTMLElement>('.gm-dialog-title');
+  if (title) {
+    if (!title.id) title.id = `gm-dialog-title-${Math.random().toString(36).slice(2, 10)}`;
+    overlay.setAttribute('aria-labelledby', title.id);
+  }
+  const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  let disposed = false;
+
+  const onKeydown = (event: KeyboardEvent): void => {
+    if (disposed || !isTopmostOverlay(overlay)) return;
+    if (event.key === 'Escape' && options.onEscape) {
+      event.preventDefault();
+      event.stopPropagation();
+      options.onEscape();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const items = dialogFocusables(overlay);
+    if (items.length === 0) return;
+    const first = items[0]!;
+    const last = items[items.length - 1]!;
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement) || !overlay.contains(active)) {
+      event.preventDefault();
+      first.focus();
+      return;
+    }
+    if (event.shiftKey && active === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && active === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+  document.addEventListener('keydown', onKeydown);
+
+  return {
+    dispose: () => {
+      if (disposed) return;
+      disposed = true;
+      document.removeEventListener('keydown', onKeydown);
+      if (previous && previous.isConnected) {
+        previous.focus({ preventScroll: true });
+      }
+    },
+  };
+}
+
+/** 把弹窗内的第一个可聚焦元素设为首个焦点 */
+export function focusFirstDialogControl(overlay: HTMLElement, preferred?: HTMLElement | null): void {
+  const target = preferred ?? dialogFocusables(overlay)[0] ?? null;
+  target?.focus({ preventScroll: true });
+}
+
 /**
  * 在容器内挂载 Kit 文本输入并登记 handle
  * @param kit 句柄收集器
@@ -189,7 +289,8 @@ export function showRenameDialog(branch: Branch, service: ServiceClient, directo
     <div class="gm-dialog-overlay">
       <div class="gm-dialog-panel gm-dialog-panel--w320">
         <div class="gm-dialog-title">${t('dialog.renameBranch')}: ${branch.name}</div>
-        <div data-rename-input class="gm-dialog-slot gm-dialog-slot--mb12"></div>
+        <div data-rename-input class="gm-dialog-slot gm-dialog-slot--mb8"></div>
+        <div data-rename-error class="gm-dialog-slot gm-dialog-slot--mb8"></div>
         <div class="gm-dialog-actions">
           <div data-rename-cancel class="gm-dialog-slot"></div>
           <div data-rename-ok class="gm-dialog-slot"></div>
@@ -202,21 +303,51 @@ export function showRenameDialog(branch: Branch, service: ServiceClient, directo
 
   // 当前输入值（Kit 为单向受控，值由闭包持有，避免读 DOM）
   let value = branch.name;
+  let errorText = '';
+  let errorBanner: BannerHandle | null = null;
+  const errorHost = overlay.querySelector('[data-rename-error]') as HTMLElement;
+
+  /** 渲染输入校验/失败提示（空串时移除） */
+  const renderError = (): void => {
+    if (!errorText) {
+      errorBanner?.dispose();
+      errorBanner = null;
+      errorHost.replaceChildren();
+      return;
+    }
+    if (errorBanner) {
+      errorBanner.update({ title: errorText });
+    } else {
+      errorBanner = mountErrorBanner(kit, errorHost, { tone: 'error', title: errorText });
+    }
+  };
 
   const inputHost = overlay.querySelector('[data-rename-input]') as HTMLElement;
   mountField(kit, inputHost, {
     value,
-    onChange: (next) => { value = next; },
+    onChange: (next) => {
+      value = next;
+      if (errorText) {
+        errorText = '';
+        renderError();
+      }
+    },
   });
 
   const input = kitInputOf(inputHost);
   input?.focus();
   if (input instanceof HTMLInputElement) input.select();
 
+  let closed = false;
   let untrack: (() => void) | null = null;
+  let shell: DialogShellHandle | null = null;
   const close = () => {
+    if (closed) return;
+    closed = true;
     untrack?.();
     untrack = null;
+    shell?.dispose();
+    shell = null;
     kit.disposeAll();
     overlay.remove();
   };
@@ -229,59 +360,78 @@ export function showRenameDialog(branch: Branch, service: ServiceClient, directo
   });
   let pending = false;
   let okHandle: ButtonHandle | null = null;
+  const submit = async (): Promise<void> => {
+    if (pending) return;
+    const newName = value.trim();
+    if (!newName) {
+      errorText = t('dialog.nameRequired');
+      renderError();
+      input?.focus();
+      return;
+    }
+    if (newName === branch.name) {
+      close();
+      return;
+    }
+    pending = true;
+    okHandle?.update({ disabled: true, loading: true });
+    errorText = '';
+    renderError();
+    try {
+      await service.renameBranch(directory, branch.name, newName);
+      if (!overlay.isConnected) return;
+      const branches = await service.getBranches(directory);
+      if (!overlay.isConnected) return;
+      let favoritesRenamed: string[] | null = null;
+      setState(s => {
+        s.branches = branches;
+        if (s.selectedBranch?.name === branch.name) {
+          s.selectedBranch = branches.find(b => b.name === newName) ?? s.selectedBranch;
+        }
+        if (s.selectedBranches.has(branch.name)) {
+          const next = new Set(s.selectedBranches);
+          next.delete(branch.name);
+          next.add(newName);
+          s.selectedBranches = next;
+        }
+        if (s.logBranch === branch.name) s.logBranch = newName;
+        if (s.favorites.has(branch.name)) {
+          const next = new Set(s.favorites);
+          next.delete(branch.name);
+          next.add(newName);
+          s.favorites = next;
+          favoritesRenamed = [...next];
+        }
+      });
+      if (favoritesRenamed) {
+        await saveFavorites(host, directory, favoritesRenamed).catch((err: unknown) => {
+          console.error(JSON.stringify({ prefix: '[dialog]', event: 'rename_favorite_save_error', error: String(err) }));
+        });
+      }
+    } catch (e) {
+      pending = false;
+      if (!overlay.isConnected) return;
+      okHandle?.update({ disabled: false, loading: false });
+      // 失败时保持对话框打开并提示，便于用户改名重试
+      showOperationError(e, 'dialog.renameFailed', '[dialog]', 'rename_branch_error');
+      return;
+    }
+    close();
+  };
   okHandle = mountBtn(kit, overlay.querySelector('[data-rename-ok]') as HTMLElement, {
     label: t('dialog.ok'),
-    onClick: async () => {
-      if (pending) return;
-      const newName = value.trim();
-      if (!newName || newName === branch.name) {
-        close();
-        return;
-      }
-      pending = true;
-      okHandle?.update({ disabled: true, loading: true });
-      try {
-        await service.renameBranch(directory, branch.name, newName);
-        if (!overlay.isConnected) return;
-        const branches = await service.getBranches(directory);
-        if (!overlay.isConnected) return;
-        let favoritesRenamed: string[] | null = null;
-        setState(s => {
-          s.branches = branches;
-          if (s.selectedBranch?.name === branch.name) {
-            s.selectedBranch = branches.find(b => b.name === newName) ?? s.selectedBranch;
-          }
-          if (s.selectedBranches.has(branch.name)) {
-            const next = new Set(s.selectedBranches);
-            next.delete(branch.name);
-            next.add(newName);
-            s.selectedBranches = next;
-          }
-          if (s.logBranch === branch.name) s.logBranch = newName;
-          if (s.favorites.has(branch.name)) {
-            const next = new Set(s.favorites);
-            next.delete(branch.name);
-            next.add(newName);
-            s.favorites = next;
-            favoritesRenamed = [...next];
-          }
-        });
-        if (favoritesRenamed) {
-          await saveFavorites(host, directory, favoritesRenamed).catch((err: unknown) => {
-            console.error(JSON.stringify({ prefix: '[dialog]', event: 'rename_favorite_save_error', error: String(err) }));
-          });
-        }
-      } catch (e) {
-        pending = false;
-        if (!overlay.isConnected) return;
-        okHandle?.update({ disabled: false, loading: false });
-        // 失败时保持对话框打开并提示，便于用户改名重试
-        showOperationError(e, 'dialog.renameFailed', '[dialog]', 'rename_branch_error');
-        return;
-      }
-      close();
-    },
+    onClick: () => { void submit(); },
   });
+
+  input?.addEventListener('keydown', (e) => {
+    if ((e as KeyboardEvent).key === 'Enter' && !(e as KeyboardEvent).isComposing) {
+      e.preventDefault();
+      void submit();
+    }
+  });
+
+  shell = setupDialogShell(overlay, { onEscape: close });
+  focusFirstDialogControl(overlay, input);
 
   overlay.addEventListener('click', (e) => {
     if (e.target === overlay) close();
@@ -325,7 +475,8 @@ export function showCreateBranchDialog(options: CreateBranchDialogOptions): void
       <div class="gm-dialog-panel gm-dialog-panel--w320">
         <div class="gm-dialog-title">${t(titleKey ?? 'dialog.createBranchTitle')}</div>
         <div class="gm-dialog-desc--sm">${startText}</div>
-        <div data-branch-input class="gm-dialog-slot gm-dialog-slot--mb12"></div>
+        <div data-branch-input class="gm-dialog-slot gm-dialog-slot--mb8"></div>
+        <div data-branch-error class="gm-dialog-slot gm-dialog-slot--mb8"></div>
         <div data-branch-checkout class="gm-dialog-slot gm-dialog-slot--mb12"></div>
         <div class="gm-dialog-actions">
           <div data-create-cancel class="gm-dialog-slot"></div>
@@ -340,14 +491,37 @@ export function showCreateBranchDialog(options: CreateBranchDialogOptions): void
   let value = '';
   // 对齐 IDEA 新建分支对话框的「检出分支」复选框，默认勾选
   let checkout = true;
+  let validationError = '';
+  let errorBanner: BannerHandle | null = null;
+  const errorHost = overlay.querySelector('[data-branch-error]') as HTMLElement;
+  const renderError = (): void => {
+    if (!validationError) {
+      errorBanner?.dispose();
+      errorBanner = null;
+      errorHost.replaceChildren();
+      return;
+    }
+    if (errorBanner) {
+      errorBanner.update({ title: validationError });
+    } else {
+      errorBanner = mountErrorBanner(kit, errorHost, { tone: 'error', title: validationError });
+    }
+  };
 
   const inputHost = overlay.querySelector('[data-branch-input]') as HTMLElement;
   mountField(kit, inputHost, {
     value: '',
     placeholder: t('dialog.inputBranchName'),
-    onChange: (next) => { value = next; },
+    onChange: (next) => {
+      value = next;
+      if (validationError) {
+        validationError = '';
+        renderError();
+      }
+    },
   });
-  kitInputOf(inputHost)?.focus();
+  const branchInput = kitInputOf(inputHost);
+  branchInput?.focus();
 
   const checkoutHandle = mountCheck(kit, overlay.querySelector('[data-branch-checkout]') as HTMLElement, {
     label: t('dialog.checkoutAfterCreate'),
@@ -360,9 +534,15 @@ export function showCreateBranchDialog(options: CreateBranchDialogOptions): void
   });
 
   let untrack: (() => void) | null = null;
+  let shell: DialogShellHandle | null = null;
+  let closed = false;
   const close = () => {
+    if (closed) return;
+    closed = true;
     untrack?.();
     untrack = null;
+    shell?.dispose();
+    shell = null;
     kit.disposeAll();
     overlay.remove();
   };
@@ -373,7 +553,14 @@ export function showCreateBranchDialog(options: CreateBranchDialogOptions): void
   const doCreate = async () => {
     if (pending) return;
     const name = value.trim();
-    if (!name) return;
+    if (!name) {
+      validationError = t('dialog.nameRequired');
+      renderError();
+      branchInput?.focus();
+      return;
+    }
+    validationError = '';
+    renderError();
     pending = true;
     okHandle?.update({ disabled: true, loading: true });
     void service.debugLog?.('create-branch-submit', { name, startPoint: startPoint ?? null, checkout, entry });
@@ -416,9 +603,15 @@ export function showCreateBranchDialog(options: CreateBranchDialogOptions): void
     onClick: () => { void doCreate(); },
   });
 
-  kitInputOf(inputHost)?.addEventListener('keydown', (e) => {
-    if ((e as KeyboardEvent).key === 'Enter' && !(e as KeyboardEvent).isComposing) void doCreate();
+  branchInput?.addEventListener('keydown', (e) => {
+    if ((e as KeyboardEvent).key === 'Enter' && !(e as KeyboardEvent).isComposing) {
+      e.preventDefault();
+      void doCreate();
+    }
   });
+
+  shell = setupDialogShell(overlay, { onEscape: close });
+  focusFirstDialogControl(overlay, branchInput);
 
   overlay.addEventListener('click', (e) => {
     if (e.target === overlay) close();
@@ -454,9 +647,15 @@ export function showDateFilterDialog(): void {
   document.body.appendChild(overlay);
 
   let untrack: (() => void) | null = null;
+  let shell: DialogShellHandle | null = null;
+  let closed = false;
   const close = () => {
+    if (closed) return;
+    closed = true;
     untrack?.();
     untrack = null;
+    shell?.dispose();
+    shell = null;
     kit.disposeAll();
     overlay.remove();
   };
@@ -491,6 +690,9 @@ export function showDateFilterDialog(): void {
       close();
     },
   });
+
+  shell = setupDialogShell(overlay, { onEscape: close });
+  focusFirstDialogControl(overlay, overlay.querySelector<HTMLInputElement>('#date-from'));
 
   overlay.addEventListener('click', (e) => {
     if (e.target === overlay) close();
@@ -533,9 +735,15 @@ export function showResetDialog(hash: string, service: ServiceClient, directory:
   document.body.appendChild(overlay);
 
   let untrack: (() => void) | null = null;
+  let shell: DialogShellHandle | null = null;
+  let closed = false;
   const close = () => {
+    if (closed) return;
+    closed = true;
     untrack?.();
     untrack = null;
+    shell?.dispose();
+    shell = null;
     kit.disposeAll();
     overlay.remove();
   };
@@ -575,6 +783,9 @@ export function showResetDialog(hash: string, service: ServiceClient, directory:
       })();
     },
   });
+
+  shell = setupDialogShell(overlay, { onEscape: close });
+  focusFirstDialogControl(overlay, overlay.querySelector<HTMLElement>('input[name="reset-mode"]:checked'));
 
   overlay.addEventListener('click', (e) => {
     if (e.target === overlay) close();
@@ -643,9 +854,15 @@ export function showGotoDialog(onSubmit: (query: string) => boolean): void {
   input?.focus();
 
   let untrack: (() => void) | null = null;
+  let shell: DialogShellHandle | null = null;
+  let closed = false;
   const close = () => {
+    if (closed) return;
+    closed = true;
     untrack?.();
     untrack = null;
+    shell?.dispose();
+    shell = null;
     kit.disposeAll();
     overlay.remove();
   };
@@ -676,6 +893,8 @@ export function showGotoDialog(onSubmit: (query: string) => boolean): void {
   input?.addEventListener('keydown', (e) => {
     if ((e as KeyboardEvent).key === 'Enter') submit();
   });
+
+  shell = setupDialogShell(overlay, { onEscape: close });
 
   overlay.addEventListener('click', (e) => {
     if (e.target === overlay) close();
@@ -719,6 +938,7 @@ export function showDateRangeDialog(
 
   let closed = false;
   let untrack: (() => void) | null = null;
+  let shell: DialogShellHandle | null = null;
 
   /** 关闭对话框并注销 Escape 监听（幂等：重复调用无副作用） */
   const close = (): void => {
@@ -727,6 +947,8 @@ export function showDateRangeDialog(
     untrack?.();
     untrack = null;
     document.removeEventListener('keydown', onKeydown);
+    shell?.dispose();
+    shell = null;
     kit.disposeAll();
     overlay.remove();
   };
@@ -740,6 +962,8 @@ export function showDateRangeDialog(
     close();
   };
   document.addEventListener('keydown', onKeydown);
+  shell = setupDialogShell(overlay);
+  focusFirstDialogControl(overlay, overlay.querySelector<HTMLInputElement>('#daterange-from'));
 
   // date 类型输入 Kit 不支持，保留自绘原生 input
   mountBtn(kit, overlay.querySelector('[data-daterange-ok]') as HTMLElement, {
@@ -831,6 +1055,7 @@ export function showPathFilterDialog(
 
   let closed = false;
   let untrack: (() => void) | null = null;
+  let shell: DialogShellHandle | null = null;
 
   /** 关闭对话框并注销 Escape 监听（幂等：重复调用无副作用） */
   const close = (): void => {
@@ -839,6 +1064,8 @@ export function showPathFilterDialog(
     untrack?.();
     untrack = null;
     document.removeEventListener('keydown', onKeydown);
+    shell?.dispose();
+    shell = null;
     kit.disposeAll();
     overlay.remove();
   };
@@ -852,6 +1079,7 @@ export function showPathFilterDialog(
     close();
   };
   document.addEventListener('keydown', onKeydown);
+  shell = setupDialogShell(overlay);
 
   const inputHost = overlay.querySelector('[data-pathfilter-input]') as HTMLElement;
   const hintHost = overlay.querySelector('[data-pathfilter-hint]') as HTMLElement;
@@ -922,6 +1150,8 @@ export function showPathFilterDialog(
       close();
     },
   });
+
+  focusFirstDialogControl(overlay, kitInputOf(inputHost));
 
   overlay.addEventListener('click', (e) => {
     if (e.target === overlay) close();
@@ -1136,6 +1366,7 @@ export function showPathTreeDialog(
   let loaded = false;
   let failed = false;
   let closed = false;
+  let shell: DialogShellHandle | null = null;
   /** 当前行内提示文案（超限回滚时） */
   let hint = '';
 
@@ -1167,6 +1398,8 @@ export function showPathTreeDialog(
     untrack?.();
     untrack = null;
     document.removeEventListener('keydown', onKeydown);
+    shell?.dispose();
+    shell = null;
     kit.disposeAll();
     overlay.remove();
   };
@@ -1180,6 +1413,8 @@ export function showPathTreeDialog(
     close();
   };
   document.addEventListener('keydown', onKeydown);
+  shell = setupDialogShell(overlay);
+  focusFirstDialogControl(overlay);
 
   /** 显示行内提示（超限回滚时） */
   const showHint = (message: string): void => {
@@ -1459,6 +1694,7 @@ export function showDeleteBranchDialog(
   };
 
   let untrack: (() => void) | null = null;
+  let shell: DialogShellHandle | null = null;
 
   /** 关闭对话框并注销 Escape 监听（幂等：重复调用无副作用） */
   const close = (): void => {
@@ -1467,6 +1703,8 @@ export function showDeleteBranchDialog(
     untrack?.();
     untrack = null;
     document.removeEventListener('keydown', onKeydown);
+    shell?.dispose();
+    shell = null;
     kit.disposeAll();
     overlay.remove();
   };
@@ -1480,6 +1718,7 @@ export function showDeleteBranchDialog(
     close();
   };
   document.addEventListener('keydown', onKeydown);
+  shell = setupDialogShell(overlay);
 
   /** 错误区就地显示 */
   const showError = (message: string): void => {
@@ -1539,6 +1778,8 @@ export function showDeleteBranchDialog(
     variant: 'destructive',
     onClick: () => { void submit(); },
   });
+
+  focusFirstDialogControl(overlay, overlay.querySelector<HTMLElement>('[data-delete-branch-cancel] button'));
 
   overlay.addEventListener('click', (e) => {
     if (e.target === overlay) close();
@@ -1608,6 +1849,7 @@ export function showRewordCommitDialog(
   }
 
   let untrack: (() => void) | null = null;
+  let shell: DialogShellHandle | null = null;
 
   /** 关闭对话框并注销 Escape 监听（幂等） */
   const close = (): void => {
@@ -1616,6 +1858,8 @@ export function showRewordCommitDialog(
     untrack?.();
     untrack = null;
     document.removeEventListener('keydown', onKeydown);
+    shell?.dispose();
+    shell = null;
     kit.disposeAll();
     overlay.remove();
   };
@@ -1629,6 +1873,7 @@ export function showRewordCommitDialog(
     close();
   };
   document.addEventListener('keydown', onKeydown);
+  shell = setupDialogShell(overlay);
 
   let pending = false;
   let okHandle: ButtonHandle | null = null;
@@ -1712,15 +1957,19 @@ export function showConfirmDialog(
   // 文案用 textContent 赋值：可能含用户数据（路径、分支名）
   // 用专用 id 定位，避免选择器误命中按钮容器而覆盖整个对话框内容
   (overlay.querySelector('#confirm-message') as HTMLElement).textContent = message;
+  overlay.setAttribute('aria-describedby', 'confirm-message');
   document.body.appendChild(overlay);
 
   let closed = false;
   let untrack: (() => void) | null = null;
+  let shell: DialogShellHandle | null = null;
   const close = (reason: 'confirm' | 'cancel'): void => {
     if (closed) return;
     closed = true;
     untrack?.();
     untrack = null;
+    shell?.dispose();
+    shell = null;
     kit.disposeAll();
     overlay.remove();
     if (reason === 'cancel') onCancel?.();
@@ -1732,7 +1981,7 @@ export function showConfirmDialog(
     variant: 'secondary',
     onClick: () => close('cancel'),
   });
-  mountBtn(kit, overlay.querySelector('[data-confirm-ok]') as HTMLElement, {
+  const okHandle = mountBtn(kit, overlay.querySelector('[data-confirm-ok]') as HTMLElement, {
     label: options?.confirmLabel ?? t('dialog.ok'),
     variant: danger ? 'destructive' : 'default',
     onClick: () => {
@@ -1740,6 +1989,12 @@ export function showConfirmDialog(
       void onConfirm();
     },
   });
+  shell = setupDialogShell(overlay, { onEscape: () => close('cancel') });
+  // 危险操作默认聚焦取消，避免回车误触发；普通确认默认聚焦确定
+  const cancelButton = overlay.querySelector<HTMLElement>('[data-confirm-cancel] button');
+  const okButton = overlay.querySelector<HTMLElement>('[data-confirm-ok] button');
+  focusFirstDialogControl(overlay, danger ? cancelButton : okButton ?? cancelButton);
+  void okHandle;
 
   overlay.addEventListener('click', (e) => { if (e.target === overlay) close('cancel'); });
 }
@@ -1769,11 +2024,14 @@ export function showAlertDialog(message: string, titleKey = 'dialog.error'): voi
 
   let closed = false;
   let untrack: (() => void) | null = null;
+  let shell: DialogShellHandle | null = null;
   const close = (): void => {
     if (closed) return;
     closed = true;
     untrack?.();
     untrack = null;
+    shell?.dispose();
+    shell = null;
     kit.disposeAll();
     overlay.remove();
   };
@@ -1783,6 +2041,8 @@ export function showAlertDialog(message: string, titleKey = 'dialog.error'): voi
     variant: 'default',
     onClick: close,
   });
+  shell = setupDialogShell(overlay, { onEscape: close });
+  focusFirstDialogControl(overlay, overlay.querySelector<HTMLElement>('[data-alert-ok] button'));
   overlay.addEventListener('click', (event) => {
     if (event.target === overlay) close();
   });
@@ -1864,12 +2124,15 @@ export function showMergeConflictDialog(options: MergeConflictDialogOptions): vo
 
   let closed = false;
   let untrack: (() => void) | null = null;
+  let shell: DialogShellHandle | null = null;
   const close = (): void => {
     if (closed) return;
     closed = true;
     untrack?.();
     untrack = null;
     document.removeEventListener('keydown', onKeydown);
+    shell?.dispose();
+    shell = null;
     kit.disposeAll();
     overlay.remove();
   };
@@ -1883,6 +2146,7 @@ export function showMergeConflictDialog(options: MergeConflictDialogOptions): vo
     close();
   };
   document.addEventListener('keydown', onKeydown);
+  shell = setupDialogShell(overlay);
 
   mountBtn(kit, overlay.querySelector('[data-conflict-close]') as HTMLElement, {
     label: t('conflict.close'),
@@ -2027,11 +2291,14 @@ export function showPromptDialog(
 
   let closed = false;
   let untrack: (() => void) | null = null;
+  let shell: DialogShellHandle | null = null;
   const close = (): void => {
     if (closed) return;
     closed = true;
     untrack?.();
     untrack = null;
+    shell?.dispose();
+    shell = null;
     kit.disposeAll();
     overlay.remove();
   };
@@ -2062,4 +2329,6 @@ export function showPromptDialog(
     ev.preventDefault();
     submit();
   });
+  shell = setupDialogShell(overlay, { onEscape: close });
+  focusFirstDialogControl(overlay, kitInputOf(fieldsEl));
 }

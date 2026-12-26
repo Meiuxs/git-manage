@@ -158,16 +158,30 @@ export function createWorkspaceFileList(
         ${otherSide ? html`<span class="gm-workspace-both" title="${t('workspace.bothSides')}">•</span>` : ''}
         <button type="button" class="gm-workspace-file-action" data-action="toggle"
           title="${label}" aria-label="${label}" ${options.busy ? 'disabled' : ''}>${options.section === 'staged' ? '−' : '+'}</button>
+        <button type="button" class="gm-row-menu-btn gm-workspace-row-menu-btn" data-action="row-menu"
+          title="${t('common.actions')}" aria-label="${t('common.actions')}" tabindex="-1">${getIcon('more')}</button>
       </div>
     `;
 
     row.addEventListener('click', (event) => {
-      if ((event.target as HTMLElement).closest('[data-action="toggle"]')) return;
+      if ((event.target as HTMLElement).closest('[data-action]')) return;
       options.onSelect(diff.path);
     });
     row.querySelector('[data-action="toggle"]')?.addEventListener('click', (event) => {
       event.stopPropagation();
       options.onAction(diff.path);
+    });
+    row.querySelector('[data-action="row-menu"]')?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const button = event.currentTarget as HTMLElement;
+      const rect = button.getBoundingClientRect();
+      const synthetic = {
+        clientX: rect.left,
+        clientY: rect.bottom || rect.top,
+        preventDefault: () => {},
+        stopPropagation: () => {},
+      } as unknown as MouseEvent;
+      options.onContextMenu(synthetic, diff.path);
     });
     row.addEventListener('contextmenu', (event) => {
       event.preventDefault();
@@ -292,6 +306,22 @@ export function createWorkspaceFileList(
     }
 
     listElement.addEventListener('keydown', (event) => {
+      if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+        if (!options.selectedPath) return;
+        const row = Array.from(listElement?.querySelectorAll<HTMLElement>('[data-path]') ?? [])
+          .find(el => el.getAttribute('data-path') === options.selectedPath);
+        if (!row) return;
+        event.preventDefault();
+        const rect = row.getBoundingClientRect();
+        const synthetic = {
+          clientX: rect.left + 12,
+          clientY: rect.bottom || rect.top,
+          preventDefault: () => {},
+          stopPropagation: () => {},
+        } as unknown as MouseEvent;
+        options.onContextMenu(synthetic, options.selectedPath);
+        return;
+      }
       if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
       const rows = Array.from(listElement?.querySelectorAll<HTMLElement>('[data-path]') ?? []);
       if (rows.length === 0) return;

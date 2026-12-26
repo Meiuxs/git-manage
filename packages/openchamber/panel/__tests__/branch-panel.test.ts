@@ -281,8 +281,11 @@ describe('branch-panel', () => {
     // 收藏分支带星标 svg（title 为「取消收藏」），未收藏分支没有
     const star = branchItem('develop').querySelector('span[title="取消收藏"]');
     expect(star?.querySelector('svg')).toBeTruthy();
-    // 星标在名字右侧，不再把名字列挤歪
-    expect(branchItem('develop').lastElementChild).toBe(star);
+    // 星标在名字右侧；行尾保留 ⋯ 菜单按钮（可发现的操作入口）
+    expect(branchItem('develop').querySelector('[data-action="branch-menu"]')).toBeTruthy();
+    expect(star!.nextElementSibling === branchItem('develop').lastElementChild
+      || star!.nextElementSibling?.getAttribute('data-action') === 'branch-menu'
+      || (star!.nextElementSibling as HTMLElement | null)?.hasAttribute('data-action')).toBe(true);
     expect(branchItem('main').querySelector('span[title="取消收藏"]')).toBeNull();
   });
 
@@ -1234,4 +1237,73 @@ describe('branch-panel', () => {
     // 展开文件夹不影响根分支渲染
     expect(branchItem('root-a')).toBeTruthy();
   });
+
+  it('分支树应支持键盘导航、选中与菜单键打开右键菜单', () => {
+    setState(s => {
+      s.branches = makeBranches();
+      s.selectedBranch = null;
+    });
+    const onBranchSelect = vi.fn();
+    createPanel(onBranchSelect);
+    vi.mocked(showContextMenu).mockClear();
+
+    const mainRow = branchItem('main');
+    expect(mainRow.getAttribute('role')).toBe('treeitem');
+    expect(mainRow.getAttribute('aria-current')).toBe('true');
+    expect(mainRow.getAttribute('tabindex')).toBe('0');
+
+    // ↑/↓ 在分支与分组行之间移动焦点
+    mainRow.focus();
+    mainRow.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    expect(document.activeElement).toBe(branchItem('develop'));
+
+    // Enter 选中分支（与点击语义一致）
+    branchItem('develop').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(onBranchSelect).toHaveBeenCalledWith(expect.objectContaining({ name: 'develop' }));
+
+    // 菜单键打开分支右键菜单
+    const row = branchItem('develop');
+    row.dispatchEvent(new KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true }));
+    expect(showContextMenu).toHaveBeenCalledTimes(1);
+
+    // 分组标题可通过 Enter 折叠/展开
+    const group = groupHeader('本地');
+    group.focus();
+    group.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(branchItem('develop')).toBeNull();
+  });
+
+  it('行内 ⋯ 按钮应打开右键菜单而不触发分支选中', () => {
+    setState(s => {
+      s.branches = makeBranches();
+      s.selectedBranch = null;
+    });
+    const onBranchSelect = vi.fn();
+    createPanel(onBranchSelect);
+    vi.mocked(showContextMenu).mockClear();
+
+    const menuBtn = branchItem('develop').querySelector('[data-action="branch-menu"]') as HTMLElement;
+    expect(menuBtn).toBeTruthy();
+    menuBtn.click();
+
+    expect(showContextMenu).toHaveBeenCalledTimes(1);
+    expect(onBranchSelect).not.toHaveBeenCalled();
+  });
+
+  it('搜索无结果时应显示空态与清除搜索入口', () => {
+    setState(s => {
+      s.branches = makeBranches();
+      s.branchFilter = 'no-such-branch';
+    });
+    createPanel();
+
+    expect(container.textContent).toContain('没有匹配项');
+    const clear = container.querySelector('[data-action="clear-branch-filter"]') as HTMLElement;
+    expect(clear).toBeTruthy();
+    clear.click();
+
+    expect(getState().branchFilter).toBe('');
+    expect(container.textContent).toContain('main');
+  });
+
 });

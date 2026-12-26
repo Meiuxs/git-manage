@@ -21,6 +21,7 @@ import { deleteBranches, resolveDeleteTargets } from './batch-delete';
 import { refreshCommits } from './commit-list';
 import { saveFavorites as saveFavoritesToStorage } from '../favorites';
 import { bindMenuKeyboard } from './menu-keyboard';
+import { beginOperation, isOperationActive } from '../operation-status';
 
 /** 隐藏右键菜单 */
 let disposeKeyboard: (() => void) | null = null;
@@ -158,13 +159,27 @@ export async function performBranchDelete(
   service: ServiceClient,
   directory: string,
   branch: Branch,
-  options: { deferUnmergedDialog?: boolean } = {},
+  options: {
+    deferUnmergedDialog?: boolean;
+    /** 批量删除时抑制单条撤销通知，由调用方展示统一汇总与整批撤销 */
+    suppressNotify?: boolean;
+    /** 删除成功回调（批量删除收集还原所需结果） */
+    onDeleted?: (res: DeleteBranchResult, branch: Branch) => void;
+  } = {},
 ): Promise<boolean> {
   console.debug(JSON.stringify({ prefix: '[context-menu]', event: 'branch_delete_start', branch: branch.name }));
   try {
     // 对齐 IDEA：无确认直接删除，仅服务端返回 NOT_MERGED 时才弹强制删除对话框
     const res = await service.deleteBranch(directory, branch.name);
-    await onBranchDeleted(res, branch, service, directory);
+    if (options.suppressNotify) {
+      // 批量场景：不弹单条通知；只清理选中态（还原与汇总由调用方统一处理）
+      if (getState().selectedBranch?.name === branch.name) {
+        setState(s => { s.selectedBranch = null; });
+      }
+    } else {
+      await onBranchDeleted(res, branch, service, directory);
+    }
+    options.onDeleted?.(res, branch);
     return true;
   } catch (e) {
     const { code, message } = parseDeleteBranchError(e);
@@ -297,6 +312,12 @@ async function runGitAction(options: {
   handleError?: (message: string) => boolean | Promise<boolean>;
 }): Promise<void> {
   const { service, directory, action, run, successMessage } = options;
+  if (isOperationActive() || getState().fetching) {
+    void host.toast({ kind: 'info', message: t('op.inProgressBusy') }).catch(() => {});
+    return;
+  }
+  const label = t(OPERATION_LABEL_KEY[action] ?? 'op.failed');
+  const endOperation = beginOperation(t('op.inProgress', { action: label }));
   console.debug(JSON.stringify({ prefix: '[context-menu]', event: `${action}_start` }));
   try {
     await run();
@@ -323,8 +344,29 @@ async function runGitAction(options: {
     // 已知类型只展示归类文案；原始错误保留在复制内容中，避免直接甩给用户
     const payload = formatOperationError(message, 'op.failed');
     void host.toast({ kind: 'error', ...payload, dismiss: true }).catch(() => {});
+  } finally {
+    endOperation();
   }
 }
+
+/** 动作名 → 进行中文案 key（复用既有动作文案） */
+const OPERATION_LABEL_KEY: Record<string, string> = {
+  'checkout': 'branch.checkout',
+  'smart-checkout': 'op.smartCheckout',
+  'merge': 'branch.merge',
+  'rebase': 'branch.rebase',
+  'push': 'branch.push',
+  'pull': 'branch.pull',
+  'update': 'branch.update',
+  'pull-into-current': 'branch.pull',
+  'cherry-pick': 'commit.cherryPick',
+  'revert': 'commit.revert',
+  'push-up-to': 'commit.pushUpTo',
+  'uncommit': 'commit.uncommit',
+  'drop': 'commit.dropCommit',
+  'reword': 'commit.reword',
+  'reset': 'dialog.reset',
+};
 
 /**
  * 弹出智能签出确认框；确认后携带未提交改动切换分支
@@ -543,9 +585,22 @@ export function showContextMenu(
       disabled: deleteTargets.kind === 'current' || deleteTargets.kind === 'remote',
       action: async () => {
         if (deleteTargets.kind !== 'ok') return;
-        await deleteBranches(service, host, directory, deleteTargets.targets);
-        // 删除后清空多选集合，避免下次操作仍指向已删除分支
-        setState(s => { s.selectedBranches = new Set<string>(); });
+        const runDelete = async (): Promise<void> => {
+          await deleteBranches(service, host, directory, deleteTargets.targets);
+          // 删除后清空多选集合，避免下次操作仍指向已删除分支
+          setState(s => { s.selectedBranches = new Set<string>(); });
+        };
+        if (deleteTargets.targets.length > 1) {
+          showConfirmDialog(
+            t('branch.batchDeleteConfirm', { n: deleteTargets.targets.length }),
+            runDelete,
+            true,
+            undefined,
+            { confirmLabel: t('branch.delete') },
+          );
+          return;
+        }
+        await runDelete();
       },
     },
   );
@@ -904,7 +959,12 @@ async function runBranchUpdate(
   branches: string[],
 ): Promise<void> {
   if (getState().updatingBranches) return;
+  if (isOperationActive() || getState().fetching) {
+    void host.toast({ kind: 'info', message: t('op.inProgressBusy') }).catch(() => {});
+    return;
+  }
   setState((s) => { s.updatingBranches = true; });
+  const endOperation = beginOperation(t('op.inProgress', { action: t('branch.update') }));
   console.debug(JSON.stringify({ prefix: '[context-menu]', event: 'branch_update_start', branches }));
   try {
     const report = await service.updateBranches(directory, branches, 'auto');
@@ -918,6 +978,7 @@ async function runBranchUpdate(
     void host.toast({ kind: 'error', ...payload, dismiss: true }).catch(() => {});
   } finally {
     setState((s) => { s.updatingBranches = false; });
+    endOperation();
   }
 }
 
@@ -937,7 +998,12 @@ async function runPullIntoCurrent(
   mode: ResolvedUpdateMethod,
 ): Promise<void> {
   if (getState().updatingBranches) return;
+  if (isOperationActive() || getState().fetching) {
+    void host.toast({ kind: 'info', message: t('op.inProgressBusy') }).catch(() => {});
+    return;
+  }
   setState((s) => { s.updatingBranches = true; });
+  const endOperation = beginOperation(t('op.inProgress', { action: t('branch.pull') }));
   console.debug(JSON.stringify({ prefix: '[context-menu]', event: 'pull_into_current_start', remote, branch, mode }));
   try {
     const report = await service.pullIntoCurrent(directory, remote, branch, mode);
@@ -951,6 +1017,7 @@ async function runPullIntoCurrent(
     void host.toast({ kind: 'error', ...payload, dismiss: true }).catch(() => {});
   } finally {
     setState((s) => { s.updatingBranches = false; });
+    endOperation();
   }
 }
 

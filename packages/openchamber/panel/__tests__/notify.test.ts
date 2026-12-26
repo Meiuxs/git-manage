@@ -3,7 +3,7 @@
  * 覆盖渲染与动作链接、成功/失败交互、10 秒过期与悬停暂停、同刻单条、幂等关闭
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { showBranchDeletedNotify } from '../components/notify';
+import { showBranchDeletedNotify, showCommitNotify } from '../components/notify';
 import { host } from '../host';
 import { setLocale } from '../i18n';
 import {
@@ -33,7 +33,7 @@ function getCard(): HTMLElement {
  * @returns 链接元素，找不到返回 undefined
  */
 function findLink(label: string): HTMLElement | undefined {
-  return Array.from(document.querySelectorAll(`#${NOTIFY_ID} a`))
+  return Array.from(document.querySelectorAll(`#${NOTIFY_ID} button`))
     .find(el => el.textContent === label) as HTMLElement | undefined;
 }
 
@@ -98,7 +98,7 @@ describe('notify', () => {
 
       const card = getCard();
       expect(card.textContent).toContain('已删除的分支: dev');
-      expect(card.querySelectorAll('a')).toHaveLength(0);
+      expect(card.querySelectorAll('button')).toHaveLength(0);
     });
   });
 
@@ -129,7 +129,8 @@ describe('notify', () => {
       const request = vi.mocked(host.toast).mock.calls[0][0];
       expect(request.kind).toBe('error');
       expect(String(request.message)).toContain('还原分支失败');
-      expect(String(request.message)).toContain('还原服务不可用');
+      expect(String(request.message)).not.toContain('还原服务不可用');
+      expect(String((request.copy as { text: string }).text)).toContain('还原服务不可用');
       // 失败不 expire（对齐 IDEA）：卡片保留
       expect(document.getElementById(NOTIFY_ID)).toBeTruthy();
 
@@ -169,14 +170,29 @@ describe('notify', () => {
   });
 
   describe('自动过期与悬停暂停', () => {
-    it('10 秒无操作应自动过期关闭', () => {
+    it('15 秒无操作应自动过期关闭', () => {
       showBranchDeletedNotify({ branchName: 'dev' });
       expect(document.getElementById(NOTIFY_ID)).toBeTruthy();
 
-      vi.advanceTimersByTime(9999);
+      vi.advanceTimersByTime(14999);
       expect(document.getElementById(NOTIFY_ID)).toBeTruthy();
 
       vi.advanceTimersByTime(1);
+      expect(document.getElementById(NOTIFY_ID)).toBeNull();
+    });
+
+    it('键盘焦点进入动作按钮时暂停计时，离开后恢复', () => {
+      showBranchDeletedNotify({ branchName: 'dev', onRestore: vi.fn(async () => {}) });
+      const action = findLink('还原')!;
+      expect(action.tagName).toBe('BUTTON');
+
+      vi.advanceTimersByTime(5000);
+      action.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+      vi.advanceTimersByTime(20000);
+      expect(document.getElementById(NOTIFY_ID)).toBeTruthy();
+
+      action.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: document.body }));
+      vi.advanceTimersByTime(10000);
       expect(document.getElementById(NOTIFY_ID)).toBeNull();
     });
 
@@ -211,7 +227,7 @@ describe('notify', () => {
       showBranchDeletedNotify({ branchName: 'dev' });
       const card = getCard();
 
-      vi.advanceTimersByTime(10000); // 过期关闭
+      vi.advanceTimersByTime(15000); // 过期关闭
       expect(document.getElementById(NOTIFY_ID)).toBeNull();
 
       expect(() => {
@@ -228,7 +244,7 @@ describe('notify', () => {
       const debugSpy = vi.mocked(console.debug);
 
       showBranchDeletedNotify({ branchName: 'dev', onRestore: vi.fn(async () => {}) });
-      vi.advanceTimersByTime(10000);
+      vi.advanceTimersByTime(15000);
 
       const payloads = debugSpy.mock.calls
         .map(c => String(c[0]))
@@ -257,4 +273,22 @@ describe('notify', () => {
       expect(String(payload!.error)).toContain('还原失败');
     });
   });
+
+  describe('提交成功通知', () => {
+    it('应展示提交成功正文与撤销提交按钮，点击后调用撤销回调并关闭', async () => {
+      const onUndo = vi.fn(async () => {});
+      showCommitNotify({ hash: 'abc1234', onUndo });
+      const card = document.getElementById('git-commit-notify');
+      expect(card).toBeTruthy();
+      expect(card!.textContent).toContain('abc1234');
+      const button = card!.querySelector('button');
+      expect(button?.textContent).toBe('撤销提交');
+
+      button!.click();
+      await flush();
+      expect(onUndo).toHaveBeenCalledTimes(1);
+      expect(document.getElementById('git-commit-notify')).toBeNull();
+    });
+  });
+
 });

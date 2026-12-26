@@ -51,6 +51,7 @@ function createService() {
     stageAll: vi.fn(),
     unstageAll: vi.fn(),
     createCommit: vi.fn().mockResolvedValue({ hash: 'abcdef1234567890' }),
+    undoCommit: vi.fn().mockResolvedValue(undefined),
     push: vi.fn().mockResolvedValue(undefined),
   };
 }
@@ -64,6 +65,7 @@ function createOptions(service: ReturnType<typeof createService>) {
     alert: vi.fn(),
     toast: vi.fn(),
     onCommitted: vi.fn().mockResolvedValue(undefined),
+    onViewHistory: vi.fn(),
   };
 }
 
@@ -395,17 +397,21 @@ describe('createWorkspaceView', () => {
     expect(options.confirm).toHaveBeenCalled();
   });
 
-  it('没有远程仓库时不弹 upstream 确认并提示', async () => {
+  it('没有远程仓库时禁用「提交并推送」并说明原因，普通提交仍可用', async () => {
     const service = createService();
     service.getWorkspaceStatus.mockResolvedValue({ ...baseStatus, remotes: [], upstream: null });
     const { view, options } = setup(service);
     await view.refreshNow();
 
     fillSubject('标题');
-    (document.querySelector('[data-action="commit-push"]') as HTMLElement).click();
+    const pushButton = document.querySelector('[data-action="commit-push"]') as HTMLButtonElement;
+    expect(pushButton.disabled).toBe(true);
+    expect(pushButton.title).toBe('未配置远程仓库');
+    expect(document.querySelector('.gm-commit-hint')?.textContent).toContain('未配置远程仓库');
+    (document.querySelector('[data-action="commit"]') as HTMLElement).click();
 
     await vi.waitFor(() => {
-      expect(options.alert).toHaveBeenCalled();
+      expect(options.onCommitted).toHaveBeenCalled();
     });
     expect(service.push).not.toHaveBeenCalled();
   });
@@ -493,18 +499,16 @@ describe('createWorkspaceView', () => {
     });
   });
 
-  it('分离 HEAD 时不推送并给出提示', async () => {
+  it('分离 HEAD 时禁用「提交并推送」并说明原因', async () => {
     const service = createService();
     service.getWorkspaceStatus.mockResolvedValue({ ...baseStatus, currentBranch: 'HEAD', upstream: null });
-    const { view, options } = setup(service);
+    const { view } = setup(service);
     await view.refreshNow();
 
     fillSubject('标题');
-    (document.querySelector('[data-action="commit-push"]') as HTMLElement).click();
-
-    await vi.waitFor(() => {
-      expect(options.alert).toHaveBeenCalled();
-    });
+    const pushButton = document.querySelector('[data-action="commit-push"]') as HTMLButtonElement;
+    expect(pushButton.disabled).toBe(true);
+    expect(pushButton.title).toBe('当前处于分离 HEAD：推送前请先切换到分支或新建分支');
     expect(service.push).not.toHaveBeenCalled();
   });
 
@@ -725,4 +729,54 @@ describe('createWorkspaceView', () => {
     });
     expect(service.stageAll).toHaveBeenCalledWith('/repo');
   });
+
+  it('工作区工具栏刷新按钮应重新拉取状态并禁用防重复', async () => {
+    const service = createService();
+    const { view } = setup(service);
+    await view.refreshNow();
+    const before = service.getWorkspaceStatus.mock.calls.length;
+    const btn = document.querySelector('[data-action="workspace-refresh"]') as HTMLButtonElement;
+    expect(btn).toBeTruthy();
+    expect(btn.title).toBe('刷新');
+    btn.click();
+    await vi.waitFor(() => {
+      expect(service.getWorkspaceStatus.mock.calls.length).toBe(before + 1);
+    });
+  });
+
+  it('工作区干净态应展示下一步入口并可切回所有提交', async () => {
+    const service = createService();
+    service.getWorkspaceStatus.mockResolvedValue({ ...baseStatus, staged: [], unstaged: [], conflicted: [] });
+    const { view, options } = setup(service);
+    await view.refreshNow();
+
+    const clean = document.querySelector('.gm-workspace-clean') as HTMLElement;
+    expect(clean.hidden).toBe(false);
+    expect(clean.textContent).toContain('没有需要提交的更改');
+    const viewHistory = clean.querySelector('[data-action="view-history"]') as HTMLElement;
+    expect(viewHistory).toBeTruthy();
+    viewHistory.click();
+    expect(options.onViewHistory).toHaveBeenCalledTimes(1);
+  });
+
+  it('提交成功通知卡片应支持撤销提交', async () => {
+    const service = createService();
+    const { view, options } = setup(service);
+    await view.refreshNow();
+    fillSubject('标题');
+    (document.querySelector('[data-action="commit"]') as HTMLElement).click();
+
+    await vi.waitFor(() => {
+      expect(document.getElementById('git-commit-notify')).toBeTruthy();
+    });
+    const card = document.getElementById('git-commit-notify')!;
+    expect(card.textContent).toContain('已提交');
+    (card.querySelector('button') as HTMLElement).click();
+    await vi.waitFor(() => {
+      expect(service.undoCommit).toHaveBeenCalledWith('/repo', 'abcdef1234567890');
+      expect(options.onCommitted.mock.calls.length).toBeGreaterThanOrEqual(2);
+    });
+    expect(document.getElementById('git-commit-notify')).toBeNull();
+  });
+
 });

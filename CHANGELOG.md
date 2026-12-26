@@ -6,6 +6,8 @@
 
 ### 新增
 
+- 体验升级：统一对话框语义/焦点陷阱/Esc/输入校验；分支树键盘导航与 ARIA Tree；筛选条件 chip、无匹配空态与清除入口；提交多选操作条；行内 `⋯` 菜单按钮与差异头部快捷操作；工作区显式刷新、干净态下一步入口；全局操作状态提示与 `aria-live` 文案
+
 - 分支更新（Update Branch）：单分支与多选批量更新，按 `branch.<name>.rebase` → `pull.rebase` → merge 自动解析模式，支持远程分支、其它 worktree 与未检出分支 fast-forward
 - Pull into Current：远程分支右键可显式选择 merge / rebase 拉入当前分支，并接入冲突对话框
 - 冲突处理对话框：rebase / merge / cherry-pick 冲突可查看冲突文件并继续、跳过或中止
@@ -18,6 +20,10 @@
 - 性能优化：工作区轮询在页面隐藏/窗口失焦时暂停、无变化指数退避（3s→30s）并复用首屏探测结果；`getWorkspaceStatus` 合并为 `status --porcelain=v2 --branch -z -uall`（干净仓库 3 次 spawn，超过 300 个改动文件跳过 numstat 并由面板打开差异时按需回填）；`findMyBranches` 单次 `git log --all` 图扫描 + 紧凑位掩码 + 结果缓存，超大历史显式报错；`updateBranches` 只读阶段批量化为一次 for-each-ref + 一次 config --get-regexp + fetch 后一次 for-each-ref；`getBranches` 合并为 4 次 spawn 并缓存 ahead/behind；提交详情复用 `diffs` 去掉重复请求；VS Code 提交列表首屏分页 100 条并支持「加载更多」；`getStagedFileDiff` 支持 oldPath 提示跳过全量 status；控制台空闲轮询退避；`/git-check-repos` 增加并发池；写路由排队超时返回 409 避免延迟生效；鉴权摘要预计算
 
 ### 修复
+
+- 无法推送时预先禁用「提交并推送」并说明原因，提交失败按常见原因给出可执行文案，原始 git 输出仅放入可复制详情
+- 分支删除/提交成功通知改用可聚焦按钮并在焦点进入时暂停过期（15s），批量删除支持确认与整批撤销
+- 工作区轮询退避上限收紧到 10s；进度条动画遵守 `prefers-reduced-motion`
 
 - 服务写路由按规范化仓库目录串行互斥，避免并发写 ref/index 竞争
 - 未跟踪文件差异拒绝展开符号链接并校验读取字节数，读取后复核防止 TOCTOU

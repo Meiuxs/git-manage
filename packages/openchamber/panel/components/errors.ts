@@ -85,10 +85,41 @@ export function formatOperationError(message: string, fallbackKey: string): Oper
       copy: { text: message },
     };
   }
+  // 兜底只展示可读文案，原始 git/SSH 输出放入 copy，避免把整段 stderr 直接甩给用户
   return {
-    message: `${t(fallbackKey)}: ${message}`,
-    copy: true,
+    message: t(fallbackKey),
+    copy: { text: message },
   };
+}
+
+/**
+ * 归类提交失败原因，返回「原因 + 下一步」文案
+ * @param message git 原始错误
+ * @returns 面向用户的提交失败说明
+ */
+export function classifyCommitError(message: string): string {
+  const text = message.toLowerCase();
+  if (
+    text.includes('nothing to commit')
+    || text.includes('no changes added to commit')
+    || text.includes('nothing added to commit')
+  ) {
+    return t('workspace.commitNothing');
+  }
+  if (
+    text.includes('please tell me who you are')
+    || text.includes('unable to auto-detect email address')
+    || text.includes('user.email')
+    || text.includes('author identity unknown')
+  ) {
+    return t('workspace.commitIdentity');
+  }
+  if (text.includes('index.lock') || (text.includes('unable to create') && text.includes('.lock'))) {
+    return t('workspace.commitLocked');
+  }
+  const reasonKey = classifyGitError(message);
+  if (reasonKey) return t(reasonKey);
+  return t('workspace.hookFailed');
 }
 
 /**

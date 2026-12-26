@@ -24,13 +24,13 @@ const KEYS = [
 
 /** 简体中文 tooltip */
 const TITLES_ZH = [
-  '隐藏 Git 分支', '新建分支', '更新所选', '删除分支', '与当前分支比较', '只显示我的分支', '获取远程更新',
+  '隐藏 Git 分支', '新建分支', '刷新', '删除分支', '与当前分支比较', '只显示我的分支', '获取远程更新',
   '收藏', '在 Git 日志中定位', '设置', '展开全部', '折叠全部',
 ];
 
 /** 英文 tooltip */
 const TITLES_EN = [
-  'Hide Git Branches', 'New Branch', 'Update Selected', 'Delete Branch', 'Compare with Current', 'Show My Branches', 'Fetch',
+  'Hide Git Branches', 'New Branch', 'Refresh', 'Delete Branch', 'Compare with Current', 'Show My Branches', 'Fetch',
   'Favorite', 'Select in Git Log', 'Settings', 'Expand All', 'Collapse All',
 ];
 
@@ -253,11 +253,11 @@ describe('sidebar', () => {
       );
     }
 
-    // refresh 按钮：渲染 IDEA AllIcons.Actions.CheckOut 字形（更新所选）
+    // refresh 按钮：渲染刷新字形（本地数据刷新）
     const updateSvg = btn('refresh').querySelector('svg');
     expect(updateSvg, 'refresh 按钮应包含 svg 元素').not.toBeNull();
     expect(svgSignature(updateSvg!.outerHTML)).toEqual(
-      svgSignature(getIcon('updateSelected').value)
+      svgSignature(getIcon('refresh').value)
     );
     // 图标颜色继承当前文本色，跟随宿主主题
     expect(updateSvg!.outerHTML).toContain('currentColor');
@@ -410,18 +410,19 @@ describe('sidebar', () => {
     }
   });
 
-  it('没有远程分支时更新与获取按钮应该禁用', () => {
+  it('没有远程分支时仅获取按钮禁用，本地刷新保持可用', () => {
     setState(s => {
       s.branches = [{ name: 'main', isCurrent: true, isRemote: false }];
       s.selectedBranch = null;
     });
     createBar();
 
-    for (const key of ['refresh', 'fetch']) {
-      const btn = container.querySelector(`[data-sidebar="${key}"]`) as HTMLElement;
-      expect(btn.dataset.disabled, `${key} 应禁用`).toBe('true');
-      expect(btn.title).toBe('未配置远程仓库');
-    }
+    const refresh = container.querySelector('[data-sidebar="refresh"]') as HTMLElement;
+    expect(refresh.dataset.disabled).toBe('false');
+    expect(refresh.title).toBe('刷新');
+    const fetch = container.querySelector('[data-sidebar="fetch"]') as HTMLElement;
+    expect(fetch.dataset.disabled).toBe('true');
+    expect(fetch.title).toBe('未配置远程仓库');
   });
 
   it('禁用按钮点击不应该触发 handler', () => {

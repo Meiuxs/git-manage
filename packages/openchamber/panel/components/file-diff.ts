@@ -25,6 +25,8 @@ import { createFileDiffRow } from './file-row';
 import { renderFileTree } from './file-tree';
 import { getStatusClass, getStatusLabel } from './file-status';
 import { bindResizer, type ResizerHandle } from './resizer';
+import { host } from '../host';
+import { showTextDialog } from './file-dialogs';
 
 /** 变更文件列表默认占差异区的比例 */
 const DEFAULT_LIST_RATIO = 0.34;
@@ -130,6 +132,46 @@ export function createFileDiffPanel(
     });
   };
 
+  /** 复制文件路径（历史视图预览头部入口） */
+  const copyFilePath = async (path: string): Promise<void> => {
+    try {
+      await host.writeClipboard(path);
+    } catch {
+      try {
+        await navigator.clipboard.writeText(path);
+      } catch {
+        void host.toast({ kind: 'error', message: t('workspace.copyFailed') }).catch(() => {});
+        return;
+      }
+    }
+    void host.toast({ kind: 'success', message: t('commit.copied') }).catch(() => {});
+  };
+
+  /** 编辑源文件（历史视图预览头部入口；非会话项目禁用） */
+  const editFilePath = async (path: string): Promise<void> => {
+    if (!allowHostFiles) {
+      void host.toast({ kind: 'info', message: t('project.editSourceSessionOnly') }).catch(() => {});
+      return;
+    }
+    try {
+      const file = await host.readFile(path);
+      showTextDialog({
+        title: t('file.editSource'),
+        subtitle: path,
+        path,
+        content: file.content,
+        onSave: async (next) => { await host.writeFile(path, next); },
+      });
+    } catch (error) {
+      void host.toast({
+        kind: 'error',
+        message: t('file.editFailed'),
+        copy: { text: error instanceof Error ? error.message : String(error) },
+        dismiss: true,
+      }).catch(() => {});
+    }
+  };
+
   const renderPreview = (diff: FileDiff | null) => {
     if (!previewContainer) return;
     previewContainer.innerHTML = '';
@@ -175,6 +217,10 @@ export function createFileDiffPanel(
           <span class="gm-file-diff-deletions">-${diff.deletions}</span>
         </span>
         <span class="gm-file-diff-preview-actions">
+          <button type="button" class="gm-file-diff-iconbtn" data-action="copy-path"
+            title="${t('workspace.copyPath')}" aria-label="${t('workspace.copyPath')}">${getIcon('copy')}</button>
+          <button type="button" class="gm-file-diff-iconbtn" data-action="edit-source"
+            title="${t('file.editSource')}" aria-label="${t('file.editSource')}">${getIcon('editSource')}</button>
           ${layoutToggle.element}
           <button type="button" class="gm-file-diff-wrap" data-action="wrap"
             aria-pressed="${wrapLines ? 'true' : 'false'}" title="${t('file.wrapLines')}">
@@ -188,6 +234,14 @@ export function createFileDiffPanel(
     title.querySelector('[data-action="expand"]')?.addEventListener('click', (event) => {
       event.stopPropagation();
       openWindow();
+    });
+    title.querySelector('[data-action="copy-path"]')?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      void copyFilePath(diff.path);
+    });
+    title.querySelector('[data-action="edit-source"]')?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      void editFilePath(diff.path);
     });
     title.querySelector('[data-action="wrap"]')?.addEventListener('click', (event) => {
       event.stopPropagation();

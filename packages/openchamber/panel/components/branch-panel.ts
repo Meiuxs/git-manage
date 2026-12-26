@@ -80,6 +80,17 @@ export function createBranchPanel(
     return item.getAttribute('data-group');
   };
 
+  /** 清空分支搜索框并刷新列表（空态「清除搜索」按钮复用） */
+  const clearBranchFilter = (): void => {
+    setState(s => { s.branchFilter = ''; });
+    const input = container.querySelector<HTMLInputElement>('.gm-branch-search input');
+    if (input) {
+      input.value = '';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    renderList();
+  };
+
   const render = () => {
     if (disposed) return;
     container.innerHTML = '';
@@ -110,75 +121,111 @@ export function createBranchPanel(
       <div data-worktrees-host></div>
     `;
     groupsHost = html`
-      <div data-branch-groups></div>
+      <div data-branch-groups role="tree" aria-label="${t('branch.groupLocal')} / ${t('branch.groupRemote')}"></div>
     `;
     listContainer.append(worktreesHost, groupsHost);
     worktreesGroup = createWorktreesGroup(worktreesHost, service, directory, host, onOpenWorktree);
 
+    /** 打开分支右键菜单（供鼠标右键、行内 ⋯ 按钮与键盘菜单键共用） */
+    const openBranchMenu = (branch: Branch, x: number, y: number): void => {
+      const synthetic = { clientX: x, clientY: y, preventDefault: () => {} } as MouseEvent;
+      showContextMenu(synthetic, branch, service, directory);
+    };
+
+    /** 激活分支（点击与键盘 Enter/Space 共用） */
+    const activateBranch = (branch: Branch, multi: boolean): void => {
+      // 对齐 IDEA 分支树多选：Cmd/Ctrl 点击累加选中，普通点击单选
+      console.debug(JSON.stringify({
+        prefix: '[branch-panel]',
+        event: 'branch_click',
+        branchName: branch.name,
+        multi,
+      }));
+
+      if (multi) {
+        // 多选：只维护选中集合，不切换提交列表（交由比较图标使用）
+        setState(s => {
+          const next = new Set(s.selectedBranches);
+          if (next.has(branch.name)) next.delete(branch.name);
+          else next.add(branch.name);
+          s.selectedBranches = next;
+          // 仅剩一个选中项时仍作为主选中分支，多于一个时主选中置空
+          const names = [...next];
+          s.selectedBranch = names.length === 1
+            ? s.branches.find(b => b.name === names[0]) ?? branch
+            : null;
+        });
+        renderList();
+        return;
+      }
+
+      // 先触发选择回调，再更新选中态（避免订阅回调异常阻断加载）
+      try {
+        console.debug(JSON.stringify({ prefix: '[branch-panel]', event: 'before_on_branch_select', branchName: branch.name }));
+        onBranchSelect(branch);
+        console.debug(JSON.stringify({ prefix: '[branch-panel]', event: 'after_on_branch_select', branchName: branch.name }));
+      } catch (err) {
+        console.error(JSON.stringify({ prefix: '[branch-panel]', event: 'on_branch_select_error', error: String(err) }));
+      }
+      setState(s => {
+        // 存最新数组里的对象（避免存快照后刷新导致字段过期）；找不到时退回点击时的对象
+        s.selectedBranch = s.branches.find(b => b.name === branch.name) ?? branch;
+        // 普通点击清空多选集合，与 IDEA 单选语义一致
+        s.selectedBranches = new Set<string>();
+      });
+      renderList();
+    };
+
+    /** 切换分组/文件夹折叠状态 */
+    const toggleGroup = (groupKey: string): void => {
+      console.debug(JSON.stringify({
+        prefix: '[branch-panel]',
+        event: 'group_click',
+        groupName: groupKey,
+      }));
+      if (expandedGroups.has(groupKey)) expandedGroups.delete(groupKey);
+      else expandedGroups.add(groupKey);
+      renderList();
+    };
+
     listContainer.addEventListener('click', (e) => {
       // Worktrees 分组自己处理点击（折叠/右键），不能落入下方的空白清除逻辑
       if ((e.target as HTMLElement).closest('[data-worktrees]')) return;
+
+      // 搜索空态里的「清除搜索」按钮
+      if ((e.target as HTMLElement).closest('[data-action="clear-branch-filter"]')) {
+        e.stopPropagation();
+        clearBranchFilter();
+        return;
+      }
+
+      // 行内 ⋯ 菜单按钮：打开该分支的右键菜单，不触发选中/过滤
+      const menuBtn = (e.target as HTMLElement).closest<HTMLElement>('[data-action="branch-menu"]');
+      if (menuBtn) {
+        e.stopPropagation();
+        const owner = menuBtn.closest<HTMLElement>('[data-branch]');
+        const branchName = owner?.getAttribute('data-branch');
+        const branch = branchName
+          ? getState().branches.find(b => b.name === branchName) ?? null
+          : null;
+        if (branch) {
+          const rect = menuBtn.getBoundingClientRect();
+          openBranchMenu(branch, rect.left, rect.bottom || rect.top);
+        }
+        return;
+      }
+
       // 先处理分支选择（分支项可能嵌套在分组结构内，需优先匹配）
       const branch = findBranchFromEvent(e);
       if (branch) {
-        // 对齐 IDEA 分支树多选：Cmd/Ctrl 点击累加选中，普通点击单选
-        const multi = e.metaKey || e.ctrlKey;
-        console.debug(JSON.stringify({
-          prefix: '[branch-panel]',
-          event: 'branch_click',
-          branchName: branch.name,
-          multi,
-        }));
-
-        if (multi) {
-          // 多选：只维护选中集合，不切换提交列表（交由比较图标使用）
-          setState(s => {
-            const next = new Set(s.selectedBranches);
-            if (next.has(branch.name)) next.delete(branch.name);
-            else next.add(branch.name);
-            s.selectedBranches = next;
-            // 仅剩一个选中项时仍作为主选中分支，多于一个时主选中置空
-            const names = [...next];
-            s.selectedBranch = names.length === 1
-              ? s.branches.find(b => b.name === names[0]) ?? branch
-              : null;
-          });
-          renderList();
-          return;
-        }
-
-        // 先触发选择回调，再更新选中态（避免订阅回调异常阻断加载）
-        try {
-          console.debug(JSON.stringify({ prefix: '[branch-panel]', event: 'before_on_branch_select', branchName: branch.name }));
-          onBranchSelect(branch);
-          console.debug(JSON.stringify({ prefix: '[branch-panel]', event: 'after_on_branch_select', branchName: branch.name }));
-        } catch (err) {
-          console.error(JSON.stringify({ prefix: '[branch-panel]', event: 'on_branch_select_error', error: String(err) }));
-        }
-        setState(s => {
-          // 存最新数组里的对象（避免存快照后刷新导致字段过期）；找不到时退回点击时的对象
-          s.selectedBranch = s.branches.find(b => b.name === branch.name) ?? branch;
-          // 普通点击清空多选集合，与 IDEA 单选语义一致
-          s.selectedBranches = new Set<string>();
-        });
-        renderList();
+        activateBranch(branch, e.metaKey || e.ctrlKey);
         return;
       }
 
       // 再处理分组折叠/展开
       const groupEl = findGroupFromEvent(e);
       if (groupEl) {
-        console.debug(JSON.stringify({
-          prefix: '[branch-panel]',
-          event: 'group_click',
-          groupName: groupEl,
-        }));
-        if (expandedGroups.has(groupEl)) {
-          expandedGroups.delete(groupEl);
-        } else {
-          expandedGroups.add(groupEl);
-        }
-        renderList();
+        toggleGroup(groupEl);
         // 分组点击不落入下方的空白清除逻辑
         return;
       }
@@ -191,6 +238,65 @@ export function createBranchPanel(
         onSelectionCleared();
       } else {
         console.debug(JSON.stringify({ prefix: '[branch-panel]', event: 'blank_clear_noop' }));
+      }
+    });
+
+    /**
+     * 键盘导航（WAI-ARIA Tree 简化实现）：
+     * ↑/↓/Home/End 移动、←/→ 折叠展开、Enter/Space 激活、Shift+F10/ContextMenu 打开菜单
+     */
+    const focusables = (): HTMLElement[] => Array.from(
+      groupsHost?.querySelectorAll<HTMLElement>('[data-branch], [data-group]') ?? [],
+    );
+    const focusRow = (el: HTMLElement | null): void => {
+      if (!el) return;
+      for (const item of focusables()) item.setAttribute('tabindex', item === el ? '0' : '-1');
+      el.focus({ preventScroll: false });
+    };
+    listContainer.addEventListener('keydown', (e) => {
+      if ((e.target as HTMLElement).closest('[data-worktrees]')) return;
+      const target = (e.target as HTMLElement).closest<HTMLElement>('[data-branch], [data-group]');
+      if (!target) return;
+      const key = e.key;
+      const rows = focusables();
+      const index = rows.indexOf(target);
+      if (key === 'ArrowDown' || key === 'ArrowUp' || key === 'Home' || key === 'End') {
+        if (rows.length === 0) return;
+        e.preventDefault();
+        let next = index;
+        if (key === 'Home') next = 0;
+        else if (key === 'End') next = rows.length - 1;
+        else if (key === 'ArrowDown') next = index < 0 ? 0 : Math.min(rows.length - 1, index + 1);
+        else next = index <= 0 ? 0 : index - 1;
+        focusRow(rows[next] ?? null);
+        return;
+      }
+      const groupKey = target.getAttribute('data-group');
+      if (groupKey) {
+        const expanded = expandedGroups.has(groupKey);
+        if (key === 'Enter' || key === ' ') {
+          e.preventDefault();
+          toggleGroup(groupKey);
+        } else if (key === 'ArrowRight' && !expanded) {
+          e.preventDefault();
+          toggleGroup(groupKey);
+        } else if (key === 'ArrowLeft' && expanded) {
+          e.preventDefault();
+          toggleGroup(groupKey);
+        }
+        return;
+      }
+      const branchName = target.getAttribute('data-branch');
+      if (!branchName) return;
+      const branch = getState().branches.find(b => b.name === branchName) ?? null;
+      if (!branch) return;
+      if (key === 'Enter' || key === ' ') {
+        e.preventDefault();
+        activateBranch(branch, e.metaKey || e.ctrlKey);
+      } else if (key === 'ContextMenu' || (e.shiftKey && key === 'F10')) {
+        e.preventDefault();
+        const rect = target.getBoundingClientRect();
+        openBranchMenu(branch, rect.left + 12, rect.bottom || rect.top);
       }
     });
 
@@ -220,6 +326,11 @@ export function createBranchPanel(
   const renderList = () => {
     if (disposed || !groupsHost) return;
     const state = getState();
+    // 记住当前焦点所在行：重绘后恢复焦点，避免键盘操作时焦点掉回 body
+    const activeEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const hadFocusInGroups = Boolean(activeEl && groupsHost.contains(activeEl));
+    const focusedBranchName = hadFocusInGroups ? activeEl?.getAttribute('data-branch') ?? null : null;
+    const focusedGroupKey = hadFocusInGroups ? activeEl?.getAttribute('data-group') ?? null : null;
     groupsHost.innerHTML = '';
 
     const filteredBranches = state.branches.filter(branch => {
@@ -257,6 +368,37 @@ export function createBranchPanel(
     // 远程分支
     if (remote.length > 0) {
       groupsHost.appendChild(createRemoteSection(remote));
+    }
+
+    // 搜索/过滤无结果：给出明确空态与清除入口（而不是一片空白）
+    if (filteredBranches.length === 0 && state.branches.length > 0) {
+      groupsHost.appendChild(html`
+        <div class="gm-branch-empty" role="status">
+          <span class="gm-branch-empty-text">${t('search.noMatch')}</span>
+          <button type="button" class="gm-branch-empty-clear" data-action="clear-branch-filter">${t('filter.clear')}</button>
+        </div>
+      `);
+    }
+
+    // 恢复焦点或设置唯一 Tab 停靠点（roving tabindex）
+    const allRows = Array.from(groupsHost.querySelectorAll<HTMLElement>('[data-branch], [data-group]'));
+    let focusTarget: HTMLElement | null = null;
+    if (focusedBranchName) {
+      focusTarget = allRows.find(el => el.getAttribute('data-branch') === focusedBranchName) ?? null;
+    } else if (focusedGroupKey) {
+      focusTarget = allRows.find(el => el.getAttribute('data-group') === focusedGroupKey) ?? null;
+    }
+    if (!focusTarget) {
+      focusTarget = allRows.find(el => el.classList.contains('gm-branch-item-selected'))
+        ?? allRows.find(el => el.classList.contains('gm-branch-item-current'))
+        ?? allRows[0]
+        ?? null;
+    }
+    for (const row of allRows) {
+      row.setAttribute('tabindex', row === focusTarget ? '0' : '-1');
+    }
+    if (hadFocusInGroups && focusTarget) {
+      focusTarget.focus({ preventScroll: true });
     }
 
     // 首次渲染后把当前分支滚入视野（只做一次，避免后续状态刷新抢走滚动位置）
@@ -383,7 +525,8 @@ export function createBranchPanel(
 
     const groupEl = html`
       <div class="gm-branch-group">
-        <div data-group="${title}" class="gm-branch-group-header" aria-expanded="${isExpanded ? 'true' : 'false'}">
+        <div data-group="${title}" class="gm-branch-group-header" role="treeitem" aria-level="1"
+          tabindex="-1" aria-expanded="${isExpanded ? 'true' : 'false'}">
           ${treeCaret(isExpanded)}${title}<span class="gm-branch-group-count">(${total})</span>
         </div>
       </div>
@@ -393,13 +536,14 @@ export function createBranchPanel(
       for (const [key, branches] of groups) {
         if (branches.length === 1 && key === branches[0].name) {
           // 单个分支
-          groupEl.appendChild(createBranchItem(branches[0]));
+          groupEl.appendChild(createBranchItem(branches[0], branches[0].name, 2));
         } else {
           // 文件夹分组
           const folderExpanded = expandedGroups.has(key);
           const folderEl = html`
             <div class="gm-branch-folder">
-              <div data-group="${key}" class="gm-branch-folder-header" aria-expanded="${folderExpanded ? 'true' : 'false'}">
+              <div data-group="${key}" class="gm-branch-folder-header" role="treeitem" aria-level="2"
+                tabindex="-1" aria-expanded="${folderExpanded ? 'true' : 'false'}">
                 ${treeCaret(folderExpanded)}<span class="gm-group-icon">${getIcon('folder')}</span>${key}
               </div>
             </div>
@@ -407,7 +551,7 @@ export function createBranchPanel(
 
           if (folderExpanded) {
             for (const branch of branches) {
-              const branchItem = createBranchItem(branch);
+              const branchItem = createBranchItem(branch, branch.name, 3);
               branchItem.style.paddingLeft = '64px';
               folderEl.appendChild(branchItem);
             }
@@ -451,7 +595,8 @@ export function createBranchPanel(
     const isExpanded = expandedGroups.has(title);
     const section = html`
       <div class="gm-branch-group">
-        <div data-group="${title}" class="gm-branch-group-header" aria-expanded="${isExpanded ? 'true' : 'false'}">
+        <div data-group="${title}" class="gm-branch-group-header" role="treeitem" aria-level="1"
+          tabindex="-1" aria-expanded="${isExpanded ? 'true' : 'false'}">
           ${treeCaret(isExpanded)}${title}<span class="gm-branch-group-count">(${branches.length})</span>
         </div>
       </div>
@@ -483,7 +628,8 @@ export function createBranchPanel(
     const isExpanded = expandedGroups.has(key);
     const group = html`
       <div class="gm-branch-group">
-        <div data-group="${key}" class="gm-branch-remote-header" aria-expanded="${isExpanded ? 'true' : 'false'}">
+        <div data-group="${key}" class="gm-branch-remote-header" role="treeitem" aria-level="2"
+          tabindex="-1" aria-expanded="${isExpanded ? 'true' : 'false'}">
           ${treeCaret(isExpanded)}<span class="gm-group-icon">${getIcon('remote')}</span>${remoteName}
         </div>
       </div>
@@ -497,7 +643,7 @@ export function createBranchPanel(
       if (items.length === 1 && folder === items[0]!.name) {
         // 远程根分支：origin/main → 显示 main
         const branch = items[0]!;
-        const item = createBranchItem(branch, relative(branch));
+        const item = createBranchItem(branch, relative(branch), 3);
         item.style.paddingLeft = '64px';
         group.appendChild(item);
         continue;
@@ -508,14 +654,15 @@ export function createBranchPanel(
       const folderExpanded = expandedGroups.has(folderKey);
       const folderEl = html`
         <div class="gm-branch-folder gm-branch-remote-folder">
-          <div data-group="${folderKey}" class="gm-branch-folder-header gm-branch-remote-folder-header" aria-expanded="${folderExpanded ? 'true' : 'false'}">
+          <div data-group="${folderKey}" class="gm-branch-folder-header gm-branch-remote-folder-header"
+            role="treeitem" aria-level="3" tabindex="-1" aria-expanded="${folderExpanded ? 'true' : 'false'}">
             ${treeCaret(folderExpanded)}<span class="gm-group-icon">${getIcon('folder')}</span>${folder}
           </div>
         </div>
       `;
       if (folderExpanded) {
         for (const branch of items) {
-          const item = createBranchItem(branch, relative(branch));
+          const item = createBranchItem(branch, relative(branch), 4);
           item.style.paddingLeft = '84px';
           folderEl.appendChild(item);
         }
@@ -531,7 +678,7 @@ export function createBranchPanel(
    * @param displayName 显示名（远程分支去掉 origin/ 前缀；默认完整分支名）
    * @returns 分支行元素
    */
-  function createBranchItem(branch: Branch, displayName: string = branch.name): HTMLElement {
+  function createBranchItem(branch: Branch, displayName: string = branch.name, level = 2): HTMLElement {
     const state = getState();
     const isFavorite = state.favorites.has(branch.name);
     // 选中态：点击的分支（多选集合优先，其次单选分支；区别于 HEAD 当前分支）
@@ -557,6 +704,11 @@ export function createBranchPanel(
         class="${itemClass}"
         data-branch="${branch.name}"
         title="${branch.name}"
+        role="treeitem"
+        aria-level="${level}"
+        aria-selected="${isSelected ? 'true' : 'false'}"
+        aria-current="${branch.isCurrent ? 'true' : 'false'}"
+        tabindex="-1"
       >
         <span class="${iconClass}">${getIcon(itemIcon)}</span>
         <span class="${nameClass}">${displayName}</span>
@@ -567,6 +719,8 @@ export function createBranchPanel(
         ${branch.hasUnpulled && branch.unpulledCount
           ? html`<span class="gm-branch-badge gm-branch-badge-behind"><span class="gm-branch-badge-count">${branch.unpulledCount}</span><span class="gm-branch-badge-arrow" aria-hidden="true">↓</span></span>`
           : ''}
+        <button type="button" class="gm-row-menu-btn" data-action="branch-menu"
+          title="${t('common.actions')}" aria-label="${t('common.actions')}" tabindex="-1">${getIcon('more')}</button>
       </div>
     `;
   }

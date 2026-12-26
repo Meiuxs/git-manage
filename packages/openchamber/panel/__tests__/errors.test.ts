@@ -121,8 +121,8 @@ describe('classifyCreateBranchError', () => {
       copy: { text: raw },
     });
     expect(formatOperationError('mystery', 'branch.loadFailed')).toEqual({
-      message: '加载分支失败: mystery',
-      copy: true,
+      message: '加载分支失败，请刷新面板后重试',
+      copy: { text: 'mystery' },
     });
   });
 });
@@ -182,7 +182,8 @@ describe('showOperationError', () => {
 
     expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
       kind: 'error',
-      message: expect.stringContaining('加载分支失败'),
+      message: '加载分支失败，请刷新面板后重试',
+      copy: { text: 'mystery' },
     }));
   });
 

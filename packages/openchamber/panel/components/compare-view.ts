@@ -26,6 +26,7 @@ import { showDropdownMenu } from './dropdown-menu';
 import { renderDiffLines, type DiffLayout } from './diff-lines';
 import { createDiffLayoutToggle, defaultDiffLayout } from './diff-layout-toggle';
 import { getStatusClass, getStatusLabel } from './file-status';
+import { setupDialogShell, focusFirstDialogControl, type DialogShellHandle } from './dialogs';
 import { bindResizer, type ResizerHandle } from './resizer';
 import { isTopmostOverlay } from './overlay-stack';
 
@@ -193,7 +194,8 @@ export function showCompareBranchesView(
           <span id="compare-summary" class="gm-compare-summary"></span>
           <span class="gm-compare-spacer"></span>
           ${layoutToggle.element}
-          <span id="compare-close" title="${t('sidebar.close')}" class="gm-compare-close">×</span>
+          <button type="button" id="compare-close" title="${t('sidebar.close')}"
+            aria-label="${t('sidebar.close')}" class="gm-compare-close">×</button>
         </div>
 
         <div class="gm-compare-body">
@@ -231,7 +233,9 @@ export function showCompareBranchesView(
     </div>
   `;
 
+  overlay.setAttribute('aria-label', t('sidebar.compareBranch'));
   document.body.appendChild(overlay);
+  const dialogShell: DialogShellHandle = setupDialogShell(overlay);
 
   const leftListEl = overlay.querySelector('#compare-left-list') as HTMLElement;
   const rightListEl = overlay.querySelector('#compare-right-list') as HTMLElement;
@@ -302,6 +306,7 @@ export function showCompareBranchesView(
     resizerHandle?.dispose();
     document.body.classList.remove('gm-resizing-h');
     document.removeEventListener('keydown', onKeydown);
+    dialogShell.dispose();
     overlay.remove();
   };
   (overlay as HTMLElement & { __close?: () => void }).__close = close;
@@ -316,7 +321,9 @@ export function showCompareBranchesView(
   };
   document.addEventListener('keydown', onKeydown);
 
-  overlay.querySelector('#compare-close')?.addEventListener('click', close);
+  const closeButton = overlay.querySelector<HTMLElement>('#compare-close');
+  closeButton?.addEventListener('click', close);
+  focusFirstDialogControl(overlay, closeButton);
   overlay.addEventListener('click', (e) => {
     if (e.target === overlay) close();
   });
@@ -544,7 +551,7 @@ export function showCompareBranchesView(
       detailEl.innerHTML = '';
       const error = document.createElement('div');
       error.className = 'gm-compare-error';
-      error.textContent = formatOperationError(String(e), 'compare.loadFailed').message;
+      error.textContent = formatOperationError(String(e), 'commit.loadDetailFailed').message;
       detailEl.appendChild(error);
     }
   };

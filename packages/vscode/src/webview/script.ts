@@ -307,7 +307,7 @@ export const PANEL_SCRIPT = `
   const SIDEBAR_ITEMS = [
     { key: 'hideBranches', icon: 'hideBranches', title: '收起分支面板', action: 'toggleBranchPanel' },
     { key: 'newBranch', icon: 'newBranch', title: '新建分支', action: 'newBranch' },
-    { key: 'update', icon: 'updateSelected', title: '更新所选', action: 'updateSelected' },
+    { key: 'update', icon: 'refresh', title: '刷新', action: 'updateSelected' },
     { key: 'delete', icon: 'deleteBranch', title: '删除分支', action: 'deleteBranch' },
     { key: 'compare', icon: 'compareBranch', title: '分支比较', action: 'compareBranch' },
     { key: 'myBranches', icon: 'search', title: '只显示我的分支', action: 'toggleMyBranches' },

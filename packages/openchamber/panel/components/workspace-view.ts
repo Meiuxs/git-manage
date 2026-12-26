@@ -21,10 +21,12 @@ import type {
 } from '../state';
 import type { ServiceClient } from '../service';
 import { t } from '../i18n';
-import { errorText, formatOperationError } from './errors';
+import { classifyCommitError, errorText, formatOperationError } from './errors';
 import { host } from '../host';
 import { showTextDialog } from './file-dialogs';
 import { createCommitForm } from './commit-form';
+import { showCommitNotify } from './notify';
+import { beginOperation, isOperationActive } from '../operation-status';
 import { createWorkspaceFileList, type WorkspaceFileListMode } from './workspace-file-list';
 import { createWorkspaceDiffPreview } from './workspace-diff-preview';
 import { hideWorkspaceContextMenu, showWorkspaceContextMenu } from './workspace-context-menu';
@@ -33,8 +35,8 @@ import { getStatusLabel } from './file-status';
 
 /** 轮询基础间隔 */
 const POLL_INTERVAL_MS = 3000;
-/** 状态无变化时轮询退避的上限（3s → 6s → 12s → 24s → 30s） */
-const POLL_MAX_INTERVAL_MS = 30000;
+/** 状态无变化时轮询退避的上限（3s → 6s → 9s → 10s；工作区激活且窗口可见时尽快反映保存） */
+const POLL_MAX_INTERVAL_MS = 10000;
 /** 首屏探测结果复用窗口：setActive 紧跟 refreshNow 时不再重复请求状态 */
 const RECENT_STATUS_REUSE_MS = 1000;
 /** 连续失败多少次后显示刷新失败条 */
@@ -51,11 +53,13 @@ export interface WorkspaceViewOptions {
   service: ServiceClient;
   directory: string;
   progress: { start: () => void; done: () => void };
-  confirm: (message: string, danger?: boolean) => Promise<boolean>;
-  alert: (message: string) => void;
-  toast: (kind: 'error' | 'info', message: string) => void;
+  confirm: (message: string, danger?: boolean, confirmLabel?: string) => Promise<boolean>;
+  alert: (message: string, titleKey?: string) => void;
+  toast: (kind: 'error' | 'info' | 'success', message: string) => void;
   /** 提交成功后的历史刷新 */
   onCommitted: () => Promise<void>;
+  /** 干净态「查看所有提交」入口：切回历史视图 */
+  onViewHistory?: () => void;
   /** 工作区整体干净状态变化（用于收起右栏差异预览，只保留一处居中提示） */
   onCleanChange?: (clean: boolean) => void;
   /**
@@ -180,6 +184,12 @@ export function createWorkspaceView(
   /** 本次拖动开始时的比例 */
   let splitResizeStart = splitRatio;
 
+  const toolbar = html`
+    <div class="gm-workspace-toolbar">
+      <button type="button" class="gm-workspace-refresh" data-action="workspace-refresh"
+        title="${t('sidebar.refresh')}" aria-label="${t('sidebar.refresh')}">${getIcon('refresh')}</button>
+    </div>
+  `;
   const formHost = html`<div class="gm-workspace-form-host"></div>`;
   const refreshError = html`
     <div class="gm-workspace-refresh-error" hidden>
@@ -200,15 +210,30 @@ export function createWorkspaceView(
     <div class="gm-workspace-clean" hidden>
       <span class="gm-workspace-clean-icon" aria-hidden="true">${getIcon('checkCircle')}</span>
       <div class="gm-workspace-clean-title">${t('workspace.cleanTitle')}</div>
-      <div class="gm-workspace-clean-body">${t('workspace.cleanBody')}</div>
+      <div class="gm-workspace-clean-body">${t('workspace.cleanHint')}</div>
+      <div class="gm-workspace-clean-actions">
+        <button type="button" class="gm-workspace-clean-action gm-workspace-clean-action--primary"
+          data-action="view-history">${t('workspace.allCommits')}</button>
+        <button type="button" class="gm-workspace-clean-action"
+          data-action="clean-refresh">${t('sidebar.refresh')}</button>
+      </div>
     </div>
   `;
   const root = html`<div class="gm-workspace"></div>`;
-  root.append(refreshError, listsHost, cleanState, formHost);
+  root.append(toolbar, refreshError, listsHost, cleanState, formHost);
   center.appendChild(root);
 
   refreshError.querySelector('[data-action="retry"]')?.addEventListener('click', () => {
-    void refreshNow();
+    void manualRefresh();
+  });
+  cleanState.querySelector('[data-action="view-history"]')?.addEventListener('click', () => {
+    options.onViewHistory?.();
+  });
+  cleanState.querySelector('[data-action="clean-refresh"]')?.addEventListener('click', () => {
+    void manualRefresh();
+  });
+  toolbar.querySelector('[data-action="workspace-refresh"]')?.addEventListener('click', () => {
+    void manualRefresh();
   });
 
   const previewHandle = createWorkspaceDiffPreview(preview);
@@ -317,10 +342,20 @@ export function createWorkspaceView(
       emptyMessage: null,
       otherSidePaths: unstagedPaths,
     });
+    const canPush = status ? (status.remotes.length > 0 && status.currentBranch !== 'HEAD') : true;
+    const pushDisabledReason = !status
+      ? undefined
+      : status.remotes.length === 0
+        ? t('workspace.noRemotes')
+        : status.currentBranch === 'HEAD'
+          ? t('workspace.detachedHead')
+          : undefined;
     form.update({
       hasStaged: staged.length > 0,
       canAmend: status?.hasCommits ?? false,
       busy,
+      canPush,
+      pushDisabledReason,
       // 提交成功后表单状态已被清空：把值同步回输入框（值相同时组件不会回环触发 onChange）
       values: getState().workspace.form,
     });
@@ -359,6 +394,8 @@ export function createWorkspaceView(
       loading: diffLoading || (!status && loading),
       error: diffError,
       onRetry: retryDiff,
+      onCopyPath: entry ? () => { void copyPath(entry.path); } : undefined,
+      onEditSource: entry && options.allowHostFiles !== false ? () => { void editSource(entry.path); } : undefined,
       emptyStats,
     });
   };
@@ -367,6 +404,25 @@ export function createWorkspaceView(
   function retryDiff(): void {
     const current = getState().workspace.selected;
     if (current) void loadDiff(current);
+  }
+
+  /** 手动刷新状态与当前文件差异（工具栏/干净态/失败重试共用） */
+  async function manualRefresh(): Promise<void> {
+    const buttons = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-action="workspace-refresh"], [data-action="clean-refresh"], [data-action="retry"]'));
+    for (const button of buttons) button.disabled = true;
+    try {
+      const status = await refreshNow();
+      if (status) {
+        const selected = getState().workspace.selected;
+        if (selected) await loadDiff(selected, { silent: true });
+      } else {
+        options.toast('error', t('workspace.refreshFailed'));
+      }
+    } finally {
+      if (!disposed) {
+        for (const button of buttons) button.disabled = false;
+      }
+    }
   }
 
   /**
@@ -630,6 +686,7 @@ export function createWorkspaceView(
       const ok = await options.confirm(
         t(untracked ? 'workspace.discardUntrackedConfirm' : 'workspace.discardTrackedConfirm', { path }),
         true,
+        t('workspace.discard'),
       );
       if (!ok) return;
     }
@@ -821,12 +878,17 @@ export function createWorkspaceView(
   /** 提交 */
   const submit = async (push: boolean): Promise<void> => {
     if (busy) return;
+    if (isOperationActive() || getState().fetching) {
+      options.toast('info', t('op.inProgressBusy'));
+      return;
+    }
     const values = getState().workspace.form;
     const status = currentStatus();
     if (!values.subject.trim() || (!status?.staged.length && !values.amend)) return;
 
     setBusy(true);
     options.progress.start();
+    const endOperation = beginOperation(t('op.inProgress', { action: t('workspace.commit') }));
     try {
       const result = await options.service.createCommit(options.directory, {
         subject: values.subject,
@@ -836,7 +898,17 @@ export function createWorkspaceView(
       if (!result?.hash) throw new Error(t('workspace.commitEmpty'));
       patchWorkspace({ form: { subject: '', body: '', amend: false } });
       sync();
-      options.toast('info', t('workspace.commitSuccess', { hash: result.hash.slice(0, 7) }));
+      options.toast('success', t('workspace.commitSuccess', { hash: result.hash.slice(0, 7) }));
+      // 提交成功通知卡片附带「撤销提交」动作（失败时保留卡片可重试）
+      showCommitNotify({
+        hash: result.hash.slice(0, 7),
+        onUndo: async () => {
+          await options.service.undoCommit(options.directory, result.hash);
+          options.toast('success', t('commit.uncommitDone', { hash: result.hash.slice(0, 7) }));
+          await options.onCommitted();
+          await refreshNow();
+        },
+      });
       await options.onCommitted();
       // 刷新失败时退回提交前快照（提交不改变 branch/remotes/upstream），不能因此静默跳过推送
       const latest = (await refreshNow()) ?? status;
@@ -845,12 +917,21 @@ export function createWorkspaceView(
         else options.toast('error', t('workspace.pushFailed'));
       }
     } catch (error) {
-      // 钩子输出可能很长：只展示尾部 10 行，完整内容仍在 console
-      const lines = errorText(error).split('\n');
-      const tail = lines.slice(-10).join('\n');
-      const truncation = lines.length > 10 ? '…\n' : '';
-      options.alert(`${t('workspace.hookFailed')}\n\n${truncation}${tail}`);
+      const raw = errorText(error);
+      const friendly = classifyCommitError(raw);
+      const isGeneric = friendly === t('workspace.hookFailed');
+      if (!isGeneric) {
+        // 已知原因（无内容可提交/身份未配置/索引锁等）：只展示原因与下一步
+        options.alert(friendly, 'workspace.hookFailed');
+      } else {
+        // 钩子等未知输出可能很长：只展示尾部 10 行，完整内容仍在 console
+        const lines = raw.split('\n');
+        const tail = lines.slice(-10).join('\n');
+        const truncation = lines.length > 10 ? '…\n' : '';
+        options.alert(`${friendly}\n\n${truncation}${tail}`, 'workspace.hookFailed');
+      }
     } finally {
+      endOperation();
       options.progress.done();
       setBusy(false);
       sync();
@@ -860,12 +941,13 @@ export function createWorkspaceView(
   /** 提交后的推送 */
   const pushAfterCommit = async (status: WorkspaceStatus): Promise<void> => {
     if (status.remotes.length === 0) {
-      options.alert(t('workspace.noRemotes'));
+      // 预检已禁用「提交并推送」；兜底仍不以错误弹窗惊吓用户
+      options.toast('info', t('workspace.notPushed'));
       return;
     }
     if (status.currentBranch === 'HEAD') {
       // 分离 HEAD 没有可推送的本地分支，git push -u origin HEAD 也不成立
-      options.alert(t('workspace.detachedHead'));
+      options.toast('info', t('workspace.notPushed'));
       return;
     }
 
@@ -894,7 +976,7 @@ export function createWorkspaceView(
       }
     } else {
       const target = `${remote}/${branch}`;
-      const ok = await options.confirm(t('workspace.noUpstreamBody', { target }));
+      const ok = await options.confirm(t('workspace.noUpstreamBody', { target }), false, t('branch.push'));
       if (!ok) {
         options.toast('info', t('workspace.notPushed'));
         return;
@@ -903,6 +985,7 @@ export function createWorkspaceView(
     }
 
     options.progress.start();
+    const endPush = beginOperation(t('op.inProgress', { action: t('branch.push') }));
     try {
       await options.service.push(options.directory, {
         remote,
@@ -910,7 +993,7 @@ export function createWorkspaceView(
         ...(localBranch !== branch ? { localBranch } : {}),
         setUpstream,
       });
-      options.toast('info', t('workspace.pushSuccess', { upstream: `${remote}/${branch}` }));
+      options.toast('success', t('workspace.pushSuccess', { upstream: `${remote}/${branch}` }));
     } catch (error) {
       const raw = errorText(error);
       console.error(JSON.stringify({ prefix: '[workspace]', event: 'push_error', error: raw }));
@@ -919,6 +1002,7 @@ export function createWorkspaceView(
         ? t('workspace.pushRejected')
         : formatOperationError(raw, 'workspace.pushFailed').message);
     } finally {
+      endPush();
       options.progress.done();
       await refreshNow();
     }

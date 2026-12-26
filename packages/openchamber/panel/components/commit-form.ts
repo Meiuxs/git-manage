@@ -2,10 +2,11 @@
  * 工作区提交表单（Subject / Description / Amend / 提交 / 提交并推送）
  *
  * 纯展示组件：值由本组件持有，每次变化通过 `onChange` 上报；
- * 父级只负责传 `hasStaged/canAmend/busy` 并在提交成功后用 `update({ values })` 清空表单。
- * 禁用规则集中在 `canSubmit()`：
+ * 父级只负责传 `hasStaged/canAmend/canPush/busy` 并在提交成功后用 `update({ values })` 清空表单。
+ * 禁用规则集中在 `canSubmit()` / `canCommitAndPush()`：
  * - Subject trim 后为空
  * - 没有已暂存改动且未勾 Amend
+ * - 无远程或分离 HEAD 时「提交并推送」不可用（并展示原因）
  * - busy（暂存/丢弃/提交/推送进行中）
  */
 
@@ -26,6 +27,10 @@ export interface CommitFormOptions {
   hasStaged: boolean;
   /** 仓库是否已有 HEAD（空仓库不能 Amend） */
   canAmend: boolean;
+  /** 当前是否可以推送（有远程且非分离 HEAD） */
+  canPush?: boolean;
+  /** 不可推送的原因（展示在按钮 title 与提示行） */
+  pushDisabledReason?: string;
   /** 是否有工作区操作进行中 */
   busy: boolean;
   /** 表单值变化回调 */
@@ -38,6 +43,8 @@ export interface CommitFormOptions {
 export interface CommitFormUpdate {
   hasStaged?: boolean;
   canAmend?: boolean;
+  canPush?: boolean;
+  pushDisabledReason?: string;
   busy?: boolean;
   /** 外部同步表单值（如提交成功后清空）；不传时保留用户当前输入 */
   values?: CommitFormValues;
@@ -69,8 +76,10 @@ export function createCommitForm(
   const flags = {
     hasStaged: options.hasStaged,
     canAmend: options.canAmend,
+    canPush: options.canPush !== false,
     busy: options.busy,
   };
+  let pushDisabledReason = options.pushDisabledReason;
   const values: CommitFormValues = {
     subject: options.initial.subject ?? '',
     body: options.initial.body ?? '',
@@ -81,10 +90,16 @@ export function createCommitForm(
 
   const form = html`
     <div class="gm-commit-form">
-      <input type="text" data-role="subject" autocomplete="off" spellcheck="false"
-        placeholder="${t('workspace.commitSubject')}" aria-label="${t('workspace.commitSubject')}" />
-      <textarea data-role="body" rows="${MIN_BODY_ROWS}"
-        placeholder="${t('workspace.commitDescription')}" aria-label="${t('workspace.commitDescription')}"></textarea>
+      <label class="gm-commit-field">
+        <span class="gm-commit-label">${t('workspace.commitSubject')}</span>
+        <input type="text" data-role="subject" autocomplete="off" spellcheck="false"
+          placeholder="${t('workspace.commitSubject')}" aria-label="${t('workspace.commitSubject')}" />
+      </label>
+      <label class="gm-commit-field">
+        <span class="gm-commit-label">${t('workspace.commitDescription')}</span>
+        <textarea data-role="body" rows="${MIN_BODY_ROWS}"
+          placeholder="${t('workspace.commitDescription')}" aria-label="${t('workspace.commitDescription')}"></textarea>
+      </label>
       <label class="gm-commit-amend">
         <input type="checkbox" data-role="amend" />
         <span>${t('workspace.amend')}</span>
@@ -94,6 +109,7 @@ export function createCommitForm(
         <button type="button" class="gm-commit-btn gm-file-diff-viewbtn" data-action="commit">${t('workspace.commit')}</button>
         <button type="button" class="gm-commit-btn gm-file-diff-viewbtn" data-action="commit-push">${t('workspace.commitAndPush')}</button>
       </div>
+      <div class="gm-commit-hint" data-role="hint" aria-live="polite"></div>
     </div>
   `;
 
@@ -103,6 +119,7 @@ export function createCommitForm(
   const warning = form.querySelector<HTMLElement>('.gm-commit-amend-warning')!;
   const commitButton = form.querySelector<HTMLButtonElement>('[data-action="commit"]')!;
   const commitPushButton = form.querySelector<HTMLButtonElement>('[data-action="commit-push"]')!;
+  const hint = form.querySelector<HTMLElement>('[data-role="hint"]')!;
 
   /** Description 按换行数自动增高（3~8 行），超过 8 行后内部滚动 */
   const syncBodyRows = (): void => {
@@ -128,13 +145,44 @@ export function createCommitForm(
     return true;
   };
 
-  /** 重算按钮与 Amend 的禁用态，以及 Amend 警告 */
+  /** 提交按钮当前不可用的原因（用于 title 与可见提示行） */
+  const disabledReason = (): string => {
+    if (values.subject.trim() === '') return t('workspace.commitEmpty');
+    if (!flags.hasStaged && !values.amend) return t('workspace.nothingStaged');
+    return '';
+  };
+
+  /** 重算按钮/Amend 的禁用态、禁用原因与提示行 */
   const syncDisabled = (): void => {
-    const disabled = !canSubmit();
-    commitButton.disabled = disabled;
-    commitPushButton.disabled = disabled;
+    const submitDisabled = !canSubmit();
+    const reason = flags.busy ? '' : disabledReason();
+    const shortcut = t('workspace.commitShortcut');
+    commitButton.disabled = submitDisabled;
+    commitButton.title = submitDisabled ? reason : shortcut;
+    commitButton.setAttribute('aria-describedby', 'gm-commit-hint');
+
+    const pushDisabled = submitDisabled || !flags.canPush;
+    commitPushButton.disabled = pushDisabled;
+    const pushReason = !flags.canPush
+      ? (pushDisabledReason ?? t('workspace.noRemotes'))
+      : reason;
+    commitPushButton.title = pushDisabled ? pushReason : shortcut;
+
     amend.disabled = !flags.canAmend || flags.busy;
+    amend.title = !flags.canAmend
+      ? t('workspace.noCommitsToAmend')
+      : '';
     warning.hidden = !values.amend;
+
+    // 可见提示行：优先说明提交按钮被禁用的原因；表单可提交但无法推送时说明推送条件
+    let hintText = '';
+    if (!flags.busy) {
+      if (submitDisabled) hintText = reason;
+      else if (!flags.canPush) hintText = pushDisabledReason ?? t('workspace.noRemotes');
+    }
+    hint.textContent = hintText;
+    hint.hidden = hintText === '';
+    if (hint.id !== 'gm-commit-hint') hint.id = 'gm-commit-hint';
   };
 
   /** 上报当前值（浅拷贝，避免父级持有内部可变对象） */
@@ -145,6 +193,7 @@ export function createCommitForm(
   /** 提交（带禁用兜底：键盘或程序化触发都不能绕过禁用规则） */
   const submit = (push: boolean): void => {
     if (disposed || !canSubmit()) return;
+    if (push && !flags.canPush) return;
     options.onSubmit(push);
   };
 
@@ -193,6 +242,8 @@ export function createCommitForm(
       if (disposed) return;
       if (next.hasStaged !== undefined) flags.hasStaged = next.hasStaged;
       if (next.canAmend !== undefined) flags.canAmend = next.canAmend;
+      if (next.canPush !== undefined) flags.canPush = next.canPush;
+      if (next.pushDisabledReason !== undefined) pushDisabledReason = next.pushDisabledReason;
       if (next.busy !== undefined) flags.busy = next.busy;
 
       // 空仓库或外部要求不可 Amend 时，强制取消勾选并通知父级，避免状态里残留 amend=true

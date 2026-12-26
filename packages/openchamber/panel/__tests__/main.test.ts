@@ -667,7 +667,7 @@ describe('main 底部页签（Kit mountTabs）', () => {
 
     expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
       kind: 'error',
-      message: '状态刷新失败',
+      message: '刷新工作区状态失败，请重试',
     }));
     expect(root.querySelector('.gm-workspace-pane')?.hasAttribute('hidden')).toBe(false);
   });

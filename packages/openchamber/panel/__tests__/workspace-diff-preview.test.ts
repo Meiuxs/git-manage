@@ -462,4 +462,33 @@ describe('createWorkspaceDiffPreview', () => {
     expect(() => handle.update(sampleUpdate)).not.toThrow();
     expect(container.children.length).toBe(0);
   });
+
+  it('标题栏提供复制路径与编辑源文件入口并触发回调', () => {
+    const onCopyPath = vi.fn();
+    const onEditSource = vi.fn();
+    const { container } = setup({
+      ...sampleUpdate,
+      onCopyPath,
+      onEditSource,
+    });
+    const copy = container.querySelector('[data-action="copy-path"]') as HTMLElement;
+    const edit = container.querySelector('[data-action="edit-source"]') as HTMLElement;
+    expect(copy).toBeTruthy();
+    expect(edit).toBeTruthy();
+    expect(copy.getAttribute('aria-label')).toBe('Copy Path');
+    copy.click();
+    edit.click();
+    expect(onCopyPath).toHaveBeenCalledTimes(1);
+    expect(onEditSource).toHaveBeenCalledTimes(1);
+  });
+
+  it('未提供编辑回调时不渲染编辑按钮', () => {
+    const { container } = setup({
+      ...sampleUpdate,
+      onCopyPath: vi.fn(),
+    });
+    expect(container.querySelector('[data-action="copy-path"]')).toBeTruthy();
+    expect(container.querySelector('[data-action="edit-source"]')).toBeNull();
+  });
+
 });

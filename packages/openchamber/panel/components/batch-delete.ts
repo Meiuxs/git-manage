@@ -9,11 +9,14 @@
  * 抽出独立模块便于单测：面板主入口有顶层副作用，不适合直接在测试里 import
  */
 
+import { setState } from '../state';
 import type { Branch } from '../state';
 import type { ServiceClient } from '../service';
 import type { HostClient } from '@openchamber/sdk';
 import { t } from '../i18n';
 import { performBranchDelete } from './context-menu';
+import { showBatchBranchesDeletedNotify } from './notify';
+import type { DeleteBranchResult } from '../service';
 
 /** 删除目标解析结果 */
 export type DeleteTargetsResult =
@@ -76,11 +79,17 @@ export async function deleteBranches(
 
   /** 删除失败的分支名 */
   const failed: string[] = [];
+  /** 成功删除的分支及其还原信息（批量场景统一展示「还原」动作） */
+  const deleted: Array<{ branch: Branch; res: DeleteBranchResult }> = [];
 
   for (const branch of branches) {
     try {
       // 复用单分支删除流程：内部处理各类错误提示；多分支批量场景不逐个弹未合并强制对话框
-      const ok = await performBranchDelete(service, directory, branch, { deferUnmergedDialog: total > 1 });
+      const ok = await performBranchDelete(service, directory, branch, {
+        deferUnmergedDialog: total > 1,
+        suppressNotify: total > 1,
+        onDeleted: total > 1 ? (res, target) => { deleted.push({ branch: target, res }); } : undefined,
+      });
       // 未合并的分支未删除，计入失败（用户可在右键菜单单独强制删除）
       if (!ok) failed.push(branch.name);
     } catch (err) {
@@ -115,6 +124,20 @@ export async function deleteBranches(
         copy: true,
         dismiss: true,
       }).catch(() => {});
+    }
+    // 批量删除后展示统一撤销通知：一次性还原所有已删除本地分支
+    const restorable = deleted.filter(item => item.res.kind === 'local');
+    if (restorable.length > 0) {
+      showBatchBranchesDeletedNotify({
+        count: restorable.length,
+        onRestore: async () => {
+          for (const item of restorable) {
+            await service.restoreBranch(directory, item.branch.name, item.res.tip, item.res.upstream);
+          }
+          const branches = await service.getBranches(directory);
+          setState(s => { s.branches = branches; });
+        },
+      });
     }
   }
 

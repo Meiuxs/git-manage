@@ -23,7 +23,7 @@ import { ServiceClient } from '../service';
 import { t, getLang } from '../i18n';
 import { showCommitContextMenu } from './context-menu';
 import { showSettingsMenu } from './settings-menu';
-import { showGotoDialog, showDateRangeDialog, showPathFilterDialog, showPathTreeDialog } from './dialogs';
+import { showGotoDialog, showDateRangeDialog, showPathFilterDialog, showPathTreeDialog, showConfirmDialog } from './dialogs';
 import { bindMenuKeyboard } from './menu-keyboard';
 import { showDropdownMenu } from './dropdown-menu';
 import type { DropdownMenuItem } from './dropdown-menu';
@@ -61,6 +61,8 @@ export function createCommitListPanel(
   let unsubscribeDisplay: (() => void) | null = null;
   /** Shift 范围选锚点（组件内 UI 状态，不入全局 store） */
   let lastClickIndex: number | null = null;
+  /** 多选提交上下文操作条 */
+  let selectionBar: HTMLElement | null = null;
   /** 工具栏过滤入口与「筛选」浮层引用 */
   let filterMenuBtn: HTMLElement | null = null;
   let filterPopover: HTMLElement | null = null;
@@ -317,6 +319,156 @@ export function createCommitListPanel(
     void refreshCommits(service, directory);
   };
 
+  /** 清空搜索与全部字段过滤（空态「清除筛选」入口） */
+  const clearAllListFilters = (): void => {
+    const input = toolbar?.querySelector<HTMLInputElement>('.gm-commit-search-slot input');
+    if (input && input.value !== '') {
+      input.value = '';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    setState(s => {
+      s.commitSearch = '';
+      s.logBranch = null;
+      s.selectedBranch = null;
+      s.filterAuthor = '';
+      s.filterDateFrom = '';
+      s.filterDateTo = '';
+      s.filterPaths = [];
+      s.selectedCommits = new Set<string>();
+      s.selectedCommit = null;
+    });
+    updateFilterButtons();
+    updateFilterButtonLabels();
+    renderFilterTag();
+    updateSelectionBar();
+    void refreshCommits(service, directory);
+  };
+
+  /** 当前是否存在过滤/搜索条件（用于区分「无提交」与「无匹配」空态） */
+  const hasActiveListFilters = (): boolean => {
+    const state = getState();
+    return Boolean(
+      state.commitSearch.trim()
+      || state.logBranch
+      || state.filterAuthor
+      || state.filterDateFrom
+      || state.filterDateTo
+      || state.filterPaths.length > 0,
+    );
+  };
+
+  /** 打开提交右键菜单（右键、行内 ⋯ 按钮与键盘菜单键共用） */
+  const openCommitMenuAt = (commit: CommitInfo, x: number, y: number): void => {
+    const state = getState();
+    const batch = state.selectedCommits.size > 1 && state.selectedCommits.has(commit.hash)
+      ? selectedHashesChronological(state)
+      : undefined;
+    void service.isWorkingTreeClean(directory)
+      .catch(() => false)
+      .then((clean) => {
+        showCommitContextMenu(
+          { clientX: x, clientY: y } as MouseEvent,
+          commit,
+          service,
+          directory,
+          batch,
+          !clean,
+        );
+      });
+  };
+
+  /** 复制多选提交哈希列表 */
+  const copyHashes = async (hashes: string[]): Promise<void> => {
+    const text = hashes.join('\n');
+    try {
+      await host.writeClipboard(text);
+    } catch {
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
+        void host.toast({ kind: 'error', message: t('commit.copyFailed') }).catch(() => {});
+        return;
+      }
+    }
+    void host.toast({ kind: 'success', message: t('commit.copied') }).catch(() => {});
+  };
+
+  /** 批量 Cherry-pick（旧→新顺序，遇错中止并刷新） */
+  const batchCherryPick = (hashes: string[]): void => {
+    showConfirmDialog(t('batch.confirmCherryPick', { n: hashes.length }), async () => {
+      let done = 0;
+      for (const hash of hashes) {
+        try {
+          await service.cherryPick(directory, hash);
+          done += 1;
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          await refreshCommits(service, directory);
+          const conflict = message.toLowerCase().includes('conflict');
+          const payload = conflict
+            ? { message: t('commit.cherryPickConflict'), copy: { text: message } }
+            : formatOperationError(message, 'commit.cherryPickFailed');
+          void host.toast({ kind: 'error', ...payload, dismiss: true }).catch(() => {});
+          return;
+        }
+      }
+      await refreshCommits(service, directory);
+      console.debug(JSON.stringify({ prefix: '[commit-list]', event: 'batch_cherry_pick_done', count: done }));
+      void host.toast({ kind: 'success', message: t('batch.cherryPickDone', { n: done }) }).catch(() => {});
+    });
+  };
+
+  /** 批量 Revert（旧→新顺序，遇错中止并刷新） */
+  const batchRevert = (hashes: string[]): void => {
+    showConfirmDialog(t('batch.confirmRevert', { n: hashes.length }), async () => {
+      let done = 0;
+      for (const hash of hashes) {
+        try {
+          await service.revert(directory, hash);
+          done += 1;
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          await refreshCommits(service, directory);
+          const conflict = message.toLowerCase().includes('conflict');
+          const payload = conflict
+            ? { message: t('commit.revertConflict'), copy: { text: message } }
+            : formatOperationError(message, 'commit.revertFailed');
+          void host.toast({ kind: 'error', ...payload, dismiss: true }).catch(() => {});
+          return;
+        }
+      }
+      await refreshCommits(service, directory);
+      void host.toast({ kind: 'success', message: t('batch.revertDone', { n: done }) }).catch(() => {});
+    });
+  };
+
+  /** 渲染/刷新多选提交操作条（选中数 > 1 时可见） */
+  const updateSelectionBar = (): void => {
+    if (!selectionBar) return;
+    const state = getState();
+    const hashes = selectedHashesChronological(state);
+    const show = hashes.length > 1;
+    selectionBar.hidden = !show;
+    selectionBar.innerHTML = '';
+    if (!show) return;
+    const bar = html`
+      <div class="gm-commit-selection-inner">
+        <span class="gm-commit-selection-count">${t('batch.selected', { n: hashes.length })}</span>
+        <button type="button" class="gm-commit-selection-btn" data-action="sel-copy">${t('batch.copyHashes')}</button>
+        <button type="button" class="gm-commit-selection-btn" data-action="sel-cherry">${t('batch.cherryPickAll', { n: hashes.length })}</button>
+        <button type="button" class="gm-commit-selection-btn" data-action="sel-revert">${t('batch.revertAll', { n: hashes.length })}</button>
+        <button type="button" class="gm-commit-selection-btn gm-commit-selection-btn--ghost" data-action="sel-clear">${t('filter.clear')}</button>
+      </div>
+    `;
+    bar.querySelector('[data-action="sel-copy"]')?.addEventListener('click', () => { void copyHashes(hashes); });
+    bar.querySelector('[data-action="sel-cherry"]')?.addEventListener('click', () => batchCherryPick(hashes));
+    bar.querySelector('[data-action="sel-revert"]')?.addEventListener('click', () => batchRevert(hashes));
+    bar.querySelector('[data-action="sel-clear"]')?.addEventListener('click', () => {
+      setState(s => { s.selectedCommits = new Set<string>(); });
+    });
+    selectionBar.appendChild(bar);
+  };
+
   const render = () => {
     if (disposed) return;
     closeFilterPopover();
@@ -440,6 +592,9 @@ export function createCommitListPanel(
     });
 
     container.appendChild(toolbar);
+    selectionBar = html`<div class="gm-commit-selection-bar" hidden></div>`;
+    container.appendChild(selectionBar);
+    updateSelectionBar();
 
     // 「筛选」浮层：fixed 定位挂工具栏内（不受工具栏横向滚动裁剪），
     // 四个过滤行沿用原 data-action，行为与内联按钮一致
@@ -487,7 +642,8 @@ export function createCommitListPanel(
 
     // 提交列表
     listContainer = html`
-      <div tabindex="0" class="gm-commit-list"></div>
+      <div tabindex="0" class="gm-commit-list" role="listbox"
+        aria-label="${t('workspace.allCommits')}"></div>
     `;
 
     // 键盘：Ctrl/Cmd+A 全选；↑/↓/Home/End 移动当前提交（对齐 IDEA 列表）
@@ -497,6 +653,17 @@ export function createCommitListPanel(
         const all = getState().filteredCommits.map(c => c.hash);
         setState(s => { s.selectedCommits = new Set(all); });
         console.debug(JSON.stringify({ prefix: '[commit-list]', event: 'select_all', count: all.length }));
+        return;
+      }
+
+      if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+        const current = getState().selectedCommit;
+        if (!current) return;
+        const row = listContainer?.querySelector<HTMLElement>(`[data-hash="${current.hash}"]`);
+        if (!row) return;
+        e.preventDefault();
+        const rect = row.getBoundingClientRect();
+        openCommitMenuAt(current, rect.left + 16, rect.bottom || rect.top);
         return;
       }
 
@@ -588,9 +755,27 @@ export function createCommitListPanel(
     }, true);
 
     listContainer.addEventListener('click', (e) => {
+      // 空态「清除筛选」按钮
+      if ((e.target as HTMLElement).closest('[data-action="empty-clear-filters"]')) {
+        clearAllListFilters();
+        return;
+      }
       // 底部「加载更多」不是提交行，先单独处理
       if ((e.target as HTMLElement).closest('[data-action="load-more"]')) {
         void loadMoreCommits();
+        return;
+      }
+      // 行内 ⋯ 菜单按钮：打开同一套提交菜单，不改变选中态
+      const menuBtn = (e.target as HTMLElement).closest<HTMLElement>('[data-action="commit-menu"]');
+      if (menuBtn) {
+        const row = menuBtn.closest<HTMLElement>('[data-hash]');
+        const hash = row?.getAttribute('data-hash');
+        const commit = hash ? getState().filteredCommits.find(c => c.hash === hash) ?? null : null;
+        if (commit) {
+          e.stopPropagation();
+          const rect = menuBtn.getBoundingClientRect();
+          openCommitMenuAt(commit, rect.left, rect.bottom || rect.top);
+        }
         return;
       }
       const commit = findCommitFromEvent(e);
@@ -635,23 +820,9 @@ export function createCommitListPanel(
       const commit = findCommitFromEvent(e);
       if (!commit) return;
       e.preventDefault();
-      const state = getState();
-      // 右键目标在多选集合内且选中数 > 1 → 批量菜单（按列表旧→新顺序）
-      let batch: string[] | undefined;
-      if (state.selectedCommits.size > 1 && state.selectedCommits.has(commit.hash)) {
-        batch = selectedHashesChronological(state);
-      }
-
       // 先查工作区是否干净，再弹菜单：不干净时编辑信息/删除提交等改写历史的项直接置灰
       // （对齐 IDEA 的禁用策略），避免用户点击后才看到 git 报错。
-      // 菜单定位只用坐标，故异步回调里构造仅含坐标的最小事件对象即可
-      const { clientX, clientY } = e;
-      void service.isWorkingTreeClean(directory)
-        .catch(() => false)
-        .then((clean) => {
-          const anchor = { clientX, clientY } as MouseEvent;
-          showCommitContextMenu(anchor, commit, service, directory, batch, !clean);
-        });
+      openCommitMenuAt(commit, e.clientX, e.clientY);
     });
 
     container.appendChild(listContainer);
@@ -696,6 +867,17 @@ export function createCommitListPanel(
         ) {
           updateFilterButtonLabels();
         }
+        if (
+          changed.includes('filterAuthor') ||
+          changed.includes('filterDateFrom') ||
+          changed.includes('filterDateTo') ||
+          changed.includes('filterPaths')
+        ) {
+          renderFilterTag();
+        }
+        if (changed.includes('selectedCommits') || changed.includes('selectedCommit') || changed.includes('filteredCommits') || changed.includes('logBranch')) {
+          updateSelectionBar();
+        }
         // 搜索模式开关（外部直接 setState 场景）→ 重算过滤；点击按钮场景由 toggle 显式调用，管道幂等
         if (changed.includes('searchRegex') || changed.includes('searchCaseSensitive')) {
           filterCommits();
@@ -703,7 +885,7 @@ export function createCommitListPanel(
         if (changed.includes('logBranch')) {
           lastClickIndex = null; // 分支过滤切换后锚点失效
         }
-        // sortMode 影响工具栏标签容器；logBranch 仍触发一次刷新以移除可能残留的容器（分支标签已移除）
+        // sortMode / 分支过滤变化时刷新筛选条件标签
         if (changed.includes('logBranch') || changed.includes('sortMode')) {
           renderFilterTag();
         }
@@ -759,9 +941,8 @@ export function createCommitListPanel(
   };
 
   /**
-   * 仅更新工具栏过滤标签容器。
-   * 分支过滤标签已移除（对齐 IntelliJ IDEA：无分支胶囊，过滤状态由分支面板选中高亮承载，
-   * 清除入口为分支面板点击空白取消选中），容器仅在存在非默认排序模式时承载排序标签。
+   * 更新工具栏筛选条件标签：分支/作者/日期/路径以可移除 chip 明示，
+   * 排序模式继续使用独立排序标签。
    */
   const renderFilterTag = () => {
     if (!toolbar) return;
@@ -771,7 +952,14 @@ export function createCommitListPanel(
     }
     const state = getState();
     const hasSort = state.sortMode !== 'default';
-    if (!hasSort) return;
+    const hasChips = Boolean(
+      state.logBranch
+      || state.filterAuthor
+      || state.filterDateFrom
+      || state.filterDateTo
+      || state.filterPaths.length > 0,
+    );
+    if (!hasSort && !hasChips) return;
 
     /** 排序模式 → 标签文案 i18n key */
     const sortLabelKey: Record<string, string> = {
@@ -780,15 +968,42 @@ export function createCommitListPanel(
       'message-asc': 'sort.messageAsc',
     };
 
-    const sortTag = html`
-      <span class="gm-commit-sort-tag">
-        <span class="gm-commit-sort-tag-text">${t(sortLabelKey[state.sortMode])}</span>
-        <span data-action="btn-clear-sort" class="gm-commit-sort-tag-close">×</span>
-      </span>
-    `;
+    const sortTag = hasSort
+      ? html`
+        <span class="gm-commit-sort-tag">
+          <span class="gm-commit-sort-tag-text">${t(sortLabelKey[state.sortMode])}</span>
+          <span data-action="btn-clear-sort" class="gm-commit-sort-tag-close">×</span>
+        </span>
+      `
+      : '';
+
+    const chipDefs: Array<{ action: string; label: string }> = [];
+    if (state.logBranch) {
+      chipDefs.push({ action: 'chip-branch', label: `${t('filter.branch')}: ${state.logBranch}` });
+    }
+    if (state.filterAuthor) {
+      chipDefs.push({ action: 'chip-author', label: `${t('filter.user')}: ${state.filterAuthor}` });
+    }
+    if (state.filterDateFrom || state.filterDateTo) {
+      chipDefs.push({
+        action: 'chip-date',
+        label: `${t('filter.date')}: ${state.filterDateFrom || '…'} – ${state.filterDateTo || '…'}`,
+      });
+    }
+    if (state.filterPaths.length > 0) {
+      chipDefs.push({ action: 'chip-paths', label: `${t('filter.path')}: ${state.filterPaths.length}` });
+    }
+    const chips = chipDefs.map(chip => html`
+      <button type="button" class="gm-commit-filter-chip" data-action="${chip.action}"
+        title="${t('filter.clear')}" aria-label="${`${chip.label} — ${t('filter.clear')}`}">
+        <span class="gm-commit-filter-chip-text">${chip.label}</span>
+        <span class="gm-commit-filter-chip-close" aria-hidden="true">×</span>
+      </button>
+    `);
 
     filterTag = html`
       <span class="gm-commit-filter-tag">
+        ${chips}
         ${sortTag}
       </span>
     `;
@@ -796,7 +1011,29 @@ export function createCommitListPanel(
       const target = (e.target as HTMLElement).closest('[data-action]');
       if (!target) return;
       const action = target.getAttribute('data-action');
-      if (action === 'btn-clear-sort') setState(s => { s.sortMode = 'default'; });
+      if (action === 'btn-clear-sort') {
+        setState(s => { s.sortMode = 'default'; });
+        return;
+      }
+      if (action === 'chip-branch') {
+        setState(s => { s.logBranch = null; s.selectedBranch = null; });
+        renderFilterTag();
+        updateFilterButtons();
+        updateFilterButtonLabels();
+        void refreshCommits(service, directory);
+      } else if (action === 'chip-author') {
+        setState(s => { s.filterAuthor = ''; });
+        filterCommits();
+      } else if (action === 'chip-date') {
+        setState(s => { s.filterDateFrom = ''; s.filterDateTo = ''; });
+        filterCommits();
+      } else if (action === 'chip-paths') {
+        setState(s => { s.filterPaths = []; });
+        renderFilterTag();
+        updateFilterButtons();
+        updateFilterButtonLabels();
+        void refreshCommits(service, directory);
+      }
     });
     toolbar.appendChild(filterTag);
   };
@@ -1105,11 +1342,21 @@ export function createCommitListPanel(
 
     const commits = state.filteredCommits;
     if (commits.length === 0) {
-      listContainer.innerHTML = `
-        <div class="gm-commit-empty">
-          <span class="gm-commit-empty-icon" aria-hidden="true">${getIcon('history').value}</span>
-          <span>${t('commit.empty')}</span>
-        </div>`;
+      if (hasActiveListFilters()) {
+        listContainer.innerHTML = `
+          <div class="gm-commit-empty">
+            <span class="gm-commit-empty-icon" aria-hidden="true">${getIcon('history').value}</span>
+            <span>${t('commit.noMatch')}</span>
+            <button type="button" class="gm-commit-empty-clear" data-action="empty-clear-filters">${t('filter.clear')}</button>
+          </div>`;
+      } else {
+        listContainer.innerHTML = `
+          <div class="gm-commit-empty">
+            <span class="gm-commit-empty-icon" aria-hidden="true">${getIcon('history').value}</span>
+            <span>${t('commit.empty')}</span>
+          </div>`;
+      }
+      listContainer.removeAttribute('aria-activedescendant');
       // 过滤后为空但还有下一页时仍允许继续加载
       if (state.commitsHasMore) {
         listContainer.appendChild(html`
@@ -1156,6 +1403,14 @@ export function createCommitListPanel(
           ${loadingMore ? t('commit.loadingMore') : t('commit.loadMore')}
         </div>
       `);
+    }
+
+    // 列表键盘操作的读屏播报目标：当前选中提交行
+    const activeCommit = state.selectedCommit;
+    if (activeCommit) {
+      listContainer.setAttribute('aria-activedescendant', `gm-commit-${activeCommit.hash}`);
+    } else {
+      listContainer.removeAttribute('aria-activedescendant');
     }
   };
 
@@ -1255,6 +1510,10 @@ function createCommitItem(
     <div 
       class="gm-commit-row ${isSelected ? 'gm-commit-row-selected' : ''}"
       data-hash="${commit.hash}"
+      id="gm-commit-${commit.hash}"
+      role="option"
+      aria-selected="${isSelected ? 'true' : 'false'}"
+      title="${commit.message}"
     >
       <!-- 圆点指示器 -->
       <span class="gm-commit-dot">
@@ -1265,13 +1524,15 @@ function createCommitItem(
       <!-- 引用在左：referencesOnLeft 开启时标签置于消息之前 -->
       ${settings.referencesOnLeft ? refsGroup : ''}
       <!-- 提交消息 -->
-      <span class="gm-commit-msg">${commit.message}</span>
+      <span class="gm-commit-msg" title="${commit.message}">${commit.message}</span>
       <!-- 引用在右（默认） -->
       ${settings.referencesOnLeft ? '' : refsGroup}
       <!-- 时间 -->
       ${dateCol}
       <!-- 作者 -->
       ${authorCol}
+      <button type="button" class="gm-row-menu-btn gm-commit-menu-btn" data-action="commit-menu"
+        title="${t('common.actions')}" aria-label="${t('common.actions')}" tabindex="-1">${getIcon('more')}</button>
     </div>
   `;
 

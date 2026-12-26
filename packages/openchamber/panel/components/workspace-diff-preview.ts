@@ -7,6 +7,7 @@
  */
 
 import { html } from '../html';
+import { getIcon } from '../icons';
 import { t } from '../i18n';
 import type { FileDiff, WorkspaceEntryRef } from '../state';
 import { renderDiffLines, syncSplitScroll, type DiffLayout } from './diff-lines';
@@ -42,6 +43,10 @@ export interface WorkspaceDiffPreviewUpdate {
   error?: boolean;
   /** 错误态点击重试 */
   onRetry?: () => void;
+  /** 复制当前文件路径 */
+  onCopyPath?: () => void;
+  /** 编辑当前源文件（宿主 files 能力不可用时不传） */
+  onEditSource?: () => void;
   /** 可选：未选中时展示的统计合计；不传则不显示 */
   emptyStats?: WorkspaceDiffEmptyStats | null;
 }
@@ -94,6 +99,8 @@ function samePreviewState(a: WorkspaceDiffPreviewUpdate, b: WorkspaceDiffPreview
     && a.loading === b.loading
     && Boolean(a.error) === Boolean(b.error)
     && Boolean(a.onRetry) === Boolean(b.onRetry)
+    && Boolean(a.onCopyPath) === Boolean(b.onCopyPath)
+    && Boolean(a.onEditSource) === Boolean(b.onEditSource)
     && sameStats(a.emptyStats, b.emptyStats);
 }
 
@@ -114,6 +121,8 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
     loading: false,
     error: false,
     onRetry: undefined,
+    onCopyPath: undefined,
+    onEditSource: undefined,
     emptyStats: null,
   };
   /** 布局在本实例内保持（切换文件不重置）；宽度未知（隐藏/无布局环境）时保持并排 */
@@ -244,6 +253,26 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
         </span>
       `);
     }
+
+    // 文件级快捷操作：复制路径 / 编辑源文件（右键菜单的可见入口）
+    const fileActions = html`<span class="gm-file-diff-preview-actions gm-file-diff-preview-file-actions"></span>`;
+    if (state.onCopyPath) {
+      const copyButton = html`
+        <button type="button" class="gm-file-diff-iconbtn" data-action="copy-path"
+          title="${t('workspace.copyPath')}" aria-label="${t('workspace.copyPath')}">${getIcon('copy')}</button>
+      `;
+      copyButton.addEventListener('click', () => state.onCopyPath?.());
+      fileActions.appendChild(copyButton);
+    }
+    if (state.onEditSource) {
+      const editButton = html`
+        <button type="button" class="gm-file-diff-iconbtn" data-action="edit-source"
+          title="${t('file.editSource')}" aria-label="${t('file.editSource')}">${getIcon('editSource')}</button>
+      `;
+      editButton.addEventListener('click', () => state.onEditSource?.());
+      fileActions.appendChild(editButton);
+    }
+    if (fileActions.childElementCount > 0) title.appendChild(fileActions);
 
     if (hasLineContent) {
       const actions = html`<span class="gm-file-diff-preview-actions"></span>`;

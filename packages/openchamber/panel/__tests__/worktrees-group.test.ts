@@ -110,8 +110,8 @@ describe('worktrees-group', () => {
     expect(rows[1]!.querySelector('.gm-worktree-branch')?.textContent).toBe('feat');
     expect(rows[0]!.querySelector('.gm-worktree-branch-icon')).toBeTruthy();
     expect(rows[0]!.getAttribute('title')).toBe('/repo');
-    // 操作入口改为右键菜单，行内不再有按钮
-    expect(container.querySelectorAll('button').length).toBe(0);
+    // 行内保留 ⋯ 菜单按钮作为右键菜单的可发现入口
+    expect(container.querySelectorAll('button[data-action="worktree-menu"]').length).toBeGreaterThan(0);
     // 数量徽标：复用分组计数 class，保证与本地/远程分组计数同字号、同字重
     const countEl = container.querySelector('[data-worktree-count]');
     expect(countEl?.textContent).toBe('(2)');

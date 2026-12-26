@@ -528,7 +528,7 @@ describe('commit-list', () => {
     expect(menuEl()!.textContent).not.toContain('已选中');
   });
 
-  it('logBranch 切换不应出现分支过滤标签且重置范围锚点（不清空选中）', () => {
+  it('logBranch 切换应显示分支过滤 chip 且重置范围锚点（不清空选中）', () => {
     setupCommits();
     createPanel();
 
@@ -536,9 +536,9 @@ describe('commit-list', () => {
     clickRow('h2', { ctrlKey: true }); // {h1, h2}
     setState(s => { s.logBranch = 'dev'; });
 
-    // 分支过滤标签已移除（对齐 IDEA：无分支胶囊，过滤状态由分支面板选中高亮承载）
-    expect(container.textContent).not.toContain('分支:');
-    expect(container.querySelector('[data-action="btn-clear-branch"]')).toBeNull();
+    // 分支过滤以可移除 chip 明示
+    expect(container.textContent).toContain('分支: dev');
+    expect(container.querySelector('.gm-commit-filter-chip[data-action="chip-branch"]')).toBeTruthy();
     // 源码实际行为：logBranch 切换不清空 selectedCommits
     expect(selectedHashes()).toEqual(['h1', 'h2']);
 
@@ -644,12 +644,12 @@ describe('commit-list', () => {
     expect(container.querySelectorAll('[data-hash]').length).toBe(4);
   });
 
-  it('渲染应该只产生工具栏与列表两个顶层区块且 Kit 控件就位', () => {
+  it('渲染应该只产生工具栏、多选条与列表顶层区块且 Kit 控件就位', () => {
     setupCommits();
     createPanel();
 
-    // 顶层只有工具栏与列表两个节点（容器清空逻辑不应残留任何文本）
-    expect(container.childNodes.length).toBe(2);
+    // 顶层只有工具栏、多选操作条与列表三个节点（容器清空逻辑不应残留任何文本）
+    expect(container.childNodes.length).toBe(3);
     expect(container.textContent).not.toContain('Stryker was here!');
 
     // 右侧角三项都应渲染出自绘图标按钮（button+getIcon，含 svg 图标）
@@ -779,14 +779,14 @@ describe('commit-list', () => {
     expect(badgeOf('h4', 'feature/y')!.getAttribute('data-tone')).toBe('info');
   });
 
-  it('创建面板时若已有 logBranch 不应出现分支过滤标签', () => {
+  it('创建面板时若已有 logBranch 应显示分支过滤 chip', () => {
     setupCommits();
     setState(s => { s.logBranch = 'dev'; });
     createPanel();
 
-    // 分支过滤标签已移除：容器与分支胶囊均不渲染，过滤状态仍保留在 state 中
-    expect(container.textContent).not.toContain('分支:');
-    expect(container.querySelector('[data-action="btn-clear-branch"]')).toBeNull();
+    // 分支过滤以可移除 chip 明示，过滤状态仍保留在 state 中
+    expect(container.textContent).toContain('分支: dev');
+    expect(container.querySelector('.gm-commit-filter-chip[data-action="chip-branch"]')).toBeTruthy();
     expect(getState().logBranch).toBe('dev');
     // 不应因缺少标签元素抛出异常
     expect(windowErrors).toEqual([]);
@@ -872,7 +872,7 @@ describe('commit-list', () => {
     }
   });
 
-  it('仅 logBranch 变化不应出现分支过滤标签且不重建提交行', () => {
+  it('仅 logBranch 变化应更新分支过滤 chip 且不重建提交行', () => {
     setupCommits();
     createPanel();
 
@@ -880,8 +880,8 @@ describe('commit-list', () => {
     setState(s => { s.logBranch = 'dev'; });
 
     expect(row('h1')).toBe(before); // 行元素引用未变 → 未整体重渲染
-    expect(container.querySelector('[data-action="btn-clear-branch"]')).toBeNull();
-    expect(container.textContent).not.toContain('分支:');
+    expect(container.querySelector('.gm-commit-filter-chip[data-action="chip-branch"]')).toBeTruthy();
+    expect(container.textContent).toContain('分支: dev');
   });
 
   it('Ctrl 建立的锚点与普通点击锚点都应支持后续 Shift 范围选', () => {
@@ -984,7 +984,8 @@ describe('commit-list', () => {
       await vi.waitFor(() => {
         expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
           kind: 'error',
-          message: expect.stringContaining('加载提交列表失败'),
+          message: '加载提交记录失败，请刷新后重试',
+          copy: { text: '网络异常' },
         }));
       });
       expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('refresh_commits_error'));
@@ -1108,7 +1109,7 @@ describe('commit-list', () => {
     expect(rowOrder()).toEqual(['h1', 'h2', 'h3', 'h4']);
   });
 
-  it('logBranch 与非默认排序并存时过滤容器应只含排序标签且文案随排序模式切换', () => {
+  it('logBranch 与非默认排序并存时过滤容器同时包含分支 chip 与排序标签', () => {
     setupCommits();
     createPanel();
     setState(s => {
@@ -1116,11 +1117,11 @@ describe('commit-list', () => {
       s.sortMode = 'author-asc';
     });
 
-    // 容器只含排序标签：分支过滤标签已移除，不出现分支胶囊与清除按钮
+    // 容器同时包含分支 chip 与排序标签
     const clearSort = container.querySelector('[data-action="btn-clear-sort"]') as HTMLElement;
     expect(clearSort.parentElement?.textContent).toContain('排序: 作者');
-    expect(container.textContent).not.toContain('分支:');
-    expect(container.querySelector('[data-action="btn-clear-branch"]')).toBeNull();
+    expect(container.textContent).toContain('分支: dev');
+    expect(container.querySelector('.gm-commit-filter-chip[data-action="chip-branch"]')).toBeTruthy();
 
     // 排序标签 × 只重置排序，不影响分支过滤状态
     clearSort.click();
@@ -1322,9 +1323,9 @@ describe('commit-list', () => {
     expect(getState().selectedCommit).toBe(commits[2]);
     expect(selectedHashes()).toEqual(['h3']);
     expect(onCommitSelect).toHaveBeenCalledWith(commits[2]);
-    // 分支过滤标签已移除：不渲染分支胶囊与清除按钮（过滤状态由分支面板高亮承载）
-    expect(container.querySelector('[data-action="btn-clear-branch"]')).toBeNull();
-    expect(container.textContent).not.toContain('分支:');
+    // 分支过滤以可移除 chip 明示（过滤状态同时由分支面板高亮承载）
+    expect(container.querySelector('.gm-commit-filter-chip[data-action="chip-branch"]')).toBeTruthy();
+    expect(container.textContent).toContain('分支: dev');
   });
 
   it('跳转对话框：未命中应显示未找到提示且保持打开', () => {
@@ -2531,7 +2532,7 @@ describe('commit-list', () => {
     expect(windowErrors).toEqual([]); // 全程不抛错
   });
 
-  it('路径不存在导致返回空列表时应显示暂无提交记录且不抛错', async () => {
+  it('路径不存在导致返回空列表时应显示无匹配空态与清除入口且不抛错', async () => {
     setupCommits();
     createPanel();
     setState(s => { s.filterPaths = ['not-exist/']; });
@@ -2540,9 +2541,10 @@ describe('commit-list', () => {
     kitBtn('btn-refresh').click();
 
     await vi.waitFor(() => {
-      expect(container.textContent).toContain('暂无提交记录');
+      expect(container.textContent).toContain('没有符合当前搜索或筛选条件的提交');
+      expect(container.querySelector('[data-action="empty-clear-filters"]')).toBeTruthy();
     });
-    expect(windowErrors).toEqual([]); // 现有空态承接，不抛错
+    expect(windowErrors).toEqual([]); // 空态承接，不抛错
   });
 
   it('过滤按钮文案应为 zh-CN 的 i18n 文案', () => {
@@ -2843,4 +2845,64 @@ describe('commit-list', () => {
     expect(findItem('编辑提交信息')?.classList.contains('gm-ctx-item-disabled')).toBe(false);
     expect(findItem('删除提交')?.classList.contains('gm-ctx-item-disabled')).toBe(false);
   });
+
+  it('搜索无匹配时显示无匹配空态与清除筛选按钮，点击后恢复列表', async () => {
+    setupCommits();
+    createPanel();
+    setState(s => { s.commitSearch = 'no-such-commit'; });
+
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('没有符合当前搜索或筛选条件的提交');
+    });
+    const clear = container.querySelector('[data-action="empty-clear-filters"]') as HTMLElement;
+    expect(clear).toBeTruthy();
+    clear.click();
+    await vi.waitFor(() => {
+      expect(getState().commitSearch).toBe('');
+      expect(container.querySelector('[data-hash]')).toBeTruthy();
+    });
+  });
+
+  it('多选提交后显示操作条，可复制哈希并清空选择', async () => {
+    setupCommits();
+    createPanel();
+    clickRow('h1');
+    clickRow('h2', { ctrlKey: true });
+
+    const bar = container.querySelector('.gm-commit-selection-bar') as HTMLElement;
+    expect(bar.hidden).toBe(false);
+    expect(bar.textContent).toContain('已选中 2 个提交');
+    const copy = bar.querySelector('[data-action="sel-copy"]') as HTMLElement;
+    copy.click();
+    await vi.waitFor(() => {
+      expect(writeClipboardMock).toHaveBeenCalled();
+      expect(String(writeClipboardMock.mock.calls[0][0])).toContain('\n');
+    });
+
+    (bar.querySelector('[data-action="sel-clear"]') as HTMLElement).click();
+    expect(getState().selectedCommits.size).toBe(0);
+    expect(bar.hidden).toBe(true);
+  });
+
+  it('提交行提供 option 语义、完整消息 title 与行内 ⋯ 菜单入口', async () => {
+    const commits = setupCommits();
+    createPanel();
+    clickRow('h1');
+
+    const rowEl = row('h1');
+    expect(rowEl.getAttribute('role')).toBe('option');
+    expect(rowEl.getAttribute('aria-selected')).toBe('true');
+    expect(rowEl.getAttribute('title')).toBe(commits[0].message);
+    const list = container.querySelector('.gm-commit-list') as HTMLElement;
+    expect(list.getAttribute('role')).toBe('listbox');
+    expect(list.getAttribute('aria-activedescendant')).toBe(`gm-commit-${commits[0].hash}`);
+
+    const menuBtn = rowEl.querySelector('[data-action="commit-menu"]') as HTMLElement;
+    expect(menuBtn).toBeTruthy();
+    menuBtn.click();
+    await vi.waitFor(() => {
+      expect(document.getElementById('git-context-menu')).toBeTruthy();
+    });
+  });
+
 });

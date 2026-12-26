@@ -143,7 +143,7 @@ function findMenuItem(menu: HTMLElement, label: string): HTMLElement | undefined
  * @returns 链接元素，找不到返回 undefined
  */
 function findNotifyLink(label: string): HTMLElement | undefined {
-  return Array.from(document.querySelectorAll(`#${NOTIFY_ID} a`))
+  return Array.from(document.querySelectorAll(`#${NOTIFY_ID} button`))
     .find(el => el.textContent === label) as HTMLElement | undefined;
 }
 
@@ -663,6 +663,9 @@ describe('context-menu', () => {
 
       showContextMenu(createContextMenuEvent(), branch, service, DIRECTORY);
       findMenuItem(getMenu(), '删除分支')!.click();
+      // 批量删除先弹出确认框
+      expect(document.getElementById('confirm-message')?.textContent).toContain('2');
+      clickConfirmOk();
       await flush();
 
       // 关键断言：两个分支都要被删，而不只是右键的 dev
@@ -705,7 +708,7 @@ describe('context-menu', () => {
       const card = document.getElementById(NOTIFY_ID);
       expect(card).toBeTruthy();
       expect(card!.textContent).toContain('已删除的分支: dev');
-      expect(Array.from(card!.querySelectorAll('a')).map(a => a.textContent))
+      expect(Array.from(card!.querySelectorAll('button')).map(a => a.textContent))
         .toEqual(['还原', '删除跟踪的分支']);
 
       expect(service.getBranches).toHaveBeenCalledWith(DIRECTORY);
@@ -856,7 +859,7 @@ describe('context-menu', () => {
       const card = document.getElementById(NOTIFY_ID);
       expect(card).toBeTruthy();
       expect(card!.textContent).toContain('已删除的分支: dev');
-      expect(card!.querySelectorAll('a')).toHaveLength(0);
+      expect(card!.querySelectorAll('button')).toHaveLength(0);
       expect(findNotifyLink('还原')).toBeUndefined();
       expect(findNotifyLink('删除跟踪的分支')).toBeUndefined();
     });
@@ -900,7 +903,8 @@ describe('context-menu', () => {
       expect(host.toast).toHaveBeenCalledTimes(1);
       const request = vi.mocked(host.toast).mock.calls[0][0];
       expect(request.kind).toBe('error');
-      expect(String(request.message)).toBe("删除分支失败: error: cannot delete branch 'dev'");
+      expect(String(request.message)).toBe('删除分支失败');
+      expect(String((request.copy as { text: string }).text)).toContain("cannot delete branch 'dev'");
       expect(deleteBranchOkButton()).toBeNull();
     });
 
@@ -915,7 +919,8 @@ describe('context-menu', () => {
       expect(host.toast).toHaveBeenCalledTimes(1);
       const request = vi.mocked(host.toast).mock.calls[0][0];
       expect(request.kind).toBe('error');
-      expect(String(request.message)).toBe('删除分支失败: 网络连接中断');
+      expect(String(request.message)).toBe('删除分支失败');
+      expect(String((request.copy as { text: string }).text)).toBe('网络连接中断');
       expect(deleteBranchOkButton()).toBeNull();
     });
 
@@ -1605,7 +1610,8 @@ describe('context-menu', () => {
       // 回归：此前只写 console，用户点菜单后界面毫无变化
       expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
         kind: 'error',
-        message: expect.stringContaining('diff 服务不可用'),
+        message: '分支比较失败',
+        copy: { text: 'diff 服务不可用' },
       }));
       // 仍写结构化日志便于排查
       const errorSpy = vi.mocked(console.error);
@@ -1968,7 +1974,7 @@ describe('context-menu', () => {
       typeBranch('feature/enter');
 
       // 非 Enter 按键：不创建、对话框保持打开
-      branchInputNode().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      branchInputNode().dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
       await flush();
       expect(service.checkoutNewBranch).not.toHaveBeenCalled();
       expect(branchInputNode()).toBeTruthy();

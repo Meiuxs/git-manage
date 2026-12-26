@@ -304,4 +304,33 @@ describe('createCommitForm', () => {
     expect(() => form.update({ busy: true })).not.toThrow();
     expect(container.children.length).toBe(0);
   });
+
+  it('表单禁用时通过 title 与可见提示行说明原因，可提交时展示快捷键', () => {
+    const { container, subject, commit, commitPush } = setup();
+    const hint = container.querySelector('.gm-commit-hint') as HTMLElement;
+    expect(hint.hidden).toBe(false);
+    expect(hint.textContent).toBe('Commit message cannot be empty');
+    expect(commit.title).toBe('Commit message cannot be empty');
+    expect(commitPush.title).toBe('Commit message cannot be empty');
+
+    typeInto(subject, '标题');
+    expect(hint.hidden).toBe(true);
+    expect(commit.title).toBe('Ctrl/Cmd+Enter to commit');
+  });
+
+  it('canPush=false 时仅禁用提交并推送并展示原因，普通提交仍可用', () => {
+    const { container, subject, commit, commitPush, submits } = setup({
+      canPush: false,
+      pushDisabledReason: 'No remote repository configured',
+    });
+    typeInto(subject, '标题');
+    const hint = container.querySelector('.gm-commit-hint') as HTMLElement;
+    expect(commit.disabled).toBe(false);
+    expect(commitPush.disabled).toBe(true);
+    expect(commitPush.title).toBe('No remote repository configured');
+    expect(hint.textContent).toBe('No remote repository configured');
+    commitPush.click();
+    expect(submits).toEqual([]);
+  });
+
 });

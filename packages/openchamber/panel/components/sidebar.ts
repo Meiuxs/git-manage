@@ -97,7 +97,7 @@ const ITEMS: readonly SidebarItem[] = [
   // 顺序对齐 IDEA：收起/展开分支面板位于最前，其余动作紧随其后
   { key: 'hideBranches', icon: 'hideBranches', titleKey: 'sidebar.hideBranches', handler: 'onToggleBranchPanel' },
   { key: 'newBranch', icon: 'newBranch', titleKey: 'sidebar.newBranch', handler: 'onNewBranch' },
-  { key: 'refresh', icon: 'updateSelected', titleKey: 'sidebar.update', handler: 'onRefresh' },
+  { key: 'refresh', icon: 'refresh', titleKey: 'sidebar.refresh', handler: 'onRefresh' },
   { key: 'delete', icon: 'deleteBranch', titleKey: 'sidebar.deleteBranch', handler: 'onDeleteBranch' },
   { key: 'compare', icon: 'compareBranch', titleKey: 'sidebar.compareBranch', handler: 'onCompareBranch' },
   { key: 'search', icon: 'search', titleKey: 'sidebar.showMyBranches', handler: 'onToggleMyBranches' },
@@ -237,7 +237,8 @@ export function createSidebar(
       case 'newBranch':
         return localBranches.length === 0 ? t('sidebar.newBranchUnavailable') : null;
       case 'refresh':
-        return hasRemote ? null : t('sidebar.updateUnavailable');
+        // 刷新本地数据不依赖远程配置，始终可用
+        return null;
       case 'fetch':
         // 进行中禁用（防重入）；未配置远程时禁用
         if (state.fetching) return t('sidebar.fetchInProgress');
