@@ -904,7 +904,8 @@ describe('context-menu', () => {
       expect(host.toast).toHaveBeenCalledTimes(1);
       const request = vi.mocked(host.toast).mock.calls[0][0];
       expect(request.kind).toBe('error');
-      expect(String(request.message)).toBe("删除分支失败: error: cannot delete branch 'dev'");
+      expect(String(request.message)).toBe('删除分支失败');
+      expect(request.copy).toEqual({ text: "error: cannot delete branch 'dev'" });
       expect(deleteBranchOkButton()).toBeNull();
     });
 
@@ -919,7 +920,8 @@ describe('context-menu', () => {
       expect(host.toast).toHaveBeenCalledTimes(1);
       const request = vi.mocked(host.toast).mock.calls[0][0];
       expect(request.kind).toBe('error');
-      expect(String(request.message)).toBe('删除分支失败: 网络连接中断');
+      expect(String(request.message)).toBe('删除分支失败');
+      expect(request.copy).toEqual({ text: '网络连接中断' });
       expect(deleteBranchOkButton()).toBeNull();
     });
 
@@ -1641,7 +1643,7 @@ describe('context-menu', () => {
       // 回归：此前只写 console，用户点菜单后界面毫无变化
       expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
         kind: 'error',
-        message: expect.stringContaining('diff 服务不可用'),
+        copy: { text: 'diff 服务不可用' },
       }));
       // 仍写结构化日志便于排查
       const errorSpy = vi.mocked(console.error);
@@ -2033,7 +2035,7 @@ describe('context-menu', () => {
 
     // 错误信息含多行文件清单，toast 应给出可读原因而非原文堆叠
     const toastArg = toastMock.mock.calls.at(-1)?.[0] as { message: string } | undefined;
-    expect(toastArg?.message).toContain('请先提交或暂存改动');
+    expect(toastArg?.message).toContain('提交或暂存');
   });
 
   it('分支已存在时应提示分支已存在', async () => {
@@ -2097,6 +2099,61 @@ describe('context-menu', () => {
       findMenuItem(getMenu(), '复制标签名')!.click();
       await flush();
       expect(writeClipboardMock).toHaveBeenCalledWith('v1.0');
+    });
+  });
+
+
+  describe('过期引用自动恢复', () => {
+    it('签出失败提示分支不存在时应刷新引用并给出友好提示', async () => {
+      const service = createMockService();
+      vi.mocked(service.checkoutBranch).mockRejectedValueOnce(
+        new Error("error: pathspec 'feature' did not match any file(s) known to git"),
+      );
+      vi.mocked(service.getBranches).mockResolvedValue([{ name: 'main', isCurrent: true, isRemote: false }]);
+      vi.mocked(service.getBranches).mockClear();
+      vi.mocked(host.toast).mockClear();
+      setState(s => {
+        s.branches = [
+          { name: 'main', isCurrent: true, isRemote: false },
+          { name: 'feature', isCurrent: false, isRemote: false },
+        ];
+        s.selectedBranch = s.branches[1]!;
+        s.lastRefreshedAt = Date.now();
+      });
+
+      showContextMenu(createContextMenuEvent(), branch, service, DIRECTORY);
+      findMenuItem(getMenu(), '签出分支')!.click();
+      await flush();
+
+      // 刷新后的分支列表不含 feature，选中态被清理
+      expect(service.getBranches).toHaveBeenCalled();
+      expect(getState().branches.every(b => b.name !== 'feature')).toBe(true);
+      expect(getState().selectedBranch).toBeNull();
+      expect(host.toast).toHaveBeenCalledWith(expect.objectContaining({
+        kind: 'error',
+        message: expect.stringContaining('列表已刷新'),
+      }));
+    });
+  });
+
+
+  describe('分支已在其他 worktree 检出', () => {
+    it('签出失败时应提示 worktree 路径而不是原始 git 报错', async () => {
+      const service = createMockService();
+      vi.mocked(service.checkoutBranch).mockRejectedValueOnce(
+        new Error("fatal: 'feature' is already used by worktree at '/tmp/git-manage-refresh'"),
+      );
+      vi.mocked(host.toast).mockClear();
+      setState(s => { s.branches = [{ name: 'main', isCurrent: true, isRemote: false }, { name: 'feature', isCurrent: false, isRemote: false }]; });
+
+      showContextMenu(createContextMenuEvent(), branch, service, DIRECTORY);
+      findMenuItem(getMenu(), '签出分支')!.click();
+      await flush();
+
+      expect(host.toast).toHaveBeenCalledWith(expect.objectContaining({
+        kind: 'error',
+        message: expect.stringContaining('/tmp/git-manage-refresh'),
+      }));
     });
   });
 

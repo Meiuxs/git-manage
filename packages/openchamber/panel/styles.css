@@ -4090,10 +4090,29 @@ body.gm-resizing-v {
 }
 
 .gm-status-refreshed {
+  border: none;
+  padding: 0 2px;
+  background: transparent;
   color: var(--gm-faint);
+  font-family: var(--gm-font);
   font-size: var(--gm-text-2xs);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  cursor: pointer;
+}
+
+.gm-status-refreshed:hover {
+  color: var(--gm-fg);
+  text-decoration: underline;
+}
+
+.gm-status-refreshed:focus-visible {
+  outline: 2px solid var(--gm-focus);
+  outline-offset: -2px;
+}
+
+.gm-status-refreshed--stale {
+  color: var(--gm-warning-text);
 }
 
 .gm-status-actions {
@@ -7001,6 +7020,32 @@ body.gm-resizing-h {
 }
 
 .gm-branch-more:focus-visible {
+  outline: 2px solid var(--gm-focus);
+  outline-offset: -2px;
+}
+
+
+/* 比较视图内联错误附带的复制按钮 */
+.gm-compare-error-copy {
+  margin-left: 6px;
+  padding: 0 6px;
+  height: 22px;
+  border: none;
+  border-radius: var(--gm-small-radius);
+  background: var(--gm-surface-2);
+  box-shadow: var(--gm-edge);
+  color: var(--gm-muted);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-2xs);
+  cursor: pointer;
+}
+
+.gm-compare-error-copy:hover {
+  background: var(--gm-hover);
+  color: var(--gm-fg);
+}
+
+.gm-compare-error-copy:focus-visible {
   outline: 2px solid var(--gm-focus);
   outline-offset: -2px;
 }

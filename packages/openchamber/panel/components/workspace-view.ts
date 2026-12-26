@@ -66,8 +66,8 @@ export interface WorkspaceViewOptions {
   directory: string;
   progress: { start: () => void; done: () => void };
   confirm: (message: string, danger?: boolean) => Promise<boolean>;
-  alert: (message: string) => void;
-  toast: (kind: 'error' | 'info', message: string) => void;
+  alert: (message: string, copyText?: string) => void;
+  toast: (kind: 'error' | 'info', message: string, copy?: true | { text: string }) => void;
   /** 提交成功后的历史刷新 */
   onCommitted: () => Promise<void>;
   /** 工作区整体干净状态变化（用于收起右栏差异预览，只保留一处居中提示） */
@@ -717,7 +717,8 @@ export function createWorkspaceView(
       sync();
       if (next) void loadDiff(next);
     } catch (error) {
-      options.toast('error', formatOperationError(errorText(error), 'op.failed').message);
+      const payload = formatOperationError(errorText(error), 'op.failed');
+      options.toast('error', payload.message, payload.copy);
       await refreshNow();
     } finally {
       setBusy(false);
@@ -755,7 +756,8 @@ export function createWorkspaceView(
       sync();
       if (next) void loadDiff(next);
     } catch (error) {
-      options.toast('error', formatOperationError(errorText(error), 'op.failed').message);
+      const payload = formatOperationError(errorText(error), 'op.failed');
+      options.toast('error', payload.message, payload.copy);
       await refreshNow();
     } finally {
       setBusy(false);
@@ -792,7 +794,8 @@ export function createWorkspaceView(
         onSave: async (next) => { await host.writeFile(path, next); },
       });
     } catch (error) {
-      options.toast('error', errorText(error));
+      const payload = formatOperationError(errorText(error), 'op.failed');
+      options.toast('error', payload.message, payload.copy);
     }
   };
 
@@ -909,7 +912,8 @@ export function createWorkspaceView(
       const fallbackKey = operation === 'merge'
         ? 'workspace.continueMergeFailed'
         : 'conflict.continueRebaseFailed';
-      options.toast('error', formatOperationError(raw, fallbackKey).message);
+      const payload = formatOperationError(raw, fallbackKey);
+      options.toast('error', payload.message, payload.copy);
     } finally {
       options.progress.done();
       setBusy(false);
@@ -936,7 +940,8 @@ export function createWorkspaceView(
       const fallbackKey = operation === 'merge'
         ? 'conflict.abortFailed'
         : 'conflict.abortRebaseFailed';
-      options.toast('error', formatOperationError(raw, fallbackKey).message);
+      const payload = formatOperationError(raw, fallbackKey);
+      options.toast('error', payload.message, payload.copy);
     } finally {
       options.progress.done();
       setBusy(false);
@@ -1067,11 +1072,16 @@ export function createWorkspaceView(
         else options.toast('error', t('workspace.pushFailed'));
       }
     } catch (error) {
-      // 钩子输出可能很长：只展示尾部 10 行，完整内容仍在 console
-      const lines = errorText(error).split('\n');
-      const tail = lines.slice(-10).join('\n');
-      const truncation = lines.length > 10 ? '…\n' : '';
-      options.alert(`${t('workspace.hookFailed')}\n\n${truncation}${tail}`);
+      const raw = errorText(error);
+      if (raw === t('workspace.commitEmpty')) {
+        options.toast('error', t('workspace.commitEmpty'));
+      } else {
+        // 钩子输出可能很长：只展示尾部 10 行，完整内容通过「复制」按钮保留
+        const lines = raw.split('\n');
+        const tail = lines.slice(-10).join('\n');
+        const truncation = lines.length > 10 ? '…\n' : '';
+        options.alert(`${t('workspace.hookFailed')}\n\n${truncation}${tail}`, raw);
+      }
     } finally {
       options.progress.done();
       setBusy(false);
@@ -1137,9 +1147,8 @@ export function createWorkspaceView(
       const raw = errorText(error);
       console.error(JSON.stringify({ prefix: '[workspace]', event: 'push_error', error: raw }));
       const rejected = raw.toLowerCase().includes('rejected') || raw.toLowerCase().includes('non-fast-forward');
-      options.alert(rejected
-        ? t('workspace.pushRejected')
-        : formatOperationError(raw, 'workspace.pushFailed').message);
+      const payload = formatOperationError(raw, 'workspace.pushFailed');
+      options.alert(rejected ? t('workspace.pushRejected') : payload.message, raw);
     } finally {
       options.progress.done();
       await refreshNow();

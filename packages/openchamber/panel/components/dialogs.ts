@@ -400,7 +400,8 @@ export function showCreateBranchDialog(options: CreateBranchDialogOptions): void
       // 建分支失败最常见原因是工作区有改动或分支重名，按原因给出可读文案，
       // 原始错误由 showOperationError 保留在可复制的详情里
       const reason = classifyCreateBranchError(errorText(e));
-      showOperationError(e, reason, '[dialog]', 'create_branch_error');
+      const fallbackKey = reason === 'op.branchCreateGeneric' ? 'op.newBranchFailed' : reason;
+      showOperationError(e, fallbackKey, '[dialog]', 'create_branch_error');
       return;
     }
     close();
@@ -1534,11 +1535,11 @@ export function showDeleteBranchDialog(
       const { code, message } = parseDeleteBranchError(e);
       if (code === 'NOT_FOUND') {
         showError(t('branch.notFound', { name: branchName }));
-      } else if (code === 'GIT_ERROR') {
-        showError(formatOperationError(message, 'branch.deleteFailed').message);
       } else {
-        // 非 JSON（网络层等）与未知 code 原样展示
-        showError(message);
+        const payload = formatOperationError(message, 'branch.deleteFailed');
+        showError(payload.message);
+        // 友好文案就地显示；完整原始日志通过 toast 的复制按钮提供
+        void host.toast({ kind: 'error', ...payload, dismiss: true }).catch(() => {});
       }
       console.debug(JSON.stringify({
         prefix: '[dialog]',
@@ -1674,9 +1675,12 @@ export function showRewordCommitDialog(
       void onConfirm(next)
         .then(() => { close(); })
         .catch((e: unknown) => {
-          // 失败就地展示，保持对话框打开便于修改后重试
-          errorText = e instanceof Error ? e.message : String(e);
+          // 失败就地展示友好文案，完整原始日志通过 toast 复制按钮提供
+          const message = e instanceof Error ? e.message : String(e);
+          const payload = formatOperationError(message, 'op.failed');
+          errorText = payload.message;
           renderError();
+          void host.toast({ kind: 'error', ...payload, dismiss: true }).catch(() => {});
         })
         .finally(() => {
           pending = false;
@@ -1774,7 +1778,7 @@ export function showConfirmDialog(
  * @param message 正文（按纯文本渲染，保留换行）
  * @param titleKey 标题文案键
  */
-export function showAlertDialog(message: string, titleKey = 'dialog.error'): void {
+export function showAlertDialog(message: string, titleKey = 'dialog.error', copyText?: string): void {
   const kit = new KitHandles();
   const overlay = html`
     <div class="gm-dialog-overlay gm-dialog-overlay--top">
@@ -1782,6 +1786,7 @@ export function showAlertDialog(message: string, titleKey = 'dialog.error'): voi
         <div class="gm-dialog-title">${t(titleKey)}</div>
         <pre class="gm-dialog-pre"></pre>
         <div class="gm-dialog-actions">
+          <div data-alert-copy class="gm-dialog-slot"></div>
           <div data-alert-ok class="gm-dialog-slot"></div>
         </div>
       </div>
@@ -1802,6 +1807,23 @@ export function showAlertDialog(message: string, titleKey = 'dialog.error'): voi
     overlay.remove();
   };
   untrack = registerDialogClose(close);
+  if (copyText) {
+    let copyHandle: ButtonHandle | null = null;
+    copyHandle = mountBtn(kit, overlay.querySelector('[data-alert-copy]') as HTMLElement, {
+      label: t('detail.copy'),
+      variant: 'secondary',
+      onClick: () => {
+        void Promise.resolve()
+          .then(() => host.writeClipboard(copyText))
+          .then(() => { copyHandle?.update({ label: t('detail.copied') }); })
+          .catch(() => {
+            console.error(JSON.stringify({ prefix: '[dialog]', event: 'alert_copy_failed' }));
+          });
+      },
+    });
+  } else {
+    overlay.querySelector('[data-alert-copy]')?.remove();
+  }
   mountBtn(kit, overlay.querySelector('[data-alert-ok]') as HTMLElement, {
     label: t('dialog.ok'),
     variant: 'default',

@@ -8,6 +8,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { showOperationError } from '../components/errors';
 
 /** 捕获的项目切换条参数（仅测试手动切换相关状态） */
 type CapturedProjectOptions = {
@@ -151,7 +152,10 @@ vi.mock('../components/dialogs', () => ({
   closeAllDialogs: vi.fn(),
 }));
 vi.mock('../components/settings-menu', () => ({ showSettingsMenu: vi.fn() }));
-vi.mock('../components/errors', () => ({ showOperationError: vi.fn() }));
+vi.mock('../components/errors', () => ({
+  showOperationError: vi.fn(),
+  formatOperationError: vi.fn(() => ({ message: '', copy: { text: '' } })),
+}));
 vi.mock('../components/batch-delete', () => ({ deleteBranches: vi.fn(), resolveDeleteTargets: vi.fn() }));
 vi.mock('../components/commit-list', () => ({ filterCommits: vi.fn() }));
 
@@ -775,10 +779,12 @@ describe('main 底部页签（Kit mountTabs）', () => {
       await flush();
 
       expect(projectOptions.current?.getActiveDirectory()).toBe('/repo');
-      expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
-        kind: 'error',
-        message: '打开工作树失败，请检查路径后重试',
-      }));
+      expect(showOperationError).toHaveBeenCalledWith(
+        expect.any(Error),
+        'worktree.openFailed',
+        '[main]',
+        'open_worktree_probe_error',
+      );
     } finally {
       errorSpy.mockRestore();
     }

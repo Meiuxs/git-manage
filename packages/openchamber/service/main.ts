@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { getRepoChangeId } from "./repo-watch";
 import { realpathSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
 import {
@@ -693,6 +694,10 @@ async function dispatchRoute(
           ...(job.error ? { error: job.error } : {}),
           ...(job.state === "done" && job.result !== undefined ? { result: job.result } : {}),
         });
+      }
+      case "/git-change-id": {
+        // 外部 git 操作监听：面板低频轮询变更序号，变化后再刷新数据
+        return Response.json(await getRepoChangeId(directory));
       }
       case "/git-version": {
         // 供面板核对本机 git 是否满足最低版本（UOS 自带 2.20.1）

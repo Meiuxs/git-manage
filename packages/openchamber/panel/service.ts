@@ -845,6 +845,14 @@ export function createServiceClient(host: HostClient) {
 
   // ── 仓库信息 API ──
 
+  /**
+   * 获取仓库变更标识（service 侧 fs.watch 监听 .git 变化的序号）
+   * 序号变化说明外部执行了分支/标签/工作区等 git 操作
+   */
+  async function getRepoChangeId(directory: string): Promise<{ id: string | null }> {
+    return serviceCall<{ id: string | null }>('git-change-id', { directory });
+  }
+
   /** 检查是否是 Git 仓库 */
   async function isGitRepository(directory: string) {
     return serviceCall<boolean>('git-is-repo', { directory });
@@ -927,6 +935,7 @@ export function createServiceClient(host: HostClient) {
     unstageAll,
     createCommit,
     getLegacyFavorites,
+    getRepoChangeId,
     isGitRepository,
     checkGitRepos,
   };

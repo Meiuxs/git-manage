@@ -915,4 +915,21 @@ describe('createWorkspaceView', () => {
     });
   });
 
+
+  it('暂存失败时友好提示并传完整原始日志供复制', async () => {
+    const service = createService();
+    service.stageFiles.mockRejectedValueOnce(new Error('fatal: no space left on device'));
+    const { view, options } = setup(service);
+    await view.refreshNow();
+
+    (document.querySelector('[data-action="toggle"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(options.toast).toHaveBeenCalledWith(
+        'error',
+        expect.stringContaining('磁盘空间不足'),
+        { text: 'fatal: no space left on device' },
+      );
+    });
+  });
+
 });

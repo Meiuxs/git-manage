@@ -40,7 +40,12 @@ export function createBranchPanel(
   onOpenWorktree?: (worktree: WorktreeInfo) => void,
   onRetryBranches?: () => void,
   onTagSelect?: (tagName: string) => void,
-): { dispose: () => void; expandAll: () => void; collapseAll: () => void } {
+): {
+  dispose: () => void;
+  expandAll: () => void;
+  collapseAll: () => void;
+  refreshWorktrees: () => Promise<void>;
+} {
   let disposed = false;
   let listContainer: HTMLElement | null = null;
   /** 分支分组容器（Worktrees 分组是它的兄弟节点，分支刷新不会清掉工作树） */
@@ -579,7 +584,14 @@ export function createBranchPanel(
     renderList();
   };
 
-  return { dispose, expandAll, collapseAll };
+  return {
+    dispose,
+    expandAll,
+    collapseAll,
+    refreshWorktrees: async () => {
+      await worktreesGroup?.refresh();
+    },
+  };
 
   /**
    * 按文件夹名分组分支
@@ -860,6 +872,14 @@ export function createBranchPanel(
         title="${t('branch.moreActions')}" aria-label="${t('branch.moreActions')}">${getIcon('more')}</button>
     `;
     const actionButtons = branch.isCurrent ? [menuBtn] : [checkoutBtn, mergeBtn, menuBtn];
+    const worktreeHint = branch.worktreePath && branch.worktreePath !== directory
+      ? t('branch.checkedOutInWorktree', { path: branch.worktreePath })
+      : null;
+    const branchTitle = worktreeHint ? `${branch.name} · ${worktreeHint}` : branch.name;
+    if (worktreeHint) {
+      checkoutBtn.title = worktreeHint;
+      checkoutBtn.setAttribute('aria-label', worktreeHint);
+    }
     return html`
       <div 
         class="${itemClass}"
@@ -869,7 +889,7 @@ export function createBranchPanel(
         aria-level="${level}"
         aria-selected="${isSelected ? 'true' : 'false'}"
         ${branch.isCurrent ? raw('aria-current="true"') : ''}
-        title="${branch.name}"
+        title="${branchTitle}"
       >
         <span class="${iconClass}" aria-hidden="true">${getIcon(itemIcon)}</span>
         <span class="${nameClass}">${displayName}</span>

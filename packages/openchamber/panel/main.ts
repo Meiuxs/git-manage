@@ -25,7 +25,7 @@ import { getIcon } from './icons';
 import { setLocale, t, getLang } from './i18n';
 import { createServiceClient } from './service';
 import { deleteBranches, resolveDeleteTargets } from './components/batch-delete';
-import { showOperationError } from './components/errors';
+import { formatOperationError, showOperationError } from './components/errors';
 import {
   createBranchPanel,
   createCommitListPanel,
@@ -50,6 +50,7 @@ import { bindResizer } from './components/resizer';
 import { filterCommits, refreshCommits } from './components/commit-list';
 import { fetchCommitPage } from './commits';
 import { loadFavorites as loadFavoritesFromStorage, saveFavorites as saveFavoritesToStorage } from './favorites';
+import { applyRefSnapshot } from './stale-recovery';
 
 const root = document.querySelector<HTMLElement>("#root")!;
 const service = createServiceClient(host);
@@ -315,13 +316,7 @@ async function openWorktreeLocalChanges(worktree: WorktreeInfo): Promise<void> {
   try {
     isRepo = await service.isGitRepository(targetDirectory);
   } catch (e) {
-    console.error(JSON.stringify({
-      prefix: '[main]',
-      event: 'open_worktree_probe_error',
-      path: targetDirectory,
-      error: String(e),
-    }));
-    void host.toast({ kind: 'error', message: t('worktree.openFailed') }).catch(() => {});
+    showOperationError(e, 'worktree.openFailed', '[main]', 'open_worktree_probe_error');
     return;
   }
   if (!isRepo) {
@@ -457,7 +452,8 @@ async function render(): Promise<void> {
           <button type="button" class="gm-status-link" data-action="status-return">${t('project.returnToSession')}</button>
         </span>
         <span class="gm-status-spacer"></span>
-        <span class="gm-status-refreshed" data-role="status-refreshed"></span>
+        <button type="button" class="gm-status-refreshed" data-role="status-refreshed"
+          data-action="status-refreshed"></button>
         <span class="gm-status-actions">
           <button type="button" class="gm-status-btn" data-action="status-pull" title="${t('branch.pull')}" aria-label="${t('branch.pull')}">
             ${getIcon('pull')}<span>${t('branch.pull')}</span>
@@ -528,7 +524,11 @@ async function render(): Promise<void> {
       statusRefreshed.textContent = state.lastRefreshedAt
         ? t('status.refreshedAt', { time: formatRefreshedTime(state.lastRefreshedAt) })
         : '';
-      statusRefreshed.title = state.lastRefreshedAt ? new Date(state.lastRefreshedAt).toLocaleString(getLang()) : '';
+      const isStale = Boolean(state.lastRefreshedAt && Date.now() - state.lastRefreshedAt > 60_000);
+      statusRefreshed.classList.toggle('gm-status-refreshed--stale', isStale);
+      statusRefreshed.title = state.lastRefreshedAt
+        ? `${new Date(state.lastRefreshedAt).toLocaleString(getLang())}${isStale ? ` · ${t('status.stale')}` : ''}`
+        : '';
       syncStatusButtons();
     };
     const runStatusSync = async (
@@ -574,13 +574,17 @@ async function render(): Promise<void> {
         await refreshCommits(service, getDir());
       });
     });
-    statusBar.querySelector('[data-action="status-refresh"]')?.addEventListener('click', () => {
+    const onManualRefresh = (): void => {
       void runStatusSync('refresh', async () => {
         await loadBranches();
         await refreshCommits(service, getDir());
         window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
       });
-    });
+    };
+    statusBar.querySelector('[data-action="status-refresh"]')?.addEventListener('click', onManualRefresh);
+    statusBar.querySelector('[data-action="status-refreshed"]')?.addEventListener('click', onManualRefresh);
+    const statusStaleTimer = window.setInterval(syncStatusBar, 30_000);
+    disposables.push({ dispose: () => window.clearInterval(statusStaleTimer) });
     statusBar.querySelector('[data-action="status-return"]')?.addEventListener('click', () => {
       if (sessionDirectory && directory) {
         void switchProject(sessionDirectory, null);
@@ -742,6 +746,85 @@ async function render(): Promise<void> {
     );
     disposables.push(branchPanelComp);
 
+    // 外部 Git 操作监听：轮询 service 变更序号，发现变化后自动刷新仓库数据
+    let changePollActive = true;
+    let changePollTimer: number | null = null;
+    let repoChangeId: string | null = null;
+    let externalRefreshBusy = false;
+    let checksSinceRefresh = 0;
+    const supportsChangeId = typeof (service as unknown as { getRepoChangeId?: unknown }).getRepoChangeId === 'function';
+    const refreshFromExternalChange = async (reason: string): Promise<void> => {
+      if (!changePollActive || externalRefreshBusy || loadingData || rendering) return;
+      externalRefreshBusy = true;
+      try {
+        await loadBranches();
+        await branchPanelComp.refreshWorktrees?.();
+        await refreshCommits(service, getDir());
+        window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
+        console.debug(JSON.stringify({ prefix: '[main]', event: 'external_refresh', reason }));
+      } catch (e) {
+        console.error(JSON.stringify({ prefix: '[main]', event: 'external_refresh_error', reason, error: String(e) }));
+      } finally {
+        externalRefreshBusy = false;
+      }
+    };
+    const checkRepoChanges = async (options: { forceIfStale?: boolean } = {}): Promise<void> => {
+      if (!changePollActive || !supportsChangeId) return;
+      if (loadingData || rendering || document.visibilityState !== 'visible') return;
+      let id: string | null = null;
+      try {
+        const res = await service.getRepoChangeId(getDir());
+        id = res?.id ?? null;
+      } catch {
+        return;
+      }
+      if (!changePollActive || id === null) return;
+      if (repoChangeId === null) {
+        repoChangeId = id;
+      } else if (id !== repoChangeId) {
+        repoChangeId = id;
+        checksSinceRefresh = 0;
+        await refreshFromExternalChange('change-id');
+        return;
+      }
+      const last = getState().lastRefreshedAt;
+      if (options.forceIfStale && (!last || Date.now() - last > 60_000)) {
+        checksSinceRefresh = 0;
+        await refreshFromExternalChange('focus-stale');
+        return;
+      }
+      checksSinceRefresh += 1;
+      if (checksSinceRefresh >= 15 && (!last || Date.now() - last > 60_000)) {
+        checksSinceRefresh = 0;
+        await refreshFromExternalChange('periodic-fallback');
+      }
+    };
+    const scheduleChangePoll = (): void => {
+      if (!changePollActive) return;
+      changePollTimer = window.setTimeout(() => {
+        changePollTimer = null;
+        void checkRepoChanges().finally(scheduleChangePoll);
+      }, 4_000);
+    };
+    const onRepoWindowFocus = (): void => { void checkRepoChanges({ forceIfStale: true }); };
+    const onRepoVisibility = (): void => {
+      if (document.visibilityState === 'visible') void checkRepoChanges({ forceIfStale: true });
+    };
+    if (supportsChangeId) {
+      window.addEventListener('focus', onRepoWindowFocus);
+      document.addEventListener('visibilitychange', onRepoVisibility);
+      disposables.push({
+        dispose: () => {
+          changePollActive = false;
+          if (changePollTimer !== null) window.clearTimeout(changePollTimer);
+          changePollTimer = null;
+          window.removeEventListener('focus', onRepoWindowFocus);
+          document.removeEventListener('visibilitychange', onRepoVisibility);
+        },
+      });
+      void checkRepoChanges().finally(scheduleChangePoll);
+    }
+
     // B 区域: 提交列表 (中间 - 占大部分空间)
     const commitListPanel = html`
       <div class="gm-pane-commits"></div>
@@ -823,10 +906,10 @@ async function render(): Promise<void> {
           await deleteBranches(service, host, getDir(), resolved.targets);
           // 删除后清空多选集合，避免下次操作仍指向已删除分支
           setState(s => { s.selectedBranches = new Set<string>(); });
-          // 刷新分支列表，反映删除结果
+          // 刷新分支/标签/worktree，反映删除结果
           try {
-            const next = await service.getBranches(getDir());
-            setState(s => { s.branches = next; });
+            await loadBranches();
+            window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
           } catch (err) {
             console.error(JSON.stringify({ prefix: '[sidebar]', event: 'reload_branches_error', error: String(err) }));
           }
@@ -1185,9 +1268,9 @@ async function render(): Promise<void> {
       confirm: (message, danger) => new Promise<boolean>((resolve) => {
         showConfirmDialog(message, () => resolve(true), danger ?? false, () => resolve(false));
       }),
-      alert: (message) => { showAlertDialog(message); },
-      toast: (kind, message) => {
-        void host.toast({ kind, message }).catch(() => {});
+      alert: (message, copyText) => { showAlertDialog(message, 'dialog.error', copyText); },
+      toast: (kind, message, copy) => {
+        void host.toast({ kind, message, ...(copy ? { copy } : {}) }).catch(() => {});
       },
       onCommitted: async () => { await loadData(); },
       onCleanChange: (clean) => {
@@ -1770,12 +1853,7 @@ async function loadBranches(): Promise<void> {
     if (typeof service.getTags === 'function') {
       tags = await service.getTags(getDir()).catch(() => null);
     }
-    setState(s => {
-      s.branches = branches;
-      if (tags) s.tags = tags;
-      s.branchesError = false;
-      s.lastRefreshedAt = Date.now();
-    });
+    applyRefSnapshot(branches, tags);
   } catch (e) {
     setState(s => { s.branchesError = true; });
     showOperationError(e, 'branch.loadFailed', '[main]', 'load_branches_error');
@@ -1813,9 +1891,14 @@ async function toggleMyBranches(): Promise<void> {
       // 查询期间用户可能已再次点击关闭，此时不回填标志位
     });
   } catch (e) {
-    console.error(JSON.stringify({ prefix: '[sidebar]', event: 'my_branches_error', error: String(e) }));
+    const message = e instanceof Error ? e.message : String(e);
+    console.error(JSON.stringify({ prefix: '[sidebar]', event: 'my_branches_error', error: message }));
     setState(s => { s.showOnlyMyBranches = false; });
-    void host.toast({ kind: 'error', message: t('sidebar.myBranchesFailed') }).catch((toastErr) => {
+    void host.toast({
+      kind: 'error',
+      ...formatOperationError(message, 'sidebar.myBranchesFailed'),
+      dismiss: true,
+    }).catch((toastErr) => {
       console.error(JSON.stringify({ prefix: '[sidebar]', event: 'my_branches_toast_error', error: String(toastErr) }));
     });
   }

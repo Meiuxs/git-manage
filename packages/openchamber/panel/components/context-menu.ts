@@ -21,6 +21,7 @@ import { deleteBranches, resolveDeleteTargets } from './batch-delete';
 import { refreshCommits } from './commit-list';
 import { saveFavorites as saveFavoritesToStorage } from '../favorites';
 import { bindMenuKeyboard } from './menu-keyboard';
+import { ensureFreshRefs, isStaleRefError, refreshRepositoryRefs } from '../stale-recovery';
 
 /** 隐藏右键菜单 */
 let disposeKeyboard: (() => void) | null = null;
@@ -299,6 +300,7 @@ async function runGitAction(options: {
   const { service, directory, action, run, successMessage } = options;
   console.debug(JSON.stringify({ prefix: '[context-menu]', event: `${action}_start` }));
   try {
+    await ensureFreshRefs(service, directory);
     await run();
     // 刷新：任一步失败只记录日志，不影响「操作成功」这一事实
     if (options.refreshBranches) {
@@ -319,6 +321,17 @@ async function runGitAction(options: {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(JSON.stringify({ prefix: '[context-menu]', event: `${action}_error`, error: message }));
+    if (isStaleRefError(message)) {
+      await refreshRepositoryRefs(service, directory);
+      console.warn(JSON.stringify({ prefix: '[context-menu]', event: `${action}_stale_ref_recovered` }));
+      void host.toast({
+        kind: 'error',
+        message: t('op.staleRefsRefreshed'),
+        copy: { text: message },
+        dismiss: true,
+      }).catch(() => {});
+      return;
+    }
     if (await options.handleError?.(message)) return;
     // 已知类型只展示归类文案；原始错误保留在复制内容中，避免直接甩给用户
     const payload = formatOperationError(message, 'op.failed');

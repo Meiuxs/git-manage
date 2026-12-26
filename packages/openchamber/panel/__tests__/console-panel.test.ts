@@ -304,7 +304,8 @@ describe('console-panel', () => {
     expect(container.querySelectorAll('[data-log-id]').length).toBe(1);
     expect(host.toast).toHaveBeenCalledWith(expect.objectContaining({
       kind: 'error',
-      message: expect.stringContaining(t('console.clearFailed')),
+      copy: { text: 'permission denied' },
+      message: t('op.permissionDenied'),
     }));
   });
 

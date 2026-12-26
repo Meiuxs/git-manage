@@ -9,7 +9,7 @@ import { createWorktreesGroup } from '../components/worktrees-group';
 import type { WorktreeInfo } from '../components/worktrees-group';
 import type { ServiceClient } from '../service';
 import { setLocale, t } from '../i18n';
-import { createInitialState, setState } from '../state';
+import { createInitialState, setState, WORKTREES_REFRESH_EVENT } from '../state';
 import type { HostClient } from '@openchamber/sdk';
 
 /** 构造 worktree 数据 */
@@ -627,6 +627,20 @@ describe('worktrees-group', () => {
     expect(error.textContent).toContain(t('worktree.loadFailed'));
     expect(error.querySelector('[data-worktree-retry]')).toBeTruthy();
     expect(container.querySelector('.gm-worktree-empty')).toBeNull();
+  });
+
+
+  it('收到 WORKTREES_REFRESH_EVENT 时自动重新加载列表', async () => {
+    const service = {
+      listWorktrees: vi.fn().mockResolvedValue([wt()]),
+    } as unknown as ServiceClient;
+    create(service);
+    await flush();
+    expect(service.listWorktrees).toHaveBeenCalledTimes(1);
+
+    window.dispatchEvent(new Event(WORKTREES_REFRESH_EVENT));
+    await flush();
+    expect(service.listWorktrees).toHaveBeenCalledTimes(2);
   });
 
 });

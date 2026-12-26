@@ -16,12 +16,14 @@ import {
   showDeleteBranchDialog,
   showMergeConflictDialog,
   showShortcutsDialog,
+  showAlertDialog,
 } from '../components/dialogs';
 import { setState, createInitialState, getState } from '../state';
 import type { Branch } from '../state';
 import type { ServiceClient } from '../service';
 import { setLocale } from '../i18n';
 import { expectThemedClass, expectNoHardcodedHex } from './theme-helpers';
+import { host } from '../host';
 
 /** 宿主 toast 断言句柄 */
 const { toastMock } = vi.hoisted(() => ({ toastMock: vi.fn().mockResolvedValue(undefined) }));
@@ -414,7 +416,7 @@ describe('dialogs', () => {
         // 建分支失败按原因归类给出可读文案（无法归类时回退到通用文案）
         expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
           kind: 'error',
-          message: expect.stringContaining('创建失败'),
+          message: expect.stringContaining('创建分支失败'),
         }));
       });
       expect(kitInput('branch-input')).not.toBeNull();
@@ -1809,7 +1811,12 @@ describe('dialogs', () => {
       showDeleteBranchDialog('dev', onConfirm);
 
       okButton().click();
-      await vi.waitFor(() => expect(errorText()).toBe("删除分支失败: error: cannot delete branch 'dev'"));
+      await vi.waitFor(() => expect(errorText()).toBe('删除分支失败'));
+      expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
+        kind: 'error',
+        message: '删除分支失败',
+        copy: { text: "error: cannot delete branch 'dev'" },
+      }));
 
       expect(document.querySelector('[data-delete-branch-ok] .oc-sdk-btn')).toBeTruthy(); // 保持打开
       expect(okButton().disabled).toBe(false); // 可重试
@@ -1843,7 +1850,12 @@ describe('dialogs', () => {
       showDeleteBranchDialog('dev', onConfirm);
 
       okButton().click();
-      await vi.waitFor(() => expect(errorText()).toBe('网络连接中断'));
+      await vi.waitFor(() => expect(errorText()).toBe('删除分支失败'));
+      expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
+        kind: 'error',
+        message: '删除分支失败',
+        copy: { text: '网络连接中断' },
+      }));
 
       expect(document.querySelector('[data-delete-branch-ok] .oc-sdk-btn')).toBeTruthy();
     });
@@ -1856,7 +1868,7 @@ describe('dialogs', () => {
       showDeleteBranchDialog('dev', onConfirm);
 
       okButton().click();
-      await vi.waitFor(() => expect(errorText()).toBe('删除分支失败: git 出错'));
+      await vi.waitFor(() => expect(errorText()).toBe('删除分支失败'));
 
       const payloads = debugSpy.mock.calls
         .map(c => String(c[0]))
@@ -2091,5 +2103,29 @@ describe('showShortcutsDialog', () => {
     showShortcutsDialog();
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(document.body.firstElementChild).toBeNull();
+  });
+});
+
+
+describe('showAlertDialog', () => {
+  beforeEach(() => {
+    setLocale('zh-CN');
+    document.body.innerHTML = '';
+    vi.mocked(host.writeClipboard).mockClear();
+  });
+
+  it('传入 copyText 时渲染复制按钮并写入剪贴板', async () => {
+    showAlertDialog('hook failed tail', 'dialog.error', 'full hook log');
+    const copyBtn = document.querySelector('[data-alert-copy] .oc-sdk-btn') as HTMLButtonElement;
+    expect(copyBtn).toBeTruthy();
+    copyBtn.click();
+    await vi.waitFor(() => {
+      expect(host.writeClipboard).toHaveBeenCalledWith('full hook log');
+    });
+  });
+
+  it('未传入 copyText 时不显示复制按钮', () => {
+    showAlertDialog('plain message');
+    expect(document.querySelector('[data-alert-copy] .oc-sdk-btn')).toBeNull();
   });
 });
