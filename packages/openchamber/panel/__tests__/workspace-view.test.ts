@@ -2,7 +2,7 @@
  * workspace-view 组件测试：默认选中、操作推进、轮询、提交与推送
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { createInitialState, stateManager, getState, type WorkspaceStatus } from '../state';
+import { createInitialState, stateManager, getState, type WorkspaceStatus, NAV_DIFF_FILE_EVENT } from '../state';
 
 vi.mock('../host', () => ({
   host: {
@@ -10,6 +10,11 @@ vi.mock('../host', () => ({
     readFile: vi.fn().mockResolvedValue({ content: '' }),
     writeFile: vi.fn().mockResolvedValue({ written: true }),
     toast: vi.fn().mockResolvedValue(undefined),
+    storage: {
+      get: vi.fn().mockResolvedValue(undefined),
+      set: vi.fn().mockResolvedValue(undefined),
+      delete: vi.fn().mockResolvedValue(undefined),
+    },
   },
 }));
 
@@ -18,6 +23,7 @@ vi.mock('../components/file-dialogs', () => ({
 }));
 
 import { createWorkspaceView } from '../components/workspace-view';
+import { host } from '../host';
 
 const baseStatus: WorkspaceStatus = {
   currentBranch: 'main',
@@ -53,6 +59,11 @@ function createService() {
     createCommit: vi.fn().mockResolvedValue({ hash: 'abcdef1234567890' }),
     undoCommit: vi.fn().mockResolvedValue(undefined),
     push: vi.fn().mockResolvedValue(undefined),
+    continueMerge: vi.fn().mockResolvedValue(undefined),
+    abortMerge: vi.fn().mockResolvedValue(undefined),
+    rebaseContinue: vi.fn().mockResolvedValue(undefined),
+    rebaseAbort: vi.fn().mockResolvedValue(undefined),
+    getCommitDetail: vi.fn().mockResolvedValue({ message: '' }),
   };
 }
 
@@ -703,6 +714,133 @@ describe('createWorkspaceView', () => {
     }
   });
 
+  it('存在进行中的合并时展示横幅，可继续合并或确认后放弃', async () => {
+    const service = createService();
+    const mergeStatus: WorkspaceStatus = {
+      ...baseStatus,
+      operation: 'merge',
+      staged: [],
+      unstaged: [{ path: 'u1.ts', status: 'conflicted', additions: 0, deletions: 0 }],
+      conflicted: ['u1.ts'],
+    };
+    service.getWorkspaceStatus.mockResolvedValue(mergeStatus);
+    service.getWorkspaceDiff.mockResolvedValue({ path: 'u1.ts', additions: 0, deletions: 0, lines: [] });
+    const { view, options } = setup(service);
+
+    await view.refreshNow();
+    const banner = document.querySelector('.gm-workspace-operation') as HTMLElement;
+    expect(banner.hidden).toBe(false);
+    expect(banner.textContent).toContain('合并进行中');
+    expect(banner.dataset.operation).toBe('merge');
+
+    (banner.querySelector('[data-action="op-continue"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(service.continueMerge).toHaveBeenCalledWith('/repo');
+    });
+    await vi.waitFor(() => {
+      expect(getState().workspace.busy).toBe(false);
+    });
+
+    (document.querySelector('[data-action="op-abort"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(service.abortMerge).toHaveBeenCalledWith('/repo');
+    });
+    expect(options.confirm).toHaveBeenCalledWith(expect.stringContaining('放弃当前操作'), true);
+  });
+
+  it('进行中的变基横幅使用变基文案并调用 rebase 继续/放弃接口', async () => {
+    const service = createService();
+    service.getWorkspaceStatus.mockResolvedValue({
+      ...baseStatus,
+      operation: 'rebase',
+      conflicted: [],
+    });
+    const { view, options } = setup(service);
+    await view.refreshNow();
+
+    const banner = document.querySelector('.gm-workspace-operation') as HTMLElement;
+    expect(banner.hidden).toBe(false);
+    expect(banner.textContent).toContain('变基进行中');
+    expect((banner.querySelector('[data-action="op-continue"]') as HTMLButtonElement).textContent).toBe('继续变基');
+
+    (banner.querySelector('[data-action="op-continue"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(service.rebaseContinue).toHaveBeenCalledWith('/repo');
+    });
+    await vi.waitFor(() => {
+      expect(getState().workspace.busy).toBe(false);
+    });
+
+    options.confirm.mockResolvedValueOnce(false);
+    (document.querySelector('[data-action="op-abort"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(options.confirm).toHaveBeenCalledWith(expect.stringContaining('放弃当前操作'), true);
+    });
+    expect(service.rebaseAbort).not.toHaveBeenCalled();
+  });
+
+  it('勾选 Amend 且表单为空时自动回填 HEAD 提交信息', async () => {
+    const service = createService();
+    service.getCommitDetail.mockResolvedValue({ message: 'feat: head title\n\nbody line\n' });
+    const { view } = setup(service);
+    await view.refreshNow();
+
+    const amend = document.querySelector('input[data-role="amend"]') as HTMLInputElement;
+    amend.click();
+
+    await vi.waitFor(() => {
+      expect((document.querySelector('[data-role="subject"]') as HTMLInputElement).value).toBe('feat: head title');
+    });
+    expect((document.querySelector('[data-role="body"]') as HTMLTextAreaElement).value).toBe('body line');
+    expect(getState().workspace.form).toEqual({ subject: 'feat: head title', body: 'body line', amend: true });
+    expect(service.getCommitDetail).toHaveBeenCalledWith('/repo', 'HEAD');
+  });
+
+  it('表单已有内容时勾选 Amend 不覆盖用户输入', async () => {
+    const service = createService();
+    const { view } = setup(service);
+    await view.refreshNow();
+    fillSubject('my pending message');
+
+    (document.querySelector('input[data-role="amend"]') as HTMLInputElement).click();
+    await vi.waitFor(() => {
+      expect(getState().workspace.form.amend).toBe(true);
+    });
+    expect((document.querySelector('[data-role="subject"]') as HTMLInputElement).value).toBe('my pending message');
+    expect(service.getCommitDetail).not.toHaveBeenCalled();
+  });
+
+  it('创建时读取该仓库草稿并回填表单', async () => {
+    vi.mocked(host.storage.get).mockResolvedValueOnce({
+      subject: 'draft subject',
+      body: 'draft body',
+      amend: false,
+    });
+    const service = createService();
+    const { view } = setup(service);
+    await view.refreshNow();
+    await vi.waitFor(() => {
+      expect((document.querySelector('[data-role="subject"]') as HTMLInputElement).value).toBe('draft subject');
+    });
+    expect((document.querySelector('[data-role="body"]') as HTMLTextAreaElement).value).toBe('draft body');
+    expect(getState().workspace.form.subject).toBe('draft subject');
+  });
+
+  it('输入提交信息后防抖保存草稿到扩展存储', async () => {
+    vi.mocked(host.storage.get).mockResolvedValue(undefined);
+    vi.mocked(host.storage.set).mockClear();
+    vi.useFakeTimers();
+    const service = createService();
+    const { view } = setup(service);
+    await view.refreshNow();
+    fillSubject('persist me');
+    vi.advanceTimersByTime(300);
+    expect(host.storage.set).toHaveBeenCalledWith(
+      expect.stringContaining('draft:'),
+      { subject: 'persist me', body: '', amend: false },
+    );
+  });
+
   it('全部暂存后选中已暂存列表的第一个文件', async () => {
     const service = createService();
     const onlyUnstaged = {
@@ -777,6 +915,74 @@ describe('createWorkspaceView', () => {
       expect(options.onCommitted.mock.calls.length).toBeGreaterThanOrEqual(2);
     });
     expect(document.getElementById('git-commit-notify')).toBeNull();
+  });
+
+  it('切换忽略空白会以 ignoreWhitespace 重新获取当前文件差异', async () => {
+    const service = createService();
+    service.getWorkspaceDiff.mockResolvedValue({
+      path: 'u1.ts',
+      additions: 1,
+      deletions: 0,
+      lines: [{ type: 'add', content: 'line', newLine: 1 }],
+    });
+    const { view } = setup(service);
+    await view.refreshNow();
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-action="ignore-whitespace"]')).toBeTruthy();
+    });
+
+    (document.querySelector('[data-action="ignore-whitespace"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(getState().diffIgnoreWhitespace).toBe(true);
+      expect(service.getWorkspaceDiff).toHaveBeenLastCalledWith(
+        '/repo', 'u1.ts', 'unstaged', undefined, true,
+      );
+    });
+    const toggle = document.querySelector('[data-action="ignore-whitespace"]') as HTMLElement;
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('支持预览按钮与 Alt+↑/↓ 事件在文件间快捷跳转', async () => {
+    const service = createService();
+    service.getWorkspaceDiff.mockResolvedValue({
+      path: 'u1.ts',
+      additions: 1,
+      deletions: 0,
+      lines: [{ type: 'add', content: 'line', newLine: 1 }],
+    });
+    const { view } = setup(service);
+    await view.refreshNow();
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-action="next-file"]')).toBeTruthy();
+    });
+
+    view.setActive(true);
+    (document.querySelector('[data-action="next-file"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(getState().workspace.selected).toEqual({ path: 'u2.ts', section: 'unstaged' });
+    });
+
+    window.dispatchEvent(new CustomEvent(NAV_DIFF_FILE_EVENT, { detail: { delta: -1 } }));
+    await vi.waitFor(() => {
+      expect(getState().workspace.selected).toEqual({ path: 'u1.ts', section: 'unstaged' });
+    });
+  });
+
+
+  it('暂存失败时友好提示并传完整原始日志供复制', async () => {
+    const service = createService();
+    service.stageFiles.mockRejectedValueOnce(new Error('fatal: no space left on device'));
+    const { view, options } = setup(service);
+    await view.refreshNow();
+
+    (document.querySelector('[data-action="toggle"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(options.toast).toHaveBeenCalledWith(
+        'error',
+        expect.stringContaining('磁盘空间不足'),
+        { text: 'fatal: no space left on device' },
+      );
+    });
   });
 
 });

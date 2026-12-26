@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { getRepoChangeId } from "./repo-watch";
 import { realpathSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
 import {
@@ -22,6 +23,10 @@ import {
   setBranchUpstream,
   listRemotes,
   createBranch,
+  createTag,
+  deleteTag,
+  checkoutTag,
+  listTags,
   renameBranch,
   rebase,
   rebaseAbort,
@@ -528,6 +533,9 @@ const LOCKED_WRITE_ROUTES = new Set([
   "/git-merge",
   "/git-delete-branch",
   "/git-create-branch",
+  "/git-tag-create",
+  "/git-tag-delete",
+  "/git-tag-checkout",
   "/git-restore-branch",
   "/git-delete-remote-branch",
   "/git-rename-branch",
@@ -558,6 +566,9 @@ const REVISION_FIELDS: Record<string, string[]> = {
   "/git-rebase": ["branch"],
   "/git-delete-branch": ["branch"],
   "/git-create-branch": ["name", "startPoint"],
+  "/git-tag-create": ["name", "hash"],
+  "/git-tag-delete": ["name"],
+  "/git-tag-checkout": ["name"],
   "/git-restore-branch": ["branch", "tip"],
   "/git-delete-remote-branch": ["remote", "branch"],
   "/git-rename-branch": ["oldName", "newName"],
@@ -684,6 +695,10 @@ async function dispatchRoute(
           ...(job.state === "done" && job.result !== undefined ? { result: job.result } : {}),
         });
       }
+      case "/git-change-id": {
+        // 外部 git 操作监听：面板低频轮询变更序号，变化后再刷新数据
+        return Response.json(await getRepoChangeId(directory));
+      }
       case "/git-version": {
         // 供面板核对本机 git 是否满足最低版本（UOS 自带 2.20.1）
         const version = await getGitVersion({ cwd: directory });
@@ -710,7 +725,13 @@ async function dispatchRoute(
           const invalid = invalidRepoPath([oldPath]);
           if (invalid) return new Response(`Invalid path: ${invalid}`, { status: 400 });
         }
-        return Response.json(await getWorkspaceFileDiff(String(body.path ?? ""), section, { cwd: directory }, oldPath));
+        return Response.json(await getWorkspaceFileDiff(
+          String(body.path ?? ""),
+          section,
+          { cwd: directory },
+          oldPath,
+          body.ignoreWhitespace === true,
+        ));
       }
       case "/git-stage": {
         const paths = readPaths(body.paths);
@@ -856,6 +877,28 @@ async function dispatchRoute(
         }
         return Response.json({ success: true });
       }
+      case "/git-tag-create": {
+        const name = typeof body.name === "string" ? body.name.trim() : "";
+        const hash = typeof body.hash === "string" ? body.hash.trim() : "";
+        if (!name || !hash) return new Response("Invalid tag name or hash", { status: 400 });
+        await createTag(name, hash, { cwd: directory });
+        return Response.json({ success: true });
+      }
+      case "/git-tags": {
+        return Response.json(await listTags({ cwd: directory }));
+      }
+      case "/git-tag-delete": {
+        const name = typeof body.name === "string" ? body.name.trim() : "";
+        if (!name) return new Response("Invalid tag name", { status: 400 });
+        await deleteTag(name, { cwd: directory });
+        return Response.json({ success: true });
+      }
+      case "/git-tag-checkout": {
+        const name = typeof body.name === "string" ? body.name.trim() : "";
+        if (!name) return new Response("Invalid tag name", { status: 400 });
+        await checkoutTag(name, { cwd: directory });
+        return Response.json({ success: true });
+      }
       case "/git-create-branch": {
         // startPoint 可选：选中提交时基于该提交建分支，省略则基于当前 HEAD
         const startPoint = body.startPoint as string | undefined;
@@ -946,7 +989,12 @@ async function dispatchRoute(
         return Response.json({ success: true });
       }
       case "/git-branch-diff": {
-        const diffs = await getBranchDiffFiles(body.from as string, body.to as string, { cwd: directory });
+        const diffs = await getBranchDiffFiles(
+          body.from as string,
+          body.to as string,
+          { cwd: directory },
+          body.ignoreWhitespace === true,
+        );
         return Response.json(diffs);
       }
       case "/git-log": {
@@ -963,17 +1011,30 @@ async function dispatchRoute(
       }
       case "/git-show":
       case "/git-commit-detail": {
-        const detail = await getCommitDetail(directory, body.hash as string);
+        const detail = await getCommitDetail(
+          directory,
+          body.hash as string,
+          body.ignoreWhitespace === true,
+        );
         return Response.json(detail);
       }
       case "/git-diff":
       case "/git-commit-diffs": {
-        const diffs = await getCommitFileDiffs(directory, body.hash as string);
+        const diffs = await getCommitFileDiffs(
+          directory,
+          body.hash as string,
+          body.ignoreWhitespace === true,
+        );
         return Response.json(diffs);
       }
       case "/git-diff-vs-local": {
         // 与本地（工作区）比较：from=提交哈希，to=空串，等价 git diff <hash>
-        const diffs = await getCommitDiff(body.hash as string, "", { cwd: directory });
+        const diffs = await getCommitDiff(
+          body.hash as string,
+          "",
+          { cwd: directory },
+          body.ignoreWhitespace === true,
+        );
         return Response.json(diffs);
       }
       case "/git-file-diff": {
@@ -984,6 +1045,7 @@ async function dispatchRoute(
           typeof body.to === "string" ? body.to : "",
           { cwd: directory },
           typeof body.oldPath === "string" ? body.oldPath : undefined,
+          body.ignoreWhitespace === true,
         );
         return Response.json(diff);
       }

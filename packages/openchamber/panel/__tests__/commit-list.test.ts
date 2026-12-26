@@ -12,7 +12,7 @@ import { createCommitListPanel, filterCommits } from '../components/commit-list'
 import { createInitialState, getState, setState, stateManager, CommitInfo } from '../state';
 import { ServiceClient } from '../service';
 import { COMMIT_PAGE_SIZE } from '../commits';
-import { setLocale } from '../i18n';
+import { setLocale, t } from '../i18n';
 import {
   expectSemanticClass,
 } from './theme-helpers';
@@ -407,6 +407,11 @@ describe('commit-list', () => {
 
     expect(container.textContent).toContain('暂无提交记录');
     expect(container.querySelectorAll('[data-hash]').length).toBe(0);
+    // 空态图标必须是真实 SVG 节点，不能把 <svg> 源码当文本渲染
+    const emptyIcon = container.querySelector('.gm-commit-empty-icon');
+    expect(emptyIcon?.querySelector('svg')).toBeTruthy();
+    expect(emptyIcon?.textContent).not.toContain('<svg');
+    expect(container.textContent).not.toContain('<svg');
   });
 
   it('普通点击应该单选提交并触发 onCommitSelect', () => {
@@ -559,10 +564,23 @@ describe('commit-list', () => {
     expect(container.querySelectorAll('[data-hash]').length).toBe(1);
     expect(row('h2')).toBeTruthy();
 
-    // 清空搜索恢复全部
-    input.value = '';
-    input.dispatchEvent(new Event('input', { bubbles: true }));
+    // 有输入时 Kit 搜索框进入 active 态：清除按钮（X）可见并可一键清空
+    const searchWrap = container.querySelector('.gm-commit-search-slot .oc-sdk-search') as HTMLElement;
+    const clearBtn = container.querySelector('.oc-sdk-search-clear') as HTMLButtonElement;
+    expect(searchWrap.dataset.active).toBe('true');
+    clearBtn.click();
     expect(getState().commitSearch).toBe('');
+    expect(input.value).toBe('');
+    expect(searchWrap.dataset.active).toBe('false');
+    expect(container.querySelectorAll('[data-hash]').length).toBe(4);
+
+    // 外部直接清空 commitSearch（如切换项目）时，输入框文本同步复位
+    input.value = 'feat';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(searchWrap.dataset.active).toBe('true');
+    setState(s => { s.commitSearch = ''; });
+    expect(input.value).toBe('');
+    expect(searchWrap.dataset.active).toBe('false');
     expect(container.querySelectorAll('[data-hash]').length).toBe(4);
   });
 
@@ -613,6 +631,87 @@ describe('commit-list', () => {
     expect(row('h5')).toBeTruthy();
     expect(getState().commitsHasMore).toBe(false);
     expect(loadMore()).toBeNull();
+  });
+
+
+  it('刷新加载失败显示 role=alert 错误条与重试入口，不伪装成空态；重试成功后恢复列表', async () => {
+    setupCommits();
+    createPanel();
+
+    getLogMock.mockRejectedValueOnce(new Error('network down'));
+    kitBtn('btn-refresh').click();
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('.gm-commit-error')).toBeTruthy();
+    });
+    const error = container.querySelector('.gm-commit-error') as HTMLElement;
+    expect(error.getAttribute('role')).toBe('alert');
+    expect(error.textContent).toContain(t('commit.loadListFailed'));
+    expect(container.querySelector('.gm-commit-empty')).toBeNull();
+    // 刷新失败保留旧列表便于继续参考，同时给出明确错误与重试
+    expect(container.querySelectorAll('[data-hash]').length).toBe(4);
+    expect(getState().commitsError).toBe(true);
+    const retry = error.querySelector('[data-action="retry-commits"]') as HTMLButtonElement;
+    expect(retry).toBeTruthy();
+
+    const recovered: CommitInfo[] = [
+      { hash: fullHash('r1'), shortHash: fullHash('r1').slice(0, 7), message: 'feat: 重试成功', authorName: '张三', authorEmail: 'a@example.com', date: new Date().toISOString(), parents: [] },
+    ];
+    getLogMock.mockResolvedValueOnce(recovered);
+    retry.click();
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('.gm-commit-error')).toBeNull();
+    });
+    expect(getState().commitsError).toBe(false);
+    expect(container.querySelectorAll('[data-hash]').length).toBe(1);
+    expect(row('r1')).toBeTruthy();
+  });
+
+  it('无提交且加载失败时只显示错误态，不显示「暂无提交」空态；错误清除后才显示空态', () => {
+    setState(s => {
+      s.allCommits = [];
+      s.filteredCommits = [];
+      s.commitsError = true;
+    });
+    createPanel();
+    const error = container.querySelector('.gm-commit-error') as HTMLElement;
+    expect(error).toBeTruthy();
+    expect(error.getAttribute('role')).toBe('alert');
+    expect(error.querySelector('[data-action="retry-commits"]')).toBeTruthy();
+    expect(container.querySelector('.gm-commit-empty')).toBeNull();
+    expect(container.textContent).not.toContain(t('commit.empty'));
+
+    setState(s => { s.commitsError = false; });
+    expect(container.querySelector('.gm-commit-error')).toBeNull();
+    const empty = container.querySelector('.gm-commit-empty') as HTMLElement;
+    expect(empty).toBeTruthy();
+    expect(empty.getAttribute('role')).toBe('status');
+    expect(empty.textContent).toContain(t('commit.empty'));
+  });
+
+  it('加载更多失败时保留已有提交并显示错误条，重试重新拉取当前分支列表', async () => {
+    const first = setupCommits();
+    setState(s => { s.commitsHasMore = true; });
+    createPanel();
+
+    getLogMock.mockRejectedValueOnce(new Error('timeout'));
+    (container.querySelector('[data-action="load-more"]') as HTMLElement).click();
+
+    await vi.waitFor(() => {
+      expect(container.querySelector('.gm-commit-error')).toBeTruthy();
+    });
+    expect(getState().commitsError).toBe(true);
+    expect(container.querySelectorAll('[data-hash]').length).toBe(first.length);
+    expect(container.querySelector('.gm-commit-empty')).toBeNull();
+
+    getLogMock.mockResolvedValueOnce(first);
+    (container.querySelector('[data-action="retry-commits"]') as HTMLElement).click();
+    await vi.waitFor(() => {
+      expect(container.querySelector('.gm-commit-error')).toBeNull();
+    });
+    expect(getState().commitsError).toBe(false);
+    expect(getLogMock).toHaveBeenLastCalledWith('/repo', undefined, undefined, COMMIT_PAGE_SIZE + 1, 0);
   });
 
   it('filteredCommits 变化应该通过订阅局部更新而不重建工具栏', () => {
@@ -1229,7 +1328,7 @@ describe('commit-list', () => {
     createPanel();
 
     setState(s => {
-      s.displaySettings = { showAuthor: false, showDate: false, showHash: false, showLongEdges: true, showTagNames: true, compactReferences: false, preferCommitDate: false, referencesOnLeft: false };
+      s.displaySettings = { showAuthor: false, showDate: false, showHash: false, showTagNames: true, compactReferences: false, preferCommitDate: false, referencesOnLeft: false };
     });
 
     expect(container.querySelectorAll('[data-hash]').length).toBe(4);
@@ -1485,9 +1584,10 @@ describe('commit-list', () => {
     const offsetDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetTop');
     Object.defineProperty(HTMLElement.prototype, 'offsetTop', { configurable: true, get: () => 120 });
 
-    // 捕获对 container.scrollTop 的写入
+    // 捕获对列表容器 scrollTop 的写入
     let scrolledTo: number | null = null;
-    Object.defineProperty(container, 'scrollTop', {
+    const listEl = container.querySelector('.gm-commit-list') as HTMLElement;
+    Object.defineProperty(listEl, 'scrollTop', {
       configurable: true,
       get: () => scrolledTo ?? 0,
       set: (v: number) => { scrolledTo = v; },
@@ -1505,7 +1605,7 @@ describe('commit-list', () => {
       if (ownerProto && sivDesc) Object.defineProperty(ownerProto, 'scrollIntoView', sivDesc);
       if (offsetDesc) Object.defineProperty(HTMLElement.prototype, 'offsetTop', offsetDesc);
       else delete (HTMLElement.prototype as unknown as Record<string, unknown>)['offsetTop'];
-      delete (container as unknown as Record<string, unknown>)['scrollTop'];
+      delete (listEl as unknown as Record<string, unknown>)['scrollTop'];
     }
   });
 
@@ -2709,6 +2809,16 @@ describe('commit-list', () => {
     return commits;
   }
 
+  it('state.tags 中的标签应作为提交引用徽标渲染', () => {
+    const commits = setupCommits();
+    setState(s => {
+      s.branches = [];
+      s.tags = [{ name: 'v2.0', commit: commits[0].hash }];
+    });
+    createPanel();
+    expect(refNames('h1')).toEqual(['tag:v2.0']);
+  });
+
   it('紧凑引用视图应该只显示第一个引用', () => {
     setupRefs();
     createPanel();
@@ -2903,6 +3013,28 @@ describe('commit-list', () => {
     await vi.waitFor(() => {
       expect(document.getElementById('git-context-menu')).toBeTruthy();
     });
+  });
+
+  it('超过 200 条提交时启用窗口化渲染并保留滚动占位', () => {
+    const many: CommitInfo[] = Array.from({ length: 400 }, (_, i) => ({
+      hash: (i + 1).toString(16).padStart(40, '0'),
+      shortHash: (i + 1).toString(16).padStart(7, '0').slice(0, 7),
+      message: `commit ${i}`,
+      authorName: 'Meux',
+      authorEmail: 'meux@example.com',
+      date: '2026-01-01T00:00:00.000Z',
+      parents: [],
+    }));
+    setupCommits(many);
+    createPanel();
+
+    const rows = container.querySelectorAll('.gm-commit-row');
+    expect(rows.length).toBeGreaterThan(10);
+    expect(rows.length).toBeLessThan(200);
+    const spacers = container.querySelectorAll<HTMLElement>('.gm-commit-virtual-spacer');
+    expect(spacers.length).toBeGreaterThan(0);
+    const totalHeight = Array.from(spacers).reduce((sum, el) => sum + parseInt(el.style.height || '0', 10), 0);
+    expect(totalHeight).toBeGreaterThan(0);
   });
 
 });

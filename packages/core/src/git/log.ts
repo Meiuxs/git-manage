@@ -159,7 +159,8 @@ export async function getFileHistoryUpTo(
  */
 export async function showCommit(
   hash: string,
-  options: GitCommandOptions
+  options: GitCommandOptions,
+  ignoreWhitespace = false
 ): Promise<CommitDetail | null> {
   // 获取提交基本信息（-s 不输出补丁与 --stat：差异改由 getCommitDiff 一次计算，避免重复统计）
   const format = '%H%n%s%n%an%n%ae%n%ai%n%cI%n%P';
@@ -185,7 +186,7 @@ export async function showCommit(
   };
 
   // 获取提交差异
-  const diffs = await getCommitDiff(commit.parents[0] || '', hash, options);
+  const diffs = await getCommitDiff(commit.parents[0] || '', hash, options, ignoreWhitespace);
 
   return {
     ...commit,

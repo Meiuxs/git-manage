@@ -46,6 +46,13 @@ let commitRequestSeq = 0;
 /** 提交行引用徽标 handle 列表（renderList 重建前与组件 dispose 时统一释放） */
 const badgeHandles: BadgeHandle[] = [];
 
+/** 超过该行数启用窗口化渲染（只渲染可视区域附近的行） */
+const VIRTUAL_THRESHOLD = 200;
+/** 与 .gm-commit-row 高度保持一致（36px） */
+const COMMIT_ROW_HEIGHT = 36;
+/** 虚拟窗口上下各多渲染的行数 */
+const VIRTUAL_OVERSCAN = 8;
+
 export function createCommitListPanel(
   container: HTMLElement,
   service: ServiceClient,
@@ -115,15 +122,29 @@ export function createCommitListPanel(
    * 环境未实现 scrollIntoView（如 jsdom）时降级为按行偏移滚动容器
    * @param hash 提交哈希，空值不处理
    */
+  let virtualScrollTimer: number | null = null;
+
   const scrollToRow = (hash?: string): void => {
     if (!hash) return;
-    const target = container.querySelector<HTMLElement>(`[data-hash="${hash}"]`);
-    if (!target) return;
-    if (typeof target.scrollIntoView === 'function') {
-      target.scrollIntoView({ block: 'nearest' });
-    } else {
-      container.scrollTop = target.offsetTop;
+    const scope = listContainer ?? container;
+    const target = scope.querySelector<HTMLElement>(`[data-hash="${hash}"]`);
+    if (target) {
+      if (typeof target.scrollIntoView === 'function') {
+        target.scrollIntoView({ block: 'nearest' });
+      } else {
+        scope.scrollTop = target.offsetTop;
+      }
+      return;
     }
+    // 虚拟窗口下目标行可能尚未渲染：按索引估算滚动位置后重绘
+    const state = getState();
+    const index = state.filteredCommits.findIndex(c => c.hash === hash);
+    if (index < 0 || !listContainer) return;
+    const viewport = listContainer.clientHeight || 600;
+    const top = index * 36;
+    if (top < listContainer.scrollTop) listContainer.scrollTop = top;
+    else if (top + 36 > listContainer.scrollTop + viewport) listContainer.scrollTop = top + 36 - viewport;
+    renderList();
   };
 
   /**
@@ -175,6 +196,7 @@ export function createCommitListPanel(
           setState(s => {
             s.allCommits = page.commits;
             s.commitsHasMore = page.hasMore;
+            s.commitsError = false;
           });
           filterCommits();
           if (!localBranchCommit) {
@@ -192,6 +214,12 @@ export function createCommitListPanel(
           }
         } catch (e) {
           if (!disposed && requestId === commitRequestSeq) {
+            setState(s => {
+              s.allCommits = [];
+              s.filteredCommits = [];
+              s.commitsHasMore = false;
+              s.commitsError = true;
+            });
             showOperationError(e, 'commit.loadListFailed', '[commit-list]', 'goto_branch_load_error');
           }
         }
@@ -646,6 +674,16 @@ export function createCommitListPanel(
         aria-label="${t('workspace.allCommits')}"></div>
     `;
 
+    // 超长提交列表使用窗口化渲染：仅渲染可视区域附近的行，滚动时节流重绘
+    listContainer.addEventListener('scroll', () => {
+      if (getState().filteredCommits.length <= VIRTUAL_THRESHOLD) return;
+      if (virtualScrollTimer !== null) return;
+      virtualScrollTimer = window.setTimeout(() => {
+        virtualScrollTimer = null;
+        if (!disposed) renderList();
+      }, 0);
+    });
+
     // 键盘：Ctrl/Cmd+A 全选；↑/↓/Home/End 移动当前提交（对齐 IDEA 列表）
     listContainer.addEventListener('keydown', (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
@@ -694,8 +732,7 @@ export function createCommitListPanel(
       lastClickIndex = nextIndex;
       onCommitSelect(commit);
 
-      const row = listContainer?.querySelector<HTMLElement>(`[data-hash="${commit.hash}"]`);
-      if (row && typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'nearest' });
+      scrollToRow(commit.hash);
     });
 
     // 鼠标拖拽连续选中：按下记录锚点，移动时按范围更新选择
@@ -760,9 +797,13 @@ export function createCommitListPanel(
         clearAllListFilters();
         return;
       }
-      // 底部「加载更多」不是提交行，先单独处理
+      // 底部「加载更多」与错误条「重试」不是提交行，先单独处理
       if ((e.target as HTMLElement).closest('[data-action="load-more"]')) {
         void loadMoreCommits();
+        return;
+      }
+      if ((e.target as HTMLElement).closest('[data-action="retry-commits"]')) {
+        void refreshCommits(service, directory);
         return;
       }
       // 行内 ⋯ 菜单按钮：打开同一套提交菜单，不改变选中态
@@ -835,6 +876,7 @@ export function createCommitListPanel(
         'filteredCommits',
         'allCommits',
         'commitsHasMore',
+        'commitsError',
         'branches',
         'logBranch',
         'selectedCommit',
@@ -891,6 +933,9 @@ export function createCommitListPanel(
         }
         // commitSearch 变化 → 重新计算 filteredCommits（会再次触发订阅，由 filteredCommits 分支渲染列表）
         if (changed.includes('commitSearch')) {
+          // 同步 Kit 搜索框内部值：Kit 只在 update 时刷新 data-active，
+          // 不同步会导致有输入时清除按钮（X）永不出现，外部清空搜索时输入框残留旧文本
+          searchHandle?.update({ value: getState().commitSearch });
           filterCommits();
           return;
         }
@@ -903,6 +948,7 @@ export function createCommitListPanel(
         if (
           changed.includes('filteredCommits') ||
           changed.includes('commitsHasMore') ||
+          changed.includes('commitsError') ||
           changed.includes('branches') ||
           changed.includes('selectedCommit') ||
           changed.includes('selectedCommits')
@@ -1315,6 +1361,7 @@ export function createCommitListPanel(
       setState(s => {
         s.allCommits = [...s.allCommits, ...page.commits];
         s.commitsHasMore = page.hasMore;
+        s.commitsError = false;
       });
       filterCommits();
       console.debug(JSON.stringify({
@@ -1325,6 +1372,7 @@ export function createCommitListPanel(
       }));
     } catch (e) {
       if (requestId === commitRequestSeq) {
+        setState(s => { s.commitsError = true; });
         showOperationError(e, 'commit.loadListFailed', '[commit-list]', 'load_more_error');
       }
     } finally {
@@ -1341,20 +1389,31 @@ export function createCommitListPanel(
     listContainer.innerHTML = '';
 
     const commits = state.filteredCommits;
+    // 加载失败要与「暂无提交」空态区分：错误提示 + 重试，不渲染空态图标文案
+    if (state.commitsError) {
+      listContainer.appendChild(html`
+        <div class="gm-commit-error" role="alert">
+          <span class="gm-commit-error-text">${t('commit.loadListFailed')}</span>
+          <button type="button" class="gm-commit-error-retry" data-action="retry-commits">${t('workspace.retry')}</button>
+        </div>
+      `);
+      if (commits.length === 0) return;
+    }
     if (commits.length === 0) {
       if (hasActiveListFilters()) {
         listContainer.innerHTML = `
-          <div class="gm-commit-empty">
+          <div class="gm-commit-empty" role="status">
             <span class="gm-commit-empty-icon" aria-hidden="true">${getIcon('history').value}</span>
             <span>${t('commit.noMatch')}</span>
             <button type="button" class="gm-commit-empty-clear" data-action="empty-clear-filters">${t('filter.clear')}</button>
           </div>`;
       } else {
-        listContainer.innerHTML = `
-          <div class="gm-commit-empty">
-            <span class="gm-commit-empty-icon" aria-hidden="true">${getIcon('history').value}</span>
+        listContainer.appendChild(html`
+          <div class="gm-commit-empty" role="status">
+            <span class="gm-commit-empty-icon" aria-hidden="true">${raw(getIcon('history').value)}</span>
             <span>${t('commit.empty')}</span>
-          </div>`;
+          </div>
+        `);
       }
       listContainer.removeAttribute('aria-activedescendant');
       // 过滤后为空但还有下一页时仍允许继续加载
@@ -1371,21 +1430,41 @@ export function createCommitListPanel(
     // 收集所有分支引用映射：分支数据的 commit 是短哈希，提交为完整哈希。
     // 按短哈希长度分桶，每个提交只做 O(不同短哈希长度数) 次 O(1) 查找，避免 O(commits × branches)
     const bucketsByLength = new Map<number, Map<string, string[]>>();
-    for (const branch of state.branches) {
-      if (!branch.commit) continue;
-      const length = branch.commit.length;
+    const pushRef = (commit: string, name: string): void => {
+      if (!commit) return;
+      const length = commit.length;
       let bucket = bucketsByLength.get(length);
       if (!bucket) {
         bucket = new Map<string, string[]>();
         bucketsByLength.set(length, bucket);
       }
-      const existing = bucket.get(branch.commit) ?? [];
-      existing.push(branch.name);
-      bucket.set(branch.commit, existing);
-    }
+      const existing = bucket.get(commit) ?? [];
+      existing.push(name);
+      bucket.set(commit, existing);
+    };
+    for (const branch of state.branches) pushRef(branch.commit ?? '', branch.name);
+    for (const tag of state.tags ?? []) pushRef(tag.commit, `tag:${tag.name}`);
     const bucketEntries = [...bucketsByLength.entries()];
 
-    for (const commit of commits) {
+    const useVirtual = commits.length > VIRTUAL_THRESHOLD;
+    let start = 0;
+    let end = commits.length;
+    if (useVirtual) {
+      const viewport = listContainer.clientHeight || 600;
+      const scrollTop = listContainer.scrollTop;
+      const firstVisible = Math.floor(scrollTop / COMMIT_ROW_HEIGHT);
+      const visibleCount = Math.ceil(viewport / COMMIT_ROW_HEIGHT) + VIRTUAL_OVERSCAN * 2;
+      start = Math.max(0, firstVisible - VIRTUAL_OVERSCAN);
+      end = Math.min(commits.length, start + visibleCount);
+      if (start > 0) {
+        const topSpacer = document.createElement('div');
+        topSpacer.className = 'gm-commit-virtual-spacer';
+        topSpacer.style.height = `${start * COMMIT_ROW_HEIGHT}px`;
+        listContainer.appendChild(topSpacer);
+      }
+    }
+    for (let index = start; index < end; index += 1) {
+      const commit = commits[index]!;
       // 短哈希可能为 7 位或其它长度：按长度截取提交哈希前缀直接查桶
       const branches: string[] = [];
       for (const [length, bucket] of bucketEntries) {
@@ -1395,6 +1474,12 @@ export function createCommitListPanel(
       }
       const item = createCommitItem(commit, branches, badgeHandles);
       listContainer.appendChild(item);
+    }
+    if (useVirtual && end < commits.length) {
+      const bottomSpacer = document.createElement('div');
+      bottomSpacer.className = 'gm-commit-virtual-spacer';
+      bottomSpacer.style.height = `${(commits.length - end) * COMMIT_ROW_HEIGHT}px`;
+      listContainer.appendChild(bottomSpacer);
     }
 
     if (state.commitsHasMore) {
@@ -1416,6 +1501,10 @@ export function createCommitListPanel(
 
   const dispose = () => {
     disposed = true;
+    if (virtualScrollTimer !== null) {
+      window.clearTimeout(virtualScrollTimer);
+      virtualScrollTimer = null;
+    }
     if (endDragListener) {
       window.removeEventListener('mouseup', endDragListener);
       endDragListener = null;
@@ -1727,10 +1816,12 @@ export async function refreshCommits(service: ServiceClient, directory: string):
     setState(s => {
       s.allCommits = page.commits;
       s.commitsHasMore = page.hasMore;
+      s.commitsError = false;
     });
     filterCommits();
   } catch (e) {
     if (requestId === commitRequestSeq) {
+      setState(s => { s.commitsError = true; });
       showOperationError(e, 'commit.loadListFailed', '[commit-list]', 'refresh_commits_error');
     }
   }

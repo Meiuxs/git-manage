@@ -10,7 +10,7 @@
 
 import { html } from '../html';
 import { getIcon } from '../icons';
-import { getState, setState, WORKSPACE_REFRESH_EVENT } from '../state';
+import { getState, setState, subscribeFields, WORKSPACE_REFRESH_EVENT, NAV_DIFF_FILE_EVENT } from '../state';
 import type {
   FileDiff,
   WorkspaceDiffSection,
@@ -24,7 +24,7 @@ import { t } from '../i18n';
 import { classifyCommitError, errorText, formatOperationError } from './errors';
 import { host } from '../host';
 import { showTextDialog } from './file-dialogs';
-import { createCommitForm } from './commit-form';
+import { createCommitForm, splitCommitMessage } from './commit-form';
 import { showCommitNotify } from './notify';
 import { beginOperation, isOperationActive } from '../operation-status';
 import { createWorkspaceFileList, type WorkspaceFileListMode } from './workspace-file-list';
@@ -48,14 +48,28 @@ const DEFAULT_SPLIT_RATIO = 0.5;
 /** 拖动分隔条时每个分区至少保留的高度（标题 + 一行文件） */
 const MIN_SECTION_HEIGHT_PX = 68;
 
+/**
+ * 提交草稿的扩展存储键：按仓库目录哈希区分，避免长目录名超出键长上限
+ * @param directory 仓库目录
+ * @returns 存储键
+ */
+function draftStorageKey(directory: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < directory.length; i += 1) {
+    hash ^= directory.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `draft:${(hash >>> 0).toString(36)}:${directory.length}`;
+}
+
 /** 选项 */
 export interface WorkspaceViewOptions {
   service: ServiceClient;
   directory: string;
   progress: { start: () => void; done: () => void };
   confirm: (message: string, danger?: boolean, confirmLabel?: string) => Promise<boolean>;
-  alert: (message: string, titleKey?: string) => void;
-  toast: (kind: 'error' | 'info' | 'success', message: string) => void;
+  alert: (message: string, options?: { titleKey?: string; copyText?: string }) => void;
+  toast: (kind: 'error' | 'info' | 'success', message: string, copy?: true | { text: string }) => void;
   /** 提交成功后的历史刷新 */
   onCommitted: () => Promise<void>;
   /** 干净态「查看所有提交」入口：切回历史视图 */
@@ -192,9 +206,21 @@ export function createWorkspaceView(
   `;
   const formHost = html`<div class="gm-workspace-form-host"></div>`;
   const refreshError = html`
-    <div class="gm-workspace-refresh-error" hidden>
+    <div class="gm-workspace-refresh-error" role="alert" hidden>
       <span>${t('workspace.refreshFailed')}</span>
       <button type="button" data-action="retry">${t('workspace.retry')}</button>
+    </div>
+  `;
+  const operationBanner = html`
+    <div class="gm-workspace-operation" role="status" hidden>
+      <span class="gm-workspace-operation-title" data-role="op-title"></span>
+      <span class="gm-workspace-operation-hint">${t('workspace.operationHint')}</span>
+      <span class="gm-workspace-operation-actions">
+        <button type="button" class="gm-workspace-op-btn gm-workspace-op-btn--primary"
+          data-action="op-continue"></button>
+        <button type="button" class="gm-workspace-op-btn gm-workspace-op-btn--danger"
+          data-action="op-abort"></button>
+      </span>
     </div>
   `;
   const unstagedHost = html`<div class="gm-workspace-section gm-workspace-section--unstaged"></div>`;
@@ -220,7 +246,7 @@ export function createWorkspaceView(
     </div>
   `;
   const root = html`<div class="gm-workspace"></div>`;
-  root.append(toolbar, refreshError, listsHost, cleanState, formHost);
+  root.append(toolbar, operationBanner, refreshError, listsHost, cleanState, formHost);
   center.appendChild(root);
 
   refreshError.querySelector('[data-action="retry"]')?.addEventListener('click', () => {
@@ -234,6 +260,12 @@ export function createWorkspaceView(
   });
   toolbar.querySelector('[data-action="workspace-refresh"]')?.addEventListener('click', () => {
     void manualRefresh();
+  });
+  operationBanner.querySelector('[data-action="op-continue"]')?.addEventListener('click', () => {
+    void continueOperation();
+  });
+  operationBanner.querySelector('[data-action="op-abort"]')?.addEventListener('click', () => {
+    void abortOperation();
   });
 
   const previewHandle = createWorkspaceDiffPreview(preview);
@@ -309,8 +341,26 @@ export function createWorkspaceView(
     const staged = status?.staged ?? [];
     const stagedPaths = new Set(staged.map(entry => entry.path));
     const unstagedPaths = new Set(unstaged.map(entry => entry.path));
-    // 只有整个工作区确实干净时才显示「工作区是干净的」；单侧为空时标题与计数已足够说明
-    const workspaceClean = status !== null && unstaged.length === 0 && staged.length === 0;
+    const operation = status?.operation ?? null;
+    const opTitle = operationBanner.querySelector<HTMLElement>('[data-role="op-title"]');
+    const opContinue = operationBanner.querySelector<HTMLButtonElement>('[data-action="op-continue"]');
+    const opAbort = operationBanner.querySelector<HTMLButtonElement>('[data-action="op-abort"]');
+    operationBanner.hidden = operation === null;
+    operationBanner.dataset.operation = operation ?? '';
+    if (operation && opTitle && opContinue && opAbort) {
+      const isRebase = operation === 'rebase';
+      opTitle.textContent = t(isRebase ? 'workspace.rebaseInProgress' : 'workspace.mergeInProgress');
+      opContinue.textContent = t(isRebase ? 'conflict.continueRebase' : 'workspace.continueMerge');
+      opAbort.textContent = t(isRebase ? 'conflict.abortRebase' : 'conflict.abort');
+      opContinue.disabled = busy;
+      opAbort.disabled = busy;
+    }
+    // 只有整个工作区确实干净且没有进行中的合并/变基时才显示「工作区是干净的」
+    const workspaceClean = status !== null
+      && unstaged.length === 0
+      && staged.length === 0
+      && operation === null
+      && status.conflicted.length === 0;
 
     // 空分区只占自然高度，非空分区在空间不足时才有最小可视高度并可内部滚动
     unstagedHost.classList.toggle('gm-workspace-section--empty', unstaged.length === 0);
@@ -397,6 +447,8 @@ export function createWorkspaceView(
       onCopyPath: entry ? () => { void copyPath(entry.path); } : undefined,
       onEditSource: entry && options.allowHostFiles !== false ? () => { void editSource(entry.path); } : undefined,
       emptyStats,
+      onPrevFile: () => navigateFile(-1),
+      onNextFile: () => navigateFile(1),
     });
   };
 
@@ -472,9 +524,14 @@ export function createWorkspaceView(
         ? 'staged'
         : (entry?.status === 'untracked' || entry?.status === 'conflicted') ? 'untracked' : 'unstaged';
       // 重命名条目把 oldPath 一起带给 service，避免 staged 侧再跑全量 status 反查来源
-      const fetched = entry?.oldPath
-        ? await options.service.getWorkspaceDiff(options.directory, selection.path, section, entry.oldPath)
-        : await options.service.getWorkspaceDiff(options.directory, selection.path, section);
+      const ignoreWs = getState().diffIgnoreWhitespace;
+      const fetched = ignoreWs
+        ? (entry?.oldPath
+            ? await options.service.getWorkspaceDiff(options.directory, selection.path, section, entry.oldPath, true)
+            : await options.service.getWorkspaceDiff(options.directory, selection.path, section, undefined, true))
+        : (entry?.oldPath
+            ? await options.service.getWorkspaceDiff(options.directory, selection.path, section, entry.oldPath)
+            : await options.service.getWorkspaceDiff(options.directory, selection.path, section));
       if (disposed || seq !== diffSeq) return;
       const workspaceNow = getState().workspace;
       const statusNow = workspaceNow.status;
@@ -640,6 +697,7 @@ export function createWorkspaceView(
       pollDelay = POLL_INTERVAL_MS;
     }
     lastStatusAt = Date.now();
+    setState(s => { s.lastRefreshedAt = lastStatusAt; });
     applyStatus(status);
     return status;
   };
@@ -716,7 +774,8 @@ export function createWorkspaceView(
       sync();
       if (next) void loadDiff(next);
     } catch (error) {
-      options.toast('error', formatOperationError(errorText(error), 'op.failed').message);
+      const payload = formatOperationError(errorText(error), 'op.failed');
+      options.toast('error', payload.message, payload.copy);
       await refreshNow();
     } finally {
       setBusy(false);
@@ -754,7 +813,8 @@ export function createWorkspaceView(
       sync();
       if (next) void loadDiff(next);
     } catch (error) {
-      options.toast('error', formatOperationError(errorText(error), 'op.failed').message);
+      const payload = formatOperationError(errorText(error), 'op.failed');
+      options.toast('error', payload.message, payload.copy);
       await refreshNow();
     } finally {
       setBusy(false);
@@ -791,7 +851,8 @@ export function createWorkspaceView(
         onSave: async (next) => { await host.writeFile(path, next); },
       });
     } catch (error) {
-      options.toast('error', errorText(error));
+      const payload = formatOperationError(errorText(error), 'op.failed');
+      options.toast('error', payload.message, payload.copy);
     }
   };
 
@@ -809,6 +870,32 @@ export function createWorkspaceView(
       onEditSource: () => { void editSource(path); },
       canEditSource: options.allowHostFiles !== false,
     });
+  };
+
+  /** 文件顺序：未暂存在前、已暂存在后（文件间快捷跳转与按钮共用） */
+  const orderedFiles = (status: WorkspaceStatus | null): Array<{ path: string; section: WorkspaceSection }> => {
+    if (!status) return [];
+    return [
+      ...status.unstaged.map(entry => ({ path: entry.path, section: 'unstaged' as WorkspaceSection })),
+      ...status.staged.map(entry => ({ path: entry.path, section: 'staged' as WorkspaceSection })),
+    ];
+  };
+  /** 跳到上/下一个文件（循环），并滚动到对应行 */
+  const navigateFile = (delta: number): void => {
+    const files = orderedFiles(currentStatus());
+    if (files.length === 0) return;
+    const selected = getState().workspace.selected;
+    const currentIndex = selected
+      ? files.findIndex(f => f.path === selected.path && f.section === selected.section)
+      : -1;
+    const nextIndex = currentIndex < 0
+      ? (delta > 0 ? 0 : files.length - 1)
+      : (currentIndex + delta + files.length) % files.length;
+    const target = files[nextIndex]!;
+    select(target.path, target.section);
+    const rows = Array.from(document.querySelectorAll<HTMLElement>('[data-path]'));
+    const row = rows.find(el => el.getAttribute('data-path') === target.path);
+    row?.scrollIntoView?.({ block: 'nearest' });
   };
 
   /** 切换列表展示方式：未暂存与已暂存保持同步 */
@@ -830,6 +917,7 @@ export function createWorkspaceView(
     onAll: () => { void runAll('unstaged'); },
     onContextMenu: (event, path) => openMenu(event, path, 'unstaged'),
     onViewModeChange: setFileViewMode,
+    onDiscard: path => { void runAction('discard', path, 'unstaged'); },
   });
 
   const stagedList = createWorkspaceFileList(stagedHost, {
@@ -864,6 +952,132 @@ export function createWorkspaceView(
     onReset: () => setSplitRatio(DEFAULT_SPLIT_RATIO),
   });
 
+  /** 继续/放弃进行中的合并或变基（重新打开面板后也能恢复操作） */
+  async function continueOperation(): Promise<void> {
+    if (busy) return;
+    const operation = currentStatus()?.operation ?? null;
+    if (!operation) return;
+    setBusy(true);
+    options.progress.start();
+    try {
+      if (operation === 'merge') await options.service.continueMerge(options.directory);
+      else await options.service.rebaseContinue(options.directory);
+      await refreshNow();
+      await options.onCommitted();
+    } catch (error) {
+      const raw = errorText(error);
+      const fallbackKey = operation === 'merge'
+        ? 'workspace.continueMergeFailed'
+        : 'conflict.continueRebaseFailed';
+      const payload = formatOperationError(raw, fallbackKey);
+      options.toast('error', payload.message, payload.copy);
+    } finally {
+      options.progress.done();
+      setBusy(false);
+      sync();
+    }
+  }
+
+  async function abortOperation(): Promise<void> {
+    if (busy) return;
+    const operation = currentStatus()?.operation ?? null;
+    if (!operation) return;
+    const ok = await options.confirm(t('workspace.abortOperationConfirm'), true);
+    if (!ok) return;
+    setBusy(true);
+    options.progress.start();
+    try {
+      if (operation === 'merge') await options.service.abortMerge(options.directory);
+      else await options.service.rebaseAbort(options.directory);
+      options.toast('info', t(operation === 'merge' ? 'conflict.aborted' : 'conflict.abortedRebase'));
+      await refreshNow();
+      await options.onCommitted();
+    } catch (error) {
+      const raw = errorText(error);
+      const fallbackKey = operation === 'merge'
+        ? 'conflict.abortFailed'
+        : 'conflict.abortRebaseFailed';
+      const payload = formatOperationError(raw, fallbackKey);
+      options.toast('error', payload.message, payload.copy);
+    } finally {
+      options.progress.done();
+      setBusy(false);
+      sync();
+    }
+  }
+
+  /** 勾选 Amend 且表单为空时自动回填 HEAD 提交信息（取消勾选/输入会取消在途回填） */
+  let amendWasOn = getState().workspace.form.amend;
+  let amendPrefillSeq = 0;
+  const prefillAmendMessage = async (): Promise<void> => {
+    const seq = ++amendPrefillSeq;
+    try {
+      const detail = await options.service.getCommitDetail(options.directory, 'HEAD');
+      if (disposed || seq !== amendPrefillSeq) return;
+      const current = getState().workspace.form;
+      if (!current.amend || current.subject.trim() !== '' || current.body.trim() !== '') return;
+      const { subject, body } = splitCommitMessage(detail?.message ?? '');
+      if (!subject) return;
+      const next = { ...current, subject, body };
+      patchWorkspace({ form: next });
+      sync();
+    } catch {
+      // 读取 HEAD 信息失败时保持空白表单，不阻断 Amend 操作
+    }
+  };
+
+  /** 提交草稿持久化：按仓库保存到扩展存储，跨重启保留且不串仓库 */
+  let draftSaveTimer: number | null = null;
+  const draftKey = draftStorageKey(options.directory);
+  const storage = (host as unknown as {
+    storage?: {
+      get?: (k: string) => Promise<unknown>;
+      set?: (k: string, v: unknown) => Promise<void>;
+      delete?: (k: string) => Promise<void>;
+    };
+  }).storage;
+  const clearDraft = (): void => {
+    if (draftSaveTimer !== null) {
+      window.clearTimeout(draftSaveTimer);
+      draftSaveTimer = null;
+    }
+    if (storage?.delete) void storage.delete(draftKey).catch(() => {});
+  };
+  const scheduleDraftSave = (values: { subject: string; body: string; amend: boolean }): void => {
+    if (!storage?.set) return;
+    if (draftSaveTimer !== null) window.clearTimeout(draftSaveTimer);
+    draftSaveTimer = window.setTimeout(() => {
+      draftSaveTimer = null;
+      if (disposed) return;
+      if (!values.subject && !values.body && !values.amend) {
+        if (storage.delete) void storage.delete(draftKey).catch(() => {});
+        return;
+      }
+      void storage.set!(draftKey, values).catch(() => {});
+    }, 300);
+  };
+  /** 首次创建视图时读取该仓库的草稿（仅当当前表单为空时填充） */
+  const loadDraft = async (): Promise<void> => {
+    if (!storage?.get) return;
+    try {
+      const stored = await storage.get(draftKey);
+      if (disposed || !stored || typeof stored !== 'object') return;
+      const raw = stored as Record<string, unknown>;
+      const current = getState().workspace.form;
+      if (current.subject.trim() || current.body.trim() || current.amend) return;
+      const subject = typeof raw.subject === 'string' ? raw.subject : '';
+      const body = typeof raw.body === 'string' ? raw.body : '';
+      const amend = Boolean(raw.amend);
+      if (!subject && !body && !amend) return;
+      patchWorkspace({ form: { subject, body, amend } });
+      amendWasOn = amend;
+      sync();
+    } catch {
+      // 草稿读取失败不影响正常提交
+    }
+  };
+  void loadDraft();
+
   const form = createCommitForm(formHost, {
     initial: getState().workspace.form,
     hasStaged: false,
@@ -871,6 +1085,16 @@ export function createWorkspaceView(
     busy: false,
     onChange: (values) => {
       patchWorkspace({ form: values });
+      scheduleDraftSave(values);
+      const toggledOn = values.amend && !amendWasOn;
+      amendWasOn = values.amend;
+      if (!values.amend) {
+        amendPrefillSeq += 1;
+        return;
+      }
+      if (toggledOn && !values.subject.trim() && !values.body.trim()) {
+        void prefillAmendMessage();
+      }
     },
     onSubmit: (push) => { void submit(push); },
   });
@@ -896,6 +1120,9 @@ export function createWorkspaceView(
         amend: values.amend,
       });
       if (!result?.hash) throw new Error(t('workspace.commitEmpty'));
+      amendWasOn = false;
+      amendPrefillSeq += 1;
+      clearDraft();
       patchWorkspace({ form: { subject: '', body: '', amend: false } });
       sync();
       options.toast('success', t('workspace.commitSuccess', { hash: result.hash.slice(0, 7) }));
@@ -918,17 +1145,24 @@ export function createWorkspaceView(
       }
     } catch (error) {
       const raw = errorText(error);
-      const friendly = classifyCommitError(raw);
-      const isGeneric = friendly === t('workspace.hookFailed');
-      if (!isGeneric) {
-        // 已知原因（无内容可提交/身份未配置/索引锁等）：只展示原因与下一步
-        options.alert(friendly, 'workspace.hookFailed');
+      if (raw === t('workspace.commitEmpty')) {
+        options.toast('error', t('workspace.commitEmpty'));
       } else {
-        // 钩子等未知输出可能很长：只展示尾部 10 行，完整内容仍在 console
-        const lines = raw.split('\n');
-        const tail = lines.slice(-10).join('\n');
-        const truncation = lines.length > 10 ? '…\n' : '';
-        options.alert(`${friendly}\n\n${truncation}${tail}`, 'workspace.hookFailed');
+        const friendly = classifyCommitError(raw);
+        const isGeneric = friendly === t('workspace.hookFailed');
+        if (!isGeneric) {
+          // 已知原因（无内容可提交/身份未配置/索引锁等）：展示原因与下一步，可复制原文
+          options.alert(friendly, { titleKey: 'workspace.hookFailed', copyText: raw });
+        } else {
+          // 钩子等未知输出可能很长：只展示尾部 10 行，完整内容通过「复制」按钮保留
+          const lines = raw.split('\n');
+          const tail = lines.slice(-10).join('\n');
+          const truncation = lines.length > 10 ? '…\n' : '';
+          options.alert(`${friendly}\n\n${truncation}${tail}`, {
+            titleKey: 'workspace.hookFailed',
+            copyText: raw,
+          });
+        }
       }
     } finally {
       endOperation();
@@ -998,9 +1232,8 @@ export function createWorkspaceView(
       const raw = errorText(error);
       console.error(JSON.stringify({ prefix: '[workspace]', event: 'push_error', error: raw }));
       const rejected = raw.toLowerCase().includes('rejected') || raw.toLowerCase().includes('non-fast-forward');
-      options.alert(rejected
-        ? t('workspace.pushRejected')
-        : formatOperationError(raw, 'workspace.pushFailed').message);
+      const payload = formatOperationError(raw, 'workspace.pushFailed');
+      options.alert(rejected ? t('workspace.pushRejected') : payload.message, { copyText: raw });
     } finally {
       endPush();
       options.progress.done();
@@ -1069,11 +1302,22 @@ export function createWorkspaceView(
   const onRefreshRequest = (): void => {
     void refreshNow();
   };
+  const unsubscribeWhitespace = subscribeFields(['diffIgnoreWhitespace'], () => {
+    if (disposed) return;
+    const selected = getState().workspace.selected;
+    if (selected) void loadDiff(selected);
+  });
+  const onNavFile = (event: Event): void => {
+    if (!active || disposed) return;
+    const delta = Number((event as CustomEvent<{ delta?: number }>).detail?.delta ?? 0);
+    if (delta !== 0) navigateFile(delta > 0 ? 1 : -1);
+  };
 
   window.addEventListener('focus', onFocus);
   window.addEventListener('blur', onBlur);
   document.addEventListener('visibilitychange', onVisibilityChange);
   window.addEventListener(WORKSPACE_REFRESH_EVENT, onRefreshRequest);
+  window.addEventListener(NAV_DIFF_FILE_EVENT, onNavFile);
 
   const setActive = (value: boolean): void => {
     if (active === value) return;
@@ -1104,7 +1348,11 @@ export function createWorkspaceView(
       window.removeEventListener('blur', onBlur);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener(WORKSPACE_REFRESH_EVENT, onRefreshRequest);
+      window.removeEventListener(NAV_DIFF_FILE_EVENT, onNavFile);
+      unsubscribeWhitespace();
       if (focusTimer !== null) window.clearTimeout(focusTimer);
+      if (draftSaveTimer !== null) window.clearTimeout(draftSaveTimer);
+      draftSaveTimer = null;
       splitResizer.dispose();
       unstagedList.dispose();
       stagedList.dispose();

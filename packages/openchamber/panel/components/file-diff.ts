@@ -10,7 +10,7 @@
 
 import { html } from '../html';
 import { getIcon } from '../icons';
-import { getState, subscribeFields, FileDiff } from '../state';
+import { getState, setState, subscribeFields, NAV_DIFF_FILE_EVENT, FileDiff } from '../state';
 import { ServiceClient } from '../service';
 import { showFileContextMenu } from './file-context-menu';
 import { showFileDiffWindow } from './file-diff-window';
@@ -102,6 +102,31 @@ export function createFileDiffPanel(
     renderPreview(diff);
     updateSelectionClasses();
   };
+
+  /** 跳到上/下一个变更文件（循环），同步列表滚动 */
+  const navigateFile = (delta: number): void => {
+    const diffs = getState().diffs;
+    if (diffs.length === 0) return;
+    const current = selectedPath ? diffs.findIndex(d => d.path === selectedPath) : -1;
+    const next = current < 0
+      ? (delta > 0 ? 0 : diffs.length - 1)
+      : (current + delta + diffs.length) % diffs.length;
+    const diff = diffs[next];
+    if (!diff) return;
+    selectedPath = diff.path;
+    renderPreview(diff);
+    updateSelectionClasses();
+    const row = Array.from(listContainer?.querySelectorAll<HTMLElement>('[data-path]') ?? [])
+      .find(el => el.getAttribute('data-path') === diff.path);
+    row?.scrollIntoView?.({ block: 'nearest' });
+  };
+
+  const onNavFile = (event: Event): void => {
+    if (disposed || container.closest('[hidden]')) return;
+    const delta = Number((event as CustomEvent<{ delta?: number }>).detail?.delta ?? 0);
+    if (delta !== 0) navigateFile(delta > 0 ? 1 : -1);
+  };
+  window.addEventListener(NAV_DIFF_FILE_EVENT, onNavFile);
 
   /** 打开大窗口（树状对比 + 完整差异区域） */
   const openWindow = (): void => {
@@ -221,11 +246,18 @@ export function createFileDiffPanel(
             title="${t('workspace.copyPath')}" aria-label="${t('workspace.copyPath')}">${getIcon('copy')}</button>
           <button type="button" class="gm-file-diff-iconbtn" data-action="edit-source"
             title="${t('file.editSource')}" aria-label="${t('file.editSource')}">${getIcon('editSource')}</button>
+          <button type="button" class="gm-file-diff-wrap" data-action="prev-file"
+            title="${t('file.prevFile')}" aria-label="${t('file.prevFile')}">↑</button>
+          <button type="button" class="gm-file-diff-wrap" data-action="next-file"
+            title="${t('file.nextFile')}" aria-label="${t('file.nextFile')}">↓</button>
           ${layoutToggle.element}
           <button type="button" class="gm-file-diff-wrap" data-action="wrap"
             aria-pressed="${wrapLines ? 'true' : 'false'}" title="${t('file.wrapLines')}">
             ${t('file.wrapLines')}
           </button>
+          <button type="button" class="gm-file-diff-wrap" data-action="ignore-whitespace"
+            aria-pressed="${getState().diffIgnoreWhitespace ? 'true' : 'false'}"
+            title="${t('file.ignoreWhitespace')}">${t('file.ignoreWhitespace')}</button>
           <button type="button" class="gm-file-diff-expand" data-action="expand"
             aria-label="${t('file.expand')}" title="${t('file.expand')}">⤢</button>
         </span>
@@ -242,6 +274,20 @@ export function createFileDiffPanel(
     title.querySelector('[data-action="edit-source"]')?.addEventListener('click', (event) => {
       event.stopPropagation();
       void editFilePath(diff.path);
+    });
+    title.querySelector('[data-action="prev-file"]')?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      navigateFile(-1);
+    });
+    title.querySelector('[data-action="next-file"]')?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      navigateFile(1);
+    });
+    title.querySelector('[data-action="ignore-whitespace"]')?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      setState(st => { st.diffIgnoreWhitespace = !st.diffIgnoreWhitespace; });
+      title.querySelector('[data-action="ignore-whitespace"]')
+        ?.setAttribute('aria-pressed', getState().diffIgnoreWhitespace ? 'true' : 'false');
     });
     title.querySelector('[data-action="wrap"]')?.addEventListener('click', (event) => {
       event.stopPropagation();
@@ -500,9 +546,16 @@ export function createFileDiffPanel(
       if (disposed) return;
       if (changed.includes('diffs')) {
         updateTitleCount();
-        selectedPath = null;
         renderFileList();
-        renderPreview(null);
+        const diffs = getState().diffs;
+        const current = selectedPath ? diffs.find(d => d.path === selectedPath) : null;
+        if (current) {
+          renderPreview(current);
+          updateSelectionClasses();
+        } else {
+          selectedPath = null;
+          renderPreview(null);
+        }
       }
       updateStandby();
     });
@@ -593,6 +646,7 @@ export function createFileDiffPanel(
   const dispose = () => {
     disposed = true;
     window.removeEventListener('resize', onWindowResize);
+    window.removeEventListener(NAV_DIFF_FILE_EVENT, onNavFile);
     resizeObserver?.disconnect();
     resizerHandle?.dispose();
     resizerHandle = null;

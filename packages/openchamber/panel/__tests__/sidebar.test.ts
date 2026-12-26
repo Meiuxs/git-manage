@@ -147,6 +147,29 @@ describe('sidebar', () => {
     }
   });
 
+  it('面板默认收起时首个按钮显示「显示 Git 分支」，分支同步刷新后提示仍与图标一致', () => {
+    setState(s => { s.branchPanelHidden = true; });
+    createBar();
+
+    const toggle = btn('hideBranches');
+    expect(toggle.title).toBe('显示 Git 分支');
+    expect(toggle.getAttribute('aria-label')).toBe('显示 Git 分支');
+    // 显隐开关的 ARIA：指向抽屉宿主，收起时 aria-expanded=false
+    expect(toggle.getAttribute('aria-controls')).toBe('gm-branch-panel-host');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+
+    // 分支数据加载会触发按钮可用性同步，不能把提示重置回「隐藏」，也不能丢 aria-expanded
+    setState(s => { s.branches = [...s.branches]; });
+    expect(toggle.title).toBe('显示 Git 分支');
+    expect(toggle.getAttribute('aria-label')).toBe('显示 Git 分支');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+
+    // 展开后 aria-expanded 跟随状态变为 true
+    setState(s => { s.branchPanelHidden = false; });
+    expect(toggle.title).toBe('隐藏 Git 分支');
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  });
+
   it('容器应该沿用 40px 图标栏样式', () => {
     createBar();
 

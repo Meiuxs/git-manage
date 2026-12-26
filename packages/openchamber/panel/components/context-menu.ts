@@ -14,7 +14,7 @@ import {
   BranchUpdateResultItem,
   ResolvedUpdateMethod,
 } from '../service';
-import { showRenameDialog, showDeleteBranchDialog, parseDeleteBranchError, showRewordCommitDialog, showConfirmDialog, showCreateBranchDialog, showMergeConflictDialog } from './dialogs';
+import { showRenameDialog, showDeleteBranchDialog, parseDeleteBranchError, showRewordCommitDialog, showConfirmDialog, showCreateBranchDialog, showMergeConflictDialog, showPromptDialog } from './dialogs';
 import { showBranchDeletedNotify } from './notify';
 import { classifyGitError, formatOperationError, isTrackedDirtyCheckoutError, showOperationError } from './errors';
 import { deleteBranches, resolveDeleteTargets } from './batch-delete';
@@ -22,6 +22,7 @@ import { refreshCommits } from './commit-list';
 import { saveFavorites as saveFavoritesToStorage } from '../favorites';
 import { bindMenuKeyboard } from './menu-keyboard';
 import { beginOperation, isOperationActive } from '../operation-status';
+import { ensureFreshRefs, isStaleRefError, refreshRepositoryRefs } from '../stale-recovery';
 
 /** 隐藏右键菜单 */
 let disposeKeyboard: (() => void) | null = null;
@@ -320,6 +321,7 @@ async function runGitAction(options: {
   const endOperation = beginOperation(t('op.inProgress', { action: label }));
   console.debug(JSON.stringify({ prefix: '[context-menu]', event: `${action}_start` }));
   try {
+    await ensureFreshRefs(service, directory);
     await run();
     // 刷新：任一步失败只记录日志，不影响「操作成功」这一事实
     if (options.refreshBranches) {
@@ -340,6 +342,17 @@ async function runGitAction(options: {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(JSON.stringify({ prefix: '[context-menu]', event: `${action}_error`, error: message }));
+    if (isStaleRefError(message)) {
+      await refreshRepositoryRefs(service, directory);
+      console.warn(JSON.stringify({ prefix: '[context-menu]', event: `${action}_stale_ref_recovered` }));
+      void host.toast({
+        kind: 'error',
+        message: t('op.staleRefsRefreshed'),
+        copy: { text: message },
+        dismiss: true,
+      }).catch(() => {});
+      return;
+    }
     if (await options.handleError?.(message)) return;
     // 已知类型只展示归类文案；原始错误保留在复制内容中，避免直接甩给用户
     const payload = formatOperationError(message, 'op.failed');
@@ -418,6 +431,45 @@ function promptSmartCheckout(
   );
 }
 
+/**
+ * 分支行内动作：签出分支（复用右键菜单同一套逻辑：远程分支创建追踪分支、脏工作区走智能签出）
+ */
+export function performBranchCheckout(branch: Branch, service: ServiceClient, directory: string): void {
+  const remoteParts = splitRemoteBranch(branch);
+  const remoteLocalName = branch.isRemote
+    ? (remoteParts?.branch ?? branch.name.slice(branch.name.indexOf('/') + 1))
+    : branch.name;
+  void runGitAction({
+    service, directory, action: 'checkout', refreshBranches: true, refreshCommits: true,
+    successMessage: t('op.checkoutDone', { name: remoteLocalName }),
+    run: async () => {
+      if (branch.isRemote) {
+        await service.checkoutNewBranch(directory, remoteLocalName, branch.name);
+      } else {
+        await service.checkoutBranch(directory, branch.name);
+      }
+      window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
+    },
+    handleError: (message) => {
+      if (branch.isRemote || !isTrackedDirtyCheckoutError(message)) return false;
+      promptSmartCheckout(branch, service, directory);
+      return true;
+    },
+  });
+}
+
+/**
+ * 分支行内动作：合并到当前分支（冲突时弹冲突对话框）
+ */
+export function performBranchMerge(branch: Branch, service: ServiceClient, directory: string): void {
+  void runGitAction({
+    service, directory, action: 'merge', refreshBranches: true, refreshCommits: true,
+    successMessage: t('op.mergeDone', { name: branch.name }),
+    run: async () => { await service.mergeBranch(directory, branch.name); },
+    handleError: (message) => handleConflictFailure(service, directory, message, 'merge'),
+  });
+}
+
 export function showContextMenu(
   e: MouseEvent,
   branch: Branch,
@@ -446,10 +498,6 @@ export function showContextMenu(
 
   // 远程分支前缀拆分：远程名本身可能含 `/`，优先用核心返回的 remote 字段
   const remoteParts = splitRemoteBranch(branch);
-  const remoteLocalName = branch.isRemote
-    ? (remoteParts?.branch ?? branch.name.slice(branch.name.indexOf('/') + 1))
-    : branch.name;
-
   // 更新目标：多选时作用于全部选中的本地分支；未多选时为右键分支
   const updateTargets = resolveUpdateTargets(state.branches, branch, state.selectedBranches);
   const currentBranch = state.branches.find((b) => b.isCurrent)?.name;
@@ -457,23 +505,7 @@ export function showContextMenu(
   const items: (MenuItem | MenuSeparator)[] = [
     {
       label: t('branch.checkout'),
-      action: () => runGitAction({
-        service, directory, action: 'checkout', refreshBranches: true, refreshCommits: true,
-        successMessage: t('op.checkoutDone', { name: remoteLocalName }),
-        run: async () => {
-          if (branch.isRemote) {
-            await service.checkoutNewBranch(directory, remoteLocalName, branch.name);
-          } else {
-            await service.checkoutBranch(directory, branch.name);
-          }
-          window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
-        },
-        handleError: (message) => {
-          if (branch.isRemote || !isTrackedDirtyCheckoutError(message)) return false;
-          promptSmartCheckout(branch, service, directory);
-          return true;
-        },
-      }),
+      action: () => performBranchCheckout(branch, service, directory),
     },
     {
       label: t('branch.rename'),
@@ -482,12 +514,7 @@ export function showContextMenu(
     },
     {
       label: t('branch.merge'),
-      action: () => runGitAction({
-        service, directory, action: 'merge', refreshBranches: true, refreshCommits: true,
-        successMessage: t('op.mergeDone', { name: branch.name }),
-        run: async () => { await service.mergeBranch(directory, branch.name); },
-        handleError: (message) => handleConflictFailure(service, directory, message, 'merge'),
-      }),
+      action: () => performBranchMerge(branch, service, directory),
     },
     {
       label: t('branch.rebase'),
@@ -1318,7 +1345,26 @@ function buildSingleCommitItems(
     {
       label: t('commit.newTag'),
       action: () => {
-        console.log("[git-manager] New Tag from commit:", commit.hash);
+        showPromptDialog(
+          t('commit.newTag'),
+          [{ label: t('dialog.tagName'), placeholder: t('dialog.tagNamePlaceholder') }],
+          async (values) => {
+            const name = values[0]?.trim() ?? '';
+            if (!name) return;
+            try {
+              await service.createTag(directory, name, commit.hash);
+              const tags = await service.getTags(directory).catch(() => getState().tags);
+              setState(s => { s.tags = tags; });
+              void host.toast({ kind: 'success', message: t('commit.newTagDone', { name }) }).catch(() => {});
+              await reloadCommits(service, directory);
+            } catch (err) {
+              const message = err instanceof Error ? err.message : String(err);
+              console.error(JSON.stringify({ prefix: '[context-menu]', event: 'new_tag_error', hash: commit.hash, error: message }));
+              const payload = formatOperationError(message, 'commit.newTagFailed');
+              void host.toast({ kind: 'error', ...payload, dismiss: true }).catch(() => {});
+            }
+          },
+        );
       },
     },
   ];
@@ -1478,4 +1524,75 @@ function showResetDialog(commit: CommitInfo, service: ServiceClient, directory: 
     }
     close();
   });
+}
+
+
+/**
+ * 标签右键菜单：检出（分离 HEAD）、复制标签名、删除
+ * @param e 右键事件
+ * @param tag 标签信息
+ * @param service 服务客户端
+ * @param directory 仓库目录
+ */
+export function showTagContextMenu(
+  e: MouseEvent,
+  tag: { name: string; commit: string },
+  service: ServiceClient,
+  directory: string,
+): void {
+  hideContextMenu();
+  const menu = html`
+    <div id="git-context-menu" class="gm-ctx-menu" style="left: ${e.clientX}px; top: ${e.clientY}px;"></div>
+  `;
+  const addItem = (label: string, action: () => void | Promise<void>, danger = false): void => {
+    const el = document.createElement('div');
+    el.textContent = label;
+    el.className = danger ? 'gm-ctx-item gm-ctx-item-danger' : 'gm-ctx-item';
+    menu.appendChild(el);
+    el.addEventListener('click', () => {
+      hideContextMenu();
+      void action();
+    });
+  };
+  const refreshRefs = async (): Promise<void> => {
+    const branches = await service.getBranches(directory).catch(() => getState().branches);
+    const tags = await service.getTags(directory).catch(() => getState().tags);
+    setState(s => { s.branches = branches; s.tags = tags; });
+  };
+  addItem(t('tag.checkout'), async () => {
+    try {
+      await service.checkoutTag(directory, tag.name);
+      await refreshRefs();
+      await reloadCommits(service, directory);
+      void host.toast({ kind: 'success', message: t('op.checkoutDone', { name: tag.name }) }).catch(() => {});
+    } catch (err) {
+      showOperationError(err, 'op.failed', '[context-menu]', 'tag_checkout_error');
+    }
+  });
+  addItem(t('tag.copyName'), async () => {
+    try {
+      await host.writeClipboard(tag.name);
+    } catch {
+      void host.toast({ kind: 'error', message: t('workspace.copyFailed') }).catch(() => {});
+    }
+  });
+  addItem(t('tag.delete'), () => {
+    showConfirmDialog(t('tag.deleteConfirm', { name: tag.name }), async () => {
+      try {
+        await service.deleteTag(directory, tag.name);
+        await refreshRefs();
+        await reloadCommits(service, directory);
+        void host.toast({ kind: 'success', message: t('tag.deleteDone', { name: tag.name }) }).catch(() => {});
+      } catch (err) {
+        showOperationError(err, 'op.failed', '[context-menu]', 'tag_delete_error');
+      }
+    }, true);
+  }, true);
+  document.body.appendChild(menu);
+  disposeKeyboard = bindMenuKeyboard({
+    container: menu,
+    itemSelector: '.gm-ctx-item',
+    onClose: hideContextMenu,
+  });
+  bindOutsideClick(menu);
 }

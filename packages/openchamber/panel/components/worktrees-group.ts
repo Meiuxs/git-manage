@@ -7,8 +7,9 @@
  */
 
 import { html } from '../html';
+import { matchesSearch } from '../search-match';
 import { t } from '../i18n';
-import { getState, subscribeFields } from '../state';
+import { getState, subscribeFields, WORKTREES_REFRESH_EVENT } from '../state';
 import type { ServiceClient } from '../service';
 import type { HostClient } from '@openchamber/sdk';
 import { getIcon } from '../icons';
@@ -102,6 +103,8 @@ export function createWorktreesGroup(
   let disposed = false;
   let expanded = true;
   let loadError = false;
+  /** 最近一次加载失败的错误原文（供复制排查） */
+  let lastLoadError = '';
   /** 首次加载是否已结束：结束前不显示空态，避免「没有 worktree」一闪而过 */
   let loaded = false;
   let items: WorktreeInfo[] = [];
@@ -114,10 +117,13 @@ export function createWorktreesGroup(
 
   container.innerHTML = '';
   const root = html`
-    <div class="gm-worktree-group" data-worktrees>
+    <div class="gm-worktree-group" data-worktrees role="none">
       <div
         data-worktree-header
         class="gm-branch-group-header gm-worktree-header"
+        role="treeitem"
+        tabindex="0"
+        aria-level="1"
         aria-expanded="true"
         aria-controls="${listId}"
         title="${t('worktree.hint')}"
@@ -125,7 +131,7 @@ export function createWorktreesGroup(
         ${treeCaret(true)}<span class="gm-worktree-title">${t('worktree.title')}</span>
         <span data-worktree-count class="gm-branch-group-count"></span>
       </div>
-      <div data-worktree-list id="${listId}" class="gm-worktree-list"></div>
+      <div data-worktree-list id="${listId}" class="gm-worktree-list" role="group"></div>
     </div>
   `;
   container.appendChild(root);
@@ -152,15 +158,15 @@ export function createWorktreesGroup(
    */
   const matches = (worktree: WorktreeInfo, filter: string): boolean => (
     !filter
-    || worktreeName(worktree).toLowerCase().includes(filter)
-    || branchLabel(worktree).toLowerCase().includes(filter)
-    || worktree.path.toLowerCase().includes(filter)
+    || matchesSearch(worktreeName(worktree), filter)
+    || matchesSearch(branchLabel(worktree), filter)
+    || matchesSearch(worktree.path, filter)
   );
 
   /** 渲染加载失败兜底：一行文字 + 刷新入口，避免无按钮可点 */
   const renderError = (): HTMLElement => {
     const row = html`
-      <div class="gm-worktree-error">
+      <div class="gm-worktree-error" role="alert">
         <span>${t('worktree.loadFailed')}</span>
         <button type="button" class="gm-worktree-link" data-worktree-retry>${t('worktree.refresh')}</button>
       </div>
@@ -172,7 +178,7 @@ export function createWorktreesGroup(
   /** 渲染空态兜底：一行文字 + 新建入口 */
   const renderEmpty = (): HTMLElement => {
     const row = html`
-      <div class="gm-worktree-empty">
+      <div class="gm-worktree-empty" role="status">
         <span>${t('worktree.empty')}</span>
         <button type="button" class="gm-worktree-link" data-worktree-add>${t('worktree.add')}</button>
       </div>
@@ -239,7 +245,7 @@ export function createWorktreesGroup(
         : item.path;
       const row = html`
         <div class="gm-worktree-row${rowExpanded ? '' : ' gm-worktree-row-collapsed'}" data-path="${item.path}"
-          role="button" tabindex="0" aria-expanded="${rowExpanded ? 'true' : 'false'}"
+          role="treeitem" tabindex="0" aria-level="2" aria-expanded="${rowExpanded ? 'true' : 'false'}"
           title="${rowTitle}">
           ${treeCaret(rowExpanded)}
           <span class="gm-worktree-icon" aria-hidden="true">${getIcon('folder')}</span>
@@ -317,9 +323,10 @@ export function createWorktreesGroup(
       if (disposed) return false;
       items = [];
       loadError = true;
+      lastLoadError = e instanceof Error ? e.message : String(e);
       loaded = true;
       renderList();
-      console.error(JSON.stringify({ prefix: '[worktree]', event: 'list_error', error: String(e) }));
+      console.error(JSON.stringify({ prefix: '[worktree]', event: 'list_error', error: lastLoadError }));
       return false;
     }
   };
@@ -327,10 +334,15 @@ export function createWorktreesGroup(
   /** 右键「刷新」：重新拉取并提示结果 */
   const onRefresh = async (): Promise<void> => {
     const ok = await load();
-    void host.toast({
-      kind: ok ? 'success' : 'error',
-      message: ok ? t('worktree.refreshed') : t('worktree.loadFailed'),
-    }).catch(() => {});
+    if (ok) {
+      void host.toast({ kind: 'success', message: t('worktree.refreshed') }).catch(() => {});
+    } else {
+      void host.toast({
+        kind: 'error',
+        ...formatOperationError(lastLoadError, 'worktree.loadFailed'),
+        dismiss: true,
+      }).catch(() => {});
+    }
   };
 
   /** 右键「清理失效项」 */
@@ -341,7 +353,11 @@ export function createWorktreesGroup(
       // 清理成功后列表刷新失败：保留错误态与重试入口，不误报「清理了 N 个」
       const ok = await load();
       if (!ok) {
-        void host.toast({ kind: 'error', message: t('worktree.loadFailed') }).catch(() => {});
+        void host.toast({
+          kind: 'error',
+          ...formatOperationError(lastLoadError, 'worktree.loadFailed'),
+          dismiss: true,
+        }).catch(() => {});
         return;
       }
       const removed = before - items.length;
@@ -461,6 +477,12 @@ export function createWorktreesGroup(
     expanded = !expanded;
     syncExpanded();
   });
+  header.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    expanded = !expanded;
+    syncExpanded();
+  });
 
   root.addEventListener('contextmenu', (event) => {
     if (disposed) return;
@@ -474,6 +496,10 @@ export function createWorktreesGroup(
   unsubscribe = subscribeFields(['branchFilter'], () => {
     if (!disposed) renderList();
   });
+  const onWorktreesRefresh = (): void => {
+    if (!disposed) void load();
+  };
+  window.addEventListener(WORKTREES_REFRESH_EVENT, onWorktreesRefresh);
 
   syncExpanded();
   renderList();
@@ -486,6 +512,7 @@ export function createWorktreesGroup(
     dispose: () => {
       if (disposed) return;
       disposed = true;
+      window.removeEventListener(WORKTREES_REFRESH_EVENT, onWorktreesRefresh);
       unsubscribe?.();
       unsubscribe = null;
       container.innerHTML = '';

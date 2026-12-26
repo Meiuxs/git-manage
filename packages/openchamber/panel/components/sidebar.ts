@@ -4,7 +4,7 @@
  * 图标顺序沿用原 main.ts createSidebar，首个按钮文案与箭头方向随 branchPanelHidden 动态切换
  */
 
-import { html, type RawHtml } from '../html';
+import { html, raw, type RawHtml } from '../html';
 import { getIcon } from '../icons';
 import { t } from '../i18n';
 import { getState, subscribeFields } from '../state';
@@ -131,10 +131,14 @@ export function createSidebar(
   for (const item of ITEMS) {
     const isToggle = item.handler === 'onToggleBranchPanel';
     const title = isToggle ? buildToggleTitle() : t(item.titleKey);
+    // 切换按钮是分支面板/抽屉的显隐开关：补 aria-expanded + aria-controls，读屏可感知展开状态
+    const toggleAria = isToggle
+      ? raw(`aria-controls="gm-branch-panel-host" aria-expanded="${getState().branchPanelHidden ? 'false' : 'true'}"`)
+      : '';
 
     const btn = html`
       <button type="button" data-sidebar="${item.key}" class="${BUTTON_CLASS}"
-        title="${title}" aria-label="${title}">
+        title="${title}" aria-label="${title}" ${toggleAria}>
         ${isToggle ? buildToggleIcon() : (item.customSvg ?? getIcon(item.icon))}
       </button>
     `;
@@ -291,7 +295,9 @@ export function createSidebar(
       btn.style.opacity = enabled ? '1' : '0.45';
       const item = ITEMS.find(i => i.key === key);
       if (enabled) {
-        setButtonTitle(btn, t(item!.titleKey));
+        // 收起/展开按钮的提示随 branchPanelHidden 变化，不能写死为「隐藏」
+        const title = item?.handler === 'onToggleBranchPanel' ? buildToggleTitle() : t(item!.titleKey);
+        setButtonTitle(btn, title);
       } else {
         setButtonTitle(btn, reason);
       }
@@ -323,6 +329,7 @@ export function createSidebar(
   const unsubscribeToggle = subscribeFields(['branchPanelHidden'], () => {
     if (disposed || !toggleBtn) return;
     setButtonTitle(toggleBtn, buildToggleTitle());
+    toggleBtn.setAttribute('aria-expanded', getState().branchPanelHidden ? 'false' : 'true');
     toggleBtn.innerHTML = buildToggleIcon().value;
     toggleBtn.dataset.baseSvg = toggleBtn.innerHTML;
   });

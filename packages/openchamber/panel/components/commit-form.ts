@@ -2,16 +2,30 @@
  * 工作区提交表单（Subject / Description / Amend / 提交 / 提交并推送）
  *
  * 纯展示组件：值由本组件持有，每次变化通过 `onChange` 上报；
- * 父级只负责传 `hasStaged/canAmend/canPush/busy` 并在提交成功后用 `update({ values })` 清空表单。
- * 禁用规则集中在 `canSubmit()` / `canCommitAndPush()`：
+ * 父级只负责传 `hasStaged/canAmend/busy` 并在提交成功后用 `update({ values })` 清空表单。
+ * 禁用规则集中在 `canSubmit()`：
  * - Subject trim 后为空
  * - 没有已暂存改动且未勾 Amend
- * - 无远程或分离 HEAD 时「提交并推送」不可用（并展示原因）
  * - busy（暂存/丢弃/提交/推送进行中）
  */
 
 import { html } from '../html';
 import { t } from '../i18n';
+
+/**
+ * 把完整提交信息拆成 Subject / Description
+ * 第一行为 Subject，其余为 Description（去掉紧随其后的空行）
+ * @param message 完整提交信息
+ * @returns Subject 与 Description
+ */
+export function splitCommitMessage(message: string): { subject: string; body: string } {
+  const normalized = message.replace(/\r\n/g, '\n');
+  const newline = normalized.indexOf('\n');
+  if (newline === -1) return { subject: normalized.trim(), body: '' };
+  const subject = normalized.slice(0, newline).trim();
+  const body = normalized.slice(newline + 1).replace(/^\n+/, '').replace(/\s+$/, '');
+  return { subject, body };
+}
 
 /** 表单值 */
 export interface CommitFormValues {
@@ -62,6 +76,22 @@ export interface CommitFormHandle {
 const MAX_BODY_ROWS = 8;
 /** Description 默认行数 */
 const MIN_BODY_ROWS = 3;
+/** 窄宽下 Description 默认行数（≤480px 更多选项折叠，展开时更紧凑） */
+const NARROW_MIN_BODY_ROWS = 2;
+/** 窄宽断点（与 styles.css 中 480px 的提交表单折叠规则保持一致） */
+const NARROW_FORM_MAX_WIDTH = 480;
+/** 多个表单实例的控制区 id 去重 */
+let formInstanceSeed = 0;
+
+/** 当前是否处于提交表单窄宽折叠宽度 */
+function isNarrowForm(): boolean {
+  try {
+    return typeof window.matchMedia === 'function'
+      && window.matchMedia(`(max-width: ${NARROW_FORM_MAX_WIDTH}px)`).matches;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * 创建提交表单
@@ -87,29 +117,34 @@ export function createCommitForm(
     amend: options.canAmend && Boolean(options.initial.amend),
   };
   let disposed = false;
+  let advancedExpanded = false;
+  const advancedId = `gm-commit-advanced-${++formInstanceSeed}`;
+  const subjectId = `gm-commit-subject-${formInstanceSeed}`;
+  const bodyId = `gm-commit-body-${formInstanceSeed}`;
+  const hintId = `gm-commit-hint-${formInstanceSeed}`;
 
   const form = html`
     <div class="gm-commit-form">
-      <label class="gm-commit-field">
-        <span class="gm-commit-label">${t('workspace.commitSubject')}</span>
-        <input type="text" data-role="subject" autocomplete="off" spellcheck="false"
-          placeholder="${t('workspace.commitSubject')}" aria-label="${t('workspace.commitSubject')}" />
-      </label>
-      <label class="gm-commit-field">
-        <span class="gm-commit-label">${t('workspace.commitDescription')}</span>
-        <textarea data-role="body" rows="${MIN_BODY_ROWS}"
+      <label class="gm-commit-label" for="${subjectId}">${t('workspace.commitSubject')}</label>
+      <input id="${subjectId}" type="text" data-role="subject" autocomplete="off" spellcheck="false"
+        placeholder="${t('workspace.commitSubject')}" aria-label="${t('workspace.commitSubject')}" />
+      <div class="gm-commit-advanced" data-role="advanced" id="${advancedId}">
+        <label class="gm-commit-label" for="${bodyId}">${t('workspace.commitDescription')}</label>
+        <textarea id="${bodyId}" data-role="body" rows="${MIN_BODY_ROWS}"
           placeholder="${t('workspace.commitDescription')}" aria-label="${t('workspace.commitDescription')}"></textarea>
-      </label>
-      <label class="gm-commit-amend">
-        <input type="checkbox" data-role="amend" />
-        <span>${t('workspace.amend')}</span>
-        <span class="gm-commit-amend-warning" hidden>${t('workspace.amendWarning')}</span>
-      </label>
+        <label class="gm-commit-amend">
+          <input type="checkbox" data-role="amend" />
+          <span>${t('workspace.amend')}</span>
+          <span class="gm-commit-amend-warning" hidden>${t('workspace.amendWarning')}</span>
+        </label>
+      </div>
       <div class="gm-commit-actions">
+        <button type="button" class="gm-commit-more" data-action="more"
+          aria-expanded="false" aria-controls="${advancedId}">${t('workspace.moreOptions')}</button>
         <button type="button" class="gm-commit-btn gm-file-diff-viewbtn" data-action="commit">${t('workspace.commit')}</button>
         <button type="button" class="gm-commit-btn gm-file-diff-viewbtn" data-action="commit-push">${t('workspace.commitAndPush')}</button>
       </div>
-      <div class="gm-commit-hint" data-role="hint" aria-live="polite"></div>
+      <div class="gm-commit-hint" data-role="hint" id="${hintId}" aria-live="polite"></div>
     </div>
   `;
 
@@ -120,12 +155,26 @@ export function createCommitForm(
   const commitButton = form.querySelector<HTMLButtonElement>('[data-action="commit"]')!;
   const commitPushButton = form.querySelector<HTMLButtonElement>('[data-action="commit-push"]')!;
   const hint = form.querySelector<HTMLElement>('[data-role="hint"]')!;
+  const formEl = form;
+  const moreButton = form.querySelector<HTMLButtonElement>('[data-action="more"]')!;
 
-  /** Description 按换行数自动增高（3~8 行），超过 8 行后内部滚动 */
+  /** Description 按换行数自动增高（窄宽 2~6 行、宽屏 3~8 行），超过上限后内部滚动 */
   const syncBodyRows = (): void => {
+    const narrow = isNarrowForm();
+    const minRows = narrow ? NARROW_MIN_BODY_ROWS : MIN_BODY_ROWS;
+    const maxRows = narrow ? 6 : MAX_BODY_ROWS;
     const lines = values.body.split('\n').length;
-    body.rows = Math.min(MAX_BODY_ROWS, Math.max(MIN_BODY_ROWS, lines));
-    body.style.overflowY = lines > MAX_BODY_ROWS ? 'auto' : '';
+    const target = Math.min(maxRows, Math.max(minRows, lines));
+    if (body.rows !== target) body.rows = target;
+    body.style.overflowY = lines > maxRows ? 'auto' : '';
+  };
+
+  /** 同步「更多选项」展开态：窄宽下折叠 Description/Amend，展开后保持 aria 状态 */
+  const syncAdvanced = (): void => {
+    formEl.classList.toggle('gm-commit-form--expanded', advancedExpanded);
+    moreButton.setAttribute('aria-expanded', String(advancedExpanded));
+    moreButton.textContent = t(advancedExpanded ? 'workspace.fewerOptions' : 'workspace.moreOptions');
+    syncBodyRows();
   };
 
   /** 根据当前值同步 DOM 控件的值与警告显示 */
@@ -159,7 +208,7 @@ export function createCommitForm(
     const shortcut = t('workspace.commitShortcut');
     commitButton.disabled = submitDisabled;
     commitButton.title = submitDisabled ? reason : shortcut;
-    commitButton.setAttribute('aria-describedby', 'gm-commit-hint');
+    commitButton.setAttribute('aria-describedby', hintId);
 
     const pushDisabled = submitDisabled || !flags.canPush;
     commitPushButton.disabled = pushDisabled;
@@ -169,9 +218,7 @@ export function createCommitForm(
     commitPushButton.title = pushDisabled ? pushReason : shortcut;
 
     amend.disabled = !flags.canAmend || flags.busy;
-    amend.title = !flags.canAmend
-      ? t('workspace.noCommitsToAmend')
-      : '';
+    amend.title = !flags.canAmend ? t('workspace.noCommitsToAmend') : '';
     warning.hidden = !values.amend;
 
     // 可见提示行：优先说明提交按钮被禁用的原因；表单可提交但无法推送时说明推送条件
@@ -182,7 +229,6 @@ export function createCommitForm(
     }
     hint.textContent = hintText;
     hint.hidden = hintText === '';
-    if (hint.id !== 'gm-commit-hint') hint.id = 'gm-commit-hint';
   };
 
   /** 上报当前值（浅拷贝，避免父级持有内部可变对象） */
@@ -220,6 +266,23 @@ export function createCommitForm(
   amend.addEventListener('change', onAmendToggle);
   amend.addEventListener('click', onAmendToggle);
 
+  moreButton.addEventListener('click', () => {
+    if (disposed) return;
+    advancedExpanded = !advancedExpanded;
+    syncAdvanced();
+  });
+
+  // 视口跨越窄宽断点时重算 Description 行数；不支持 matchMedia 的环境（jsdom 旧版）忽略
+  const narrowMedia = typeof window.matchMedia === 'function'
+    ? window.matchMedia(`(max-width: ${NARROW_FORM_MAX_WIDTH}px)`)
+    : null;
+  const onNarrowChange = (): void => {
+    if (!disposed) syncBodyRows();
+  };
+  if (narrowMedia && typeof narrowMedia.addEventListener === 'function') {
+    narrowMedia.addEventListener('change', onNarrowChange);
+  }
+
   // Cmd/Ctrl+Enter 只在 Subject/Description 上等价于点击「提交」；Shift+Enter 等不触发
   const onKeydown = (event: KeyboardEvent): void => {
     if (event.key !== 'Enter') return;
@@ -235,6 +298,7 @@ export function createCommitForm(
 
   syncValues();
   syncDisabled();
+  syncAdvanced();
   container.appendChild(form);
 
   return {
@@ -269,6 +333,9 @@ export function createCommitForm(
     dispose: (): void => {
       if (disposed) return;
       disposed = true;
+      if (narrowMedia && typeof narrowMedia.removeEventListener === 'function') {
+        narrowMedia.removeEventListener('change', onNarrowChange);
+      }
       container.innerHTML = '';
     },
   };

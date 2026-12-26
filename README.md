@@ -45,6 +45,8 @@ pnpm dev        # 监听源码变化，自动输出到 packages/openchamber/dist
 pnpm build
 ```
 
+> 本机未全局安装 `pnpm` 时，把上述命令中的 `pnpm` 换成 `corepack pnpm`（`corepack pnpm install` / `corepack pnpm dev` / `corepack pnpm build`）。
+
 ### 3. 从 Git URL 安装
 
 直接填入仓库地址，宿主会浅克隆后再安装（同样要求仓库中已包含构建产物）：

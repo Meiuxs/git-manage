@@ -45,6 +45,8 @@ Yalnızca bir kez derlemek için (izleyici olmadan):
 pnpm build
 ```
 
+> `pnpm` genel olarak kurulu değilse yukarıdaki komutlarda `pnpm` yerine `corepack pnpm` kullanın (`corepack pnpm install` / `corepack pnpm dev` / `corepack pnpm build`).
+
 ### 3. Git URL'sinden kurulum
 
 Depo adresini girin; ana makine sığ bir klon yapıp kurar (depoda derlenmiş dosyalar da bulunmalıdır):

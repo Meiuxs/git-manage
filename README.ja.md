@@ -45,6 +45,8 @@ pnpm dev        # ソース変更を監視し packages/openchamber/dist に出�
 pnpm build
 ```
 
+> `pnpm` がグローバルにインストールされていない場合は、上記コマンドの `pnpm` を `corepack pnpm` に置き換えてください（`corepack pnpm install` / `corepack pnpm dev` / `corepack pnpm build`）。
+
 ### 3. Git URL からインストール
 
 リポジトリの URL を入力すると、ホストが浅いクローンを行ってからインストールします（リポジトリにもビルド成果物が必要です）。

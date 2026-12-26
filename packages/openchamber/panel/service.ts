@@ -241,6 +241,11 @@ export function createServiceClient(host: HostClient) {
     return serviceCall('git-merge-abort', { directory });
   }
 
+  /** 继续合并（解决冲突并暂存后） */
+  async function continueMerge(directory: string) {
+    return serviceCall('git-merge-continue', { directory });
+  }
+
   /**
    * 删除分支
    * @param directory - 仓库目录
@@ -320,6 +325,26 @@ export function createServiceClient(host: HostClient) {
   /** 重命名分支 */
   async function renameBranch(directory: string, oldName: string, newName: string) {
     return serviceCall('git-rename-branch', { directory, oldName, newName });
+  }
+
+  /** 列出仓库标签 */
+  async function getTags(directory: string): Promise<Array<{ name: string; commit: string }>> {
+    return serviceCall<Array<{ name: string; commit: string }>>('git-tags', { directory });
+  }
+
+  /** 在指定提交上创建标签 */
+  async function createTag(directory: string, name: string, hash: string) {
+    return serviceCall('git-tag-create', { directory, name, hash });
+  }
+
+  /** 删除标签 */
+  async function deleteTag(directory: string, name: string) {
+    return serviceCall('git-tag-delete', { directory, name });
+  }
+
+  /** 检出标签（分离 HEAD） */
+  async function checkoutTag(directory: string, name: string) {
+    return serviceCall('git-tag-checkout', { directory, name });
   }
 
   /** 变基到指定分支 */
@@ -438,18 +463,30 @@ export function createServiceClient(host: HostClient) {
   }
 
   /** 获取提交详情（core 同时返回 diffs，面板直接复用，不再额外请求 git-commit-diffs） */
-  async function getCommitDetail(directory: string, hash: string) {
-    return serviceCall<CommitInfo & { diffs?: FileDiff[] }>('git-commit-detail', { directory, hash });
+  async function getCommitDetail(directory: string, hash: string, ignoreWhitespace = false) {
+    return serviceCall<CommitInfo & { diffs?: FileDiff[] }>('git-commit-detail', {
+      directory,
+      hash,
+      ...(ignoreWhitespace ? { ignoreWhitespace: true } : {}),
+    });
   }
 
   /** 获取提交差异 */
-  async function getCommitDiffs(directory: string, hash: string) {
-    return serviceCall<FileDiff[]>('git-commit-diffs', { directory, hash });
+  async function getCommitDiffs(directory: string, hash: string, ignoreWhitespace = false) {
+    return serviceCall<FileDiff[]>('git-commit-diffs', {
+      directory,
+      hash,
+      ...(ignoreWhitespace ? { ignoreWhitespace: true } : {}),
+    });
   }
 
   /** 与本地（工作区）比较差异：比较指定提交与当前工作区的差异 */
-  async function diffVsLocal(directory: string, hash: string): Promise<FileDiff[]> {
-    return serviceCall<FileDiff[]>('git-diff-vs-local', { directory, hash });
+  async function diffVsLocal(directory: string, hash: string, ignoreWhitespace = false): Promise<FileDiff[]> {
+    return serviceCall<FileDiff[]>('git-diff-vs-local', {
+      directory,
+      hash,
+      ...(ignoreWhitespace ? { ignoreWhitespace: true } : {}),
+    });
   }
 
   /**
@@ -466,6 +503,7 @@ export function createServiceClient(host: HostClient) {
     from: string,
     to: string,
     oldPath?: string,
+    ignoreWhitespace = false,
   ): Promise<FileDiff> {
     return serviceCall<FileDiff>('git-file-diff', {
       directory,
@@ -473,6 +511,7 @@ export function createServiceClient(host: HostClient) {
       from,
       to,
       ...(oldPath ? { oldPath } : {}),
+      ...(ignoreWhitespace ? { ignoreWhitespace: true } : {}),
     });
   }
 
@@ -583,8 +622,13 @@ export function createServiceClient(host: HostClient) {
   }
 
   /** 获取分支比较差异 */
-  async function getBranchDiff(directory: string, from: string, to: string) {
-    return serviceCall('git-branch-diff', { directory, from, to });
+  async function getBranchDiff(directory: string, from: string, to: string, ignoreWhitespace = false) {
+    return serviceCall('git-branch-diff', {
+      directory,
+      from,
+      to,
+      ...(ignoreWhitespace ? { ignoreWhitespace: true } : {}),
+    });
   }
 
   /**
@@ -739,9 +783,11 @@ export function createServiceClient(host: HostClient) {
     path: string,
     section: WorkspaceDiffSection,
     oldPath?: string,
+    ignoreWhitespace = false,
   ): Promise<FileDiff> {
     // oldPath 只在重命名条目上传，避免改变普通请求体形状与多余校验
     const body = oldPath ? { directory, path, section, oldPath } : { directory, path, section };
+    if (ignoreWhitespace) Object.assign(body, { ignoreWhitespace: true });
     return serviceCall<FileDiff>('git-workspace-diff', body);
   }
 
@@ -799,6 +845,14 @@ export function createServiceClient(host: HostClient) {
 
   // ── 仓库信息 API ──
 
+  /**
+   * 获取仓库变更标识（service 侧 fs.watch 监听 .git 变化的序号）
+   * 序号变化说明外部执行了分支/标签/工作区等 git 操作
+   */
+  async function getRepoChangeId(directory: string): Promise<{ id: string | null }> {
+    return serviceCall<{ id: string | null }>('git-change-id', { directory });
+  }
+
   /** 检查是否是 Git 仓库 */
   async function isGitRepository(directory: string) {
     return serviceCall<boolean>('git-is-repo', { directory });
@@ -821,6 +875,7 @@ export function createServiceClient(host: HostClient) {
     smartCheckoutBranch,
     mergeBranch,
     abortMerge,
+    continueMerge,
     deleteBranch,
     restoreBranch,
     deleteRemoteBranch,
@@ -828,6 +883,10 @@ export function createServiceClient(host: HostClient) {
     createNewBranch,
     debugLog,
     renameBranch,
+    getTags,
+    createTag,
+    deleteTag,
+    checkoutTag,
     rebaseBranch,
     rebaseAbort,
     rebaseContinue,
@@ -876,6 +935,7 @@ export function createServiceClient(host: HostClient) {
     unstageAll,
     createCommit,
     getLegacyFavorites,
+    getRepoChangeId,
     isGitRepository,
     checkGitRepos,
   };

@@ -6,6 +6,12 @@
 /** 请求工作区视图立即刷新状态的窗口事件名 */
 export const WORKSPACE_REFRESH_EVENT = 'git-manager:refresh-workspace';
 
+/** 文件间快捷跳转事件：Alt+↑/↓ 请求当前差异视图切换到上/下一个文件 */
+export const NAV_DIFF_FILE_EVENT = 'git-manager:nav-diff-file';
+
+/** 请求 worktree 分组重新加载列表的事件名 */
+export const WORKTREES_REFRESH_EVENT = 'git-manager:refresh-worktrees';
+
 /** 分支信息 */
 export interface Branch {
   name: string;
@@ -145,10 +151,20 @@ export interface PanelState {
   /** 工作区（本地更改）切片；与历史视图字段互不影响 */
   workspace: WorkspaceState;
   branches: Branch[];
+  /** 标签列表（名称 + 指向的提交哈希），用于提交列表引用徽标与新建标签后刷新 */
+  tags: Array<{ name: string; commit: string }>;
+  /** 最近一次成功刷新仓库数据的时间戳（状态栏展示） */
+  lastRefreshedAt: number | null;
+  /** 差异视图是否忽略空白改动（git diff -w） */
+  diffIgnoreWhitespace: boolean;
+  /** 最近一次分支列表加载是否失败（视图展示错误条与重试，不伪装成空树） */
+  branchesError: boolean;
   allCommits: CommitInfo[];
   filteredCommits: CommitInfo[];
   /** 提交历史是否还有下一页（底部「加载更多」按钮的显示条件） */
   commitsHasMore: boolean;
+  /** 最近一次提交列表加载是否失败（与「暂无提交」空态区分，视图展示错误条与重试） */
+  commitsError: boolean;
   selectedCommit: CommitInfo | null;
   /** 多选提交哈希集合（不可变替换） */
   selectedCommits: Set<string>;
@@ -185,8 +201,6 @@ export interface PanelState {
     showAuthor: boolean;
     showDate: boolean;
     showHash: boolean;
-    /** 显示跨分支的长边（对齐 IDEA Long Edges） */
-    showLongEdges: boolean;
     /** 显示标签名（对齐 IDEA Tag Names） */
     showTagNames: boolean;
     /** 紧凑引用视图：每个提交只显示第一个引用（对齐 IDEA Compact References View） */
@@ -218,9 +232,14 @@ export function createInitialState(): PanelState {
       busy: false,
     },
     branches: [],
+    tags: [],
+    lastRefreshedAt: null,
+    diffIgnoreWhitespace: false,
+    branchesError: false,
     allCommits: [],
     filteredCommits: [],
     commitsHasMore: false,
+    commitsError: false,
     selectedCommit: null,
     selectedCommits: new Set<string>(),
     selectedBranch: null,
@@ -247,7 +266,6 @@ export function createInitialState(): PanelState {
       showAuthor: true,
       showDate: true,
       showHash: true,
-      showLongEdges: true,
       showTagNames: true,
       compactReferences: false,
       preferCommitDate: false,

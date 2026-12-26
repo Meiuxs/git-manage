@@ -12,10 +12,27 @@ import { t } from '../i18n';
 
 /** 操作失败 toast 的展示内容与可复制原文 */
 export interface OperationErrorToast {
-  /** 面向用户的友好提示（已知错误不暴露原始 stderr） */
+  /** 面向用户的友好提示（不直接暴露原始 stderr） */
   message: string;
-  /** 可复制内容：已知错误仅复制原始输出，未知错误复制完整提示 */
+  /** 可复制完整原始错误日志，供用户排查 */
   copy: true | { text: string };
+}
+
+/**
+ * 判断错误是否为「分支已在其它 worktree 中检出」
+ * Git 禁止同一分支在多个 worktree 同时检出
+ */
+export function isWorktreeInUseError(message: string): boolean {
+  return /already used by worktree|already checked out at/i.test(message);
+}
+
+/**
+ * 从 Git 报错中提取占用该分支的 worktree 路径
+ */
+export function extractWorktreePath(message: string): string | null {
+  const match = message.match(/already (?:used by worktree|checked out) at\s+(?:'([^']+)'|"([^"]+)"|([^\r\n]+))/i);
+  const path = (match?.[1] ?? match?.[2] ?? match?.[3] ?? '').trim();
+  return path || null;
 }
 
 /**
@@ -25,39 +42,109 @@ export interface OperationErrorToast {
  */
 export function classifyGitError(message: string): string | null {
   const text = message.toLowerCase();
+
+  // 工作区/未跟踪文件冲突（先于通用冲突判断）
   if (text.includes('untracked working tree files would be overwritten')) return 'op.untrackedWouldBeOverwritten';
+  if (
+    text.includes('your local changes to the following files would be overwritten')
+    || text.includes('please commit your changes or stash them before you switch branches')
+    || text.includes('本地修改将被检出操作覆盖')
+    || text.includes('本地修改將被檢出操作覆蓋')
+  ) return 'op.localChangesOverwritten';
+
+  // 冲突 / 进行中操作
   if (text.includes('conflict') || text.includes('merge conflict')) return 'op.conflict';
+  if (
+    text.includes('you need to resolve your current index first')
+    || text.includes('unmerged files')
+    || text.includes('still merging')
+    || text.includes('you have not concluded your merge')
+    || text.includes('merge_head exists')
+  ) return 'op.resolveConflictsFirst';
+
   if (text.includes('update_in_progress') || text.includes('another branch update is already running')) {
     return 'op.updateInProgress';
   }
+
+  // 锁文件 / 并发 Git 进程
+  if (
+    text.includes('index.lock')
+    || (text.includes('unable to create') && text.includes('.lock'))
+    || text.includes('cannot lock ref')
+    || text.includes('another git process seems to be running')
+    || text.includes('lock file exists')
+  ) return 'op.gitLocked';
+
+  // 提交者身份未配置
+  if (
+    text.includes('author identity unknown')
+    || text.includes('please tell me who you are')
+    || text.includes('unable to auto-detect email address')
+    || text.includes('empty ident name')
+    || text.includes('committer identity unknown')
+  ) return 'op.identityMissing';
+
+  // 无改动可提交
+  if (text.includes('nothing to commit') || text.includes('no changes added to commit')) {
+    return 'op.nothingToCommit';
+  }
+
+  // Git 钩子拒绝（pre-commit / commit-msg / pre-push 等）
+  if (
+    text.includes('hook declined')
+    || text.includes('pre-commit hook')
+    || text.includes('commit-msg hook')
+    || text.includes('pre-push hook')
+    || text.includes('pre-rebase hook')
+    || text.includes('husky')
+  ) return 'op.hookFailed';
+
+  // 认证
   if (
     text.includes('authentication failed')
     || text.includes('could not read username')
-    || text.includes('permission denied')
+    || text.includes('permission denied (publickey')
     || text.includes('access denied')
     || text.includes('host key verification failed')
     || text.includes('401')
     || text.includes('403')
   ) return 'op.authFailed';
+
+  // SSL 证书
   if (
-    text.includes('could not resolve host')
-    || text.includes('connection refused')
-    || text.includes('connection timed out')
-    || text.includes('network is unreachable')
-    || text.includes('failed to connect')
-    || text.includes('no route to host')
-    || text.includes('operation timed out')
-  ) return 'op.unreachable';
-  // SSH/传输层错误：连接被对端关闭、无法访问仓库等（避免把整段 stderr 直接甩给用户）
+    text.includes('ssl certificate problem')
+    || text.includes('certificate verify failed')
+    || text.includes('server certificate verification failed')
+  ) return 'op.sslFailed';
+
+  // SSH/传输层错误（先于通用不可达判断，避免 "unable to access ... Connection reset" 被误判）
   if (
     text.includes('connection closed')
     || text.includes('connection reset')
     || text.includes('connection aborted')
     || text.includes('could not read from remote repository')
     || text.includes('kex_exchange_identification')
-    || text.includes('ssh: connect')
     || text.includes('remote end hung up unexpectedly')
+    || text.includes('rpc failed')
+    || text.includes('early eof')
+    || text.includes('protocol error')
   ) return 'op.remoteAccessFailed';
+
+  // 网络不可达
+  if (
+    text.includes('could not resolve host')
+    || text.includes('could not resolve proxy')
+    || text.includes('connection refused')
+    || text.includes('connection timed out')
+    || text.includes('network is unreachable')
+    || text.includes('failed to connect')
+    || text.includes('no route to host')
+    || text.includes('operation timed out')
+    || text.includes('ssh: connect')
+    || text.includes('unable to access')
+  ) return 'op.unreachable';
+
+  // 远程仓库不存在
   if (
     text.includes('does not appear to be a git repository')
     || text.includes('no such remote')
@@ -65,19 +152,104 @@ export function classifyGitError(message: string): string | null {
     || text.includes('repository does not exist')
     || text.includes('returned error: 404')
   ) return 'op.remoteNotFound';
-  if (text.includes('rejected') || text.includes('non-fast-forward')) return 'op.rejected';
+
+  // 非 Git 仓库
+  if (text.includes('not a git repository')) return 'op.notGitRepo';
+
+  // 上游 / 分离 HEAD
+  if (
+    text.includes('has no upstream branch')
+    || text.includes('no upstream configured')
+    || text.includes('set-upstream')
+    || text.includes('no tracking information for the current branch')
+  ) return 'op.noUpstream';
+  if (
+    text.includes('not currently on a branch')
+    || text.includes('detached head')
+  ) return 'op.detachedHead';
+
+  // 分支删除保护
+  if (text.includes('not fully merged')) return 'op.branchNotMerged';
+  if (
+    (text.includes('cannot delete branch') && (text.includes('checked out') || text.includes('worktree')))
+    || text.includes('is currently checked out')
+    || text.includes('is already used by worktree')
+  ) return 'op.branchInUse';
+
+  // 标签/分支重名
+  if (/tag\s+['"][^'"]+['"]\s+already exists/.test(text) || /tag .+ already exists/.test(text)) {
+    return 'op.tagExists';
+  }
+  if (/a branch named .+ already exists/.test(text) || /branch .+ already exists/.test(text)) {
+    return 'op.branchExists';
+  }
+
+  // 磁盘 / 权限 / 文件缺失
+  if (text.includes('no space left on device') || text.includes('enospc')) return 'op.diskFull';
+  if (text.includes('git: command not found') || text.includes("'git' is not recognized")) return 'op.gitNotFound';
+  if (
+    text.includes('permission denied')
+    || text.includes('eacces')
+    || text.includes('eperm')
+    || text.includes('operation not permitted')
+    || text.includes('access is denied')
+  ) return 'op.permissionDenied';
+  if (
+    text.includes('no such file or directory')
+    || text.includes('cannot stat')
+    || text.includes('path does not exist')
+  ) return 'op.fileNotFound';
+
+  // 仓库对象损坏 / 引用不存在
+  if (
+    text.includes('bad object')
+    || text.includes('corrupt')
+    || text.includes('invalid object')
+    || text.includes('loose object')
+    || text.includes('object file')
+  ) return 'op.repositoryCorrupt';
+  if (
+    text.includes('did not match any file(s) known to git')
+    || text.includes('unknown revision')
+    || text.includes('not a valid object name')
+    || text.includes('no such branch')
+    || text.includes('no such ref')
+    || text.includes('invalid reference')
+    || text.includes('bad revision')
+    || text.includes('ambiguous argument')
+    || text.includes("couldn't find remote ref")
+    || (text.includes('pathspec') && text.includes('did not match'))
+  ) return 'op.refNotFound';
+
+  // 非快进 / 历史不相关 / 推送被拒
+  if (
+    text.includes('not possible to fast-forward')
+    || text.includes('refusing to merge unrelated histories')
+  ) return 'op.notFastForward';
+  if (text.includes('rejected')) return 'op.rejected';
+  if (text.includes('non-fast-forward')) return 'op.notFastForward';
   return null;
 }
 
 /**
  * 将原始错误格式化为友好的 toast 内容
  *
- * 已知错误只展示归类文案，原始输出放入 copy 供排查；未知错误保留兜底前缀与原文。
+ * 已知错误只展示归类文案；未知错误展示兜底文案；两种情况下 copy 都保存完整原始日志，
+ * 便于用户通过 toast 的复制按钮排查问题。
  * @param message 原始错误信息
  * @param fallbackKey 兜底文案键（如操作失败）
  * @returns 展示文案与可复制原文
  */
 export function formatOperationError(message: string, fallbackKey: string): OperationErrorToast {
+  if (isWorktreeInUseError(message)) {
+    const worktreePath = extractWorktreePath(message);
+    return {
+      message: worktreePath
+        ? t('op.branchInWorktree', { path: worktreePath })
+        : t('op.branchInWorktreeNoPath'),
+      copy: { text: message },
+    };
+  }
   const reasonKey = classifyGitError(message);
   if (reasonKey) {
     return {

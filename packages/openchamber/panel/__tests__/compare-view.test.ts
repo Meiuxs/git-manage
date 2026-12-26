@@ -163,8 +163,9 @@ describe('compare-view', () => {
     (document.querySelector('#compare-left-list [data-hash]') as HTMLElement).click();
     await flush();
 
-    expect(document.querySelector('#compare-detail')!.textContent).toContain('加载提交详情失败');
-    expect(document.querySelector('#compare-detail')!.textContent).not.toContain('detail-fail');
+    const detail = document.querySelector('#compare-detail')!;
+    expect(detail.textContent).toContain('分支比较失败');
+    expect(detail.querySelector('.gm-compare-error-copy')).toBeTruthy();
   });
 
   it('侧边无提交时应该显示空态，两个分支相同时提示无差异', async () => {
@@ -193,6 +194,7 @@ describe('compare-view', () => {
     expect(root).toBeTruthy();
     expect(root!.textContent).toContain('分支比较失败');
     expect(root!.textContent).not.toContain('boom');
+    expect(root!.querySelector('.gm-compare-error-copy')).toBeTruthy();
   });
 
   it('切换分支选择器应该用新的分支重新比较', async () => {

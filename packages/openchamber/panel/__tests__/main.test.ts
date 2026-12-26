@@ -8,6 +8,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { showOperationError } from '../components/errors';
 
 /** 捕获的项目切换条参数（仅测试手动切换相关状态） */
 type CapturedProjectOptions = {
@@ -28,6 +29,7 @@ const {
   showProjectMenuMock,
   branchPanelArgs,
   workspaceOptions,
+  sidebarHandlers,
 } = vi.hoisted(() => {
   const hostHooks: {
     onReady: ((ctx: unknown) => void) | null;
@@ -49,7 +51,12 @@ const {
   const projectOptions: { current: CapturedProjectOptions | null } = { current: null };
   const showProjectMenuMock = vi.fn();
   const branchPanelArgs: { current: unknown[] | null } = { current: null };
-  const workspaceOptions: { current: { allowHostFiles?: boolean } | null } = { current: null };
+  const workspaceOptions: {
+    current: { allowHostFiles?: boolean; onCleanChange?: (clean: boolean) => void } | null;
+  } = { current: null };
+  const sidebarHandlers: {
+    current: { onToggleBranchPanel?: () => void } | null;
+  } = { current: null };
   return {
     hostHooks,
     toastMock,
@@ -59,6 +66,7 @@ const {
     showProjectMenuMock,
     branchPanelArgs,
     workspaceOptions,
+    sidebarHandlers,
   };
 });
 
@@ -86,15 +94,32 @@ vi.mock('../service', () => ({
 vi.mock('../components', () => ({
   createBranchPanel: (...args: unknown[]) => {
     branchPanelArgs.current = args;
+    // 放一个与真实 Kit 搜索框同名的输入框，供焦点管理用例断言（打开抽屉后焦点应落在搜索框）
+    const host = args[0];
+    if (host instanceof HTMLElement && !host.querySelector('.gm-branch-search-slot')) {
+      const slot = document.createElement('div');
+      slot.className = 'gm-branch-search-slot';
+      const input = document.createElement('input');
+      input.className = 'oc-sdk-input';
+      slot.appendChild(input);
+      host.appendChild(slot);
+    }
     return { dispose: vi.fn(), expandAll: vi.fn(), collapseAll: vi.fn() };
   },
   createCommitListPanel: () => ({ dispose: vi.fn() }),
   createFileDiffPanel: () => ({ dispose: vi.fn() }),
   createCommitDetailPanel: () => ({ dispose: vi.fn() }),
   createConsolePanel: () => ({ dispose: vi.fn() }),
-  createSidebar: () => ({ dispose: vi.fn() }),
+  createSidebar: (_container: unknown, handlers: { onToggleBranchPanel?: () => void }) => {
+    sidebarHandlers.current = handlers;
+    return { dispose: vi.fn() };
+  },
   createViewNav: () => ({ dispose: vi.fn() }),
-  createWorkspaceView: (_center: unknown, _preview: unknown, options: { allowHostFiles?: boolean }) => {
+  createWorkspaceView: (
+    _center: unknown,
+    _preview: unknown,
+    options: { allowHostFiles?: boolean; onCleanChange?: (clean: boolean) => void },
+  ) => {
     workspaceOptions.current = options;
     return {
       dispose: vi.fn(),
@@ -127,7 +152,10 @@ vi.mock('../components/dialogs', () => ({
   closeAllDialogs: vi.fn(),
 }));
 vi.mock('../components/settings-menu', () => ({ showSettingsMenu: vi.fn() }));
-vi.mock('../components/errors', () => ({ showOperationError: vi.fn() }));
+vi.mock('../components/errors', () => ({
+  showOperationError: vi.fn(),
+  formatOperationError: vi.fn(() => ({ message: '', copy: { text: '' } })),
+}));
 vi.mock('../components/batch-delete', () => ({ deleteBranches: vi.fn(), resolveDeleteTargets: vi.fn() }));
 vi.mock('../components/commit-list', () => ({ filterCommits: vi.fn() }));
 
@@ -142,6 +170,7 @@ describe('main 底部页签（Kit mountTabs）', () => {
     projectOptions.current = null;
     branchPanelArgs.current = null;
     workspaceOptions.current = null;
+    sidebarHandlers.current = null;
     // 每次用例重建 #root 并重置模块注册表，让 main 模块重新执行 init()、
     // 重置其模块级目录/页签状态，保证用例间相互独立
     document.body.innerHTML = '<div id="root"></div>';
@@ -274,17 +303,17 @@ describe('main 底部页签（Kit mountTabs）', () => {
   });
 
   it('左侧分支栏拖动可调整宽度，过宽受中栏/详情栏限制、窄窗口夹取，双击复位', async () => {
-    hostHooks.onDirectory?.('/repo');
-    await flush();
-
-    const resizer = root.querySelector('.gm-branch-resizer') as HTMLElement;
-    const panel = root.querySelector('.gm-pane-branch') as HTMLElement;
-    expect(resizer).toBeTruthy();
-    expect(resizer.hidden).toBe(false);
     const originalWidth = window.innerWidth;
-
     try {
+      // 先以宽屏宽度渲染，确保分支栏拖动条可见（jsdom 默认 1024px 现在属于窄宽断点）
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1400 });
+      hostHooks.onDirectory?.('/repo');
+      await flush();
+
+      const resizer = root.querySelector('.gm-branch-resizer') as HTMLElement;
+      const panel = root.querySelector('.gm-pane-branch') as HTMLElement;
+      expect(resizer).toBeTruthy();
+      expect(resizer.hidden).toBe(false);
       // 默认分支栏 252px（18vw），向右拖 300px → 552px（上限 1400 - 266 - 490 = 644）
       resizer.dispatchEvent(new MouseEvent('pointerdown', { button: 0, clientX: 500, bubbles: true }));
       resizer.dispatchEvent(new MouseEvent('pointermove', { clientX: 800, bubbles: true }));
@@ -301,6 +330,132 @@ describe('main 底部页签（Kit mountTabs）', () => {
       // 双击复位：清掉内联宽度，回到 CSS 默认
       resizer.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
       expect(panel.style.width).toBe('');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+    }
+  });
+
+  it('窄宽侧栏面板默认收起分支抽屉，侧栏切换可展开，选择分支/点击内容区后收起', async () => {
+    const originalWidth = window.innerWidth;
+    try {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 480 });
+      hostHooks.onDirectory?.('/repo');
+      await flush();
+
+      const branchPanel = root.querySelector('.gm-pane-branch') as HTMLElement;
+      expect(branchPanel.classList.contains('gm-pane-branch--collapsed')).toBe(true);
+
+      // 侧栏图标切换展开抽屉
+      sidebarHandlers.current?.onToggleBranchPanel?.();
+      expect(branchPanel.classList.contains('gm-pane-branch--collapsed')).toBe(false);
+
+      // 选择分支后自动收起抽屉，让出下方内容
+      const onBranchSelect = branchPanelArgs.current?.[4] as (branch: { name: string }) => void;
+      onBranchSelect({ name: 'main' });
+      expect(branchPanel.classList.contains('gm-pane-branch--collapsed')).toBe(true);
+
+      // 再次展开后点击下方内容区（不在分支面板/侧栏内）收起
+      sidebarHandlers.current?.onToggleBranchPanel?.();
+      expect(branchPanel.classList.contains('gm-pane-branch--collapsed')).toBe(false);
+      const commits = root.querySelector('.gm-pane-commits') as HTMLElement;
+      commits.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+      expect(branchPanel.classList.contains('gm-pane-branch--collapsed')).toBe(true);
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+    }
+  });
+
+  it('窄宽顶部条分支按钮显示当前分支并开关分支抽屉，打开时焦点移入抽屉、Esc 关闭后归还', async () => {
+    const originalWidth = window.innerWidth;
+    try {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 480 });
+      serviceMock.getBranches.mockResolvedValueOnce([
+        { name: 'feature/narrow-drawer', isCurrent: true, isRemote: false },
+      ]);
+      hostHooks.onDirectory?.('/repo');
+      await flush();
+
+      const branchPanel = root.querySelector('.gm-pane-branch') as HTMLElement;
+      const chip = root.querySelector('.gm-branch-chip') as HTMLButtonElement;
+      expect(chip).toBeTruthy();
+      expect(chip.getAttribute('aria-controls')).toBe('gm-branch-panel-host');
+      expect(root.querySelector('#gm-branch-panel-host')).toBeTruthy();
+      // 默认收起：aria-expanded=false，但仍展示当前分支名作为上下文
+      expect(chip.getAttribute('aria-expanded')).toBe('false');
+      expect(chip.querySelector('.gm-branch-chip-name')?.textContent).toBe('feature/narrow-drawer');
+      expect(chip.getAttribute('aria-label')).toContain('feature/narrow-drawer');
+      expect(branchPanel.classList.contains('gm-pane-branch--collapsed')).toBe(true);
+
+      // 点击顶部条分支按钮展开抽屉，焦点移入抽屉搜索框
+      chip.click();
+      expect(branchPanel.classList.contains('gm-pane-branch--collapsed')).toBe(false);
+      expect(chip.getAttribute('aria-expanded')).toBe('true');
+      const drawerInput = root.querySelector('#gm-branch-panel-host .oc-sdk-input') as HTMLInputElement;
+      expect(document.activeElement).toBe(drawerInput);
+
+      // Esc 收起抽屉并把焦点归还给顶部条分支按钮
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(branchPanel.classList.contains('gm-pane-branch--collapsed')).toBe(true);
+      expect(chip.getAttribute('aria-expanded')).toBe('false');
+      expect(document.activeElement).toBe(chip);
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+    }
+  });
+
+  it('窗口宽窄切换时自动收起/恢复分支抽屉，并保持用户手动选择', async () => {
+    const originalWidth = window.innerWidth;
+    try {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 500 });
+      hostHooks.onDirectory?.('/repo');
+      await flush();
+
+      const branchPanel = root.querySelector('.gm-pane-branch') as HTMLElement;
+      expect(branchPanel.classList.contains('gm-pane-branch--collapsed')).toBe(true);
+
+      // 回到宽屏自动恢复展开
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 });
+      window.dispatchEvent(new Event('resize'));
+      expect(branchPanel.classList.contains('gm-pane-branch--collapsed')).toBe(false);
+
+      // 用户手动收起后，再经历宽窄切换也尊重用户选择
+      sidebarHandlers.current?.onToggleBranchPanel?.();
+      expect(branchPanel.classList.contains('gm-pane-branch--collapsed')).toBe(true);
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 500 });
+      window.dispatchEvent(new Event('resize'));
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 });
+      window.dispatchEvent(new Event('resize'));
+      expect(branchPanel.classList.contains('gm-pane-branch--collapsed')).toBe(true);
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+    }
+  });
+
+  it('窄宽本地更改视图标记 workspace 类，工作区变干净后收起详情栏对应的网格行', async () => {
+    const originalWidth = window.innerWidth;
+    try {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 480 });
+      workspaceRefreshMock.mockResolvedValueOnce({
+        currentBranch: 'main',
+        hasCommits: true,
+        upstream: null,
+        remotes: [],
+        ahead: 0,
+        behind: 0,
+        staged: [],
+        unstaged: [{ path: 'a.ts', status: 'modified' }],
+        conflicted: [],
+      });
+      hostHooks.onDirectory?.('/repo');
+      await flush();
+
+      const contentArea = root.querySelector('.gm-content-area') as HTMLElement;
+      expect(contentArea.classList.contains('gm-content-area--workspace')).toBe(true);
+      expect(contentArea.classList.contains('gm-content-area--detail-hidden')).toBe(false);
+
+      workspaceOptions.current?.onCleanChange?.(true);
+      expect(contentArea.classList.contains('gm-content-area--detail-hidden')).toBe(true);
+      expect((root.querySelector('.gm-pane-detail') as HTMLElement).hidden).toBe(true);
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
     }
@@ -458,6 +613,49 @@ describe('main 底部页签（Kit mountTabs）', () => {
     expect(showProjectMenuMock).toHaveBeenCalledTimes(1);
   });
 
+  it('仓库探测请求失败时显示错误空态与重试，不伪装成非 Git 仓库', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      serviceMock.isGitRepository.mockRejectedValueOnce(new Error('network down'));
+      hostHooks.onDirectory?.('/repo-net');
+      await flush();
+      await flush();
+
+      const empty = root.querySelector('.oc-sdk-empty');
+      expect(empty).toBeTruthy();
+      expect(empty?.getAttribute('role')).toBe('alert');
+      expect(root.querySelector('.oc-sdk-empty-title')?.textContent).toBe('无法加载仓库信息');
+      expect(root.querySelector('.oc-sdk-empty-title')?.textContent).not.toBe('非 Git 仓库');
+      const action = root.querySelector<HTMLButtonElement>('.oc-sdk-empty-action button');
+      expect(action?.textContent).toBe('重试');
+
+      // 点重试后探测成功：离开错误空态进入主布局
+      serviceMock.isGitRepository.mockResolvedValueOnce(true);
+      action?.click();
+      await flush();
+      await flush();
+      await flush();
+
+      expect(root.querySelector('.oc-sdk-empty')).toBeFalsy();
+      expect(root.querySelector('.gm-main-layout')).toBeTruthy();
+      expect(serviceMock.isGitRepository).toHaveBeenCalledTimes(2);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('本地服务不可用时仍提示授权状态而非请求失败空态', async () => {
+    serviceMock.isGitRepository.mockRejectedValueOnce(
+      Object.assign(new Error('NO_SERVICE'), { code: 'NO_SERVICE' }),
+    );
+    hostHooks.onDirectory?.('/repo-no-service');
+    await flush();
+    await flush();
+
+    expect(root.querySelector('.oc-sdk-empty-title')?.textContent).toBe('本地服务未启用');
+    expect(root.querySelector('.oc-sdk-empty')?.getAttribute('role')).toBeNull();
+  });
+
   /** worktree 测试数据结构 */
   type TestWorktree = {
     path: string;
@@ -581,10 +779,12 @@ describe('main 底部页签（Kit mountTabs）', () => {
       await flush();
 
       expect(projectOptions.current?.getActiveDirectory()).toBe('/repo');
-      expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
-        kind: 'error',
-        message: '打开工作树失败，请检查路径后重试',
-      }));
+      expect(showOperationError).toHaveBeenCalledWith(
+        expect.any(Error),
+        'worktree.openFailed',
+        '[main]',
+        'open_worktree_probe_error',
+      );
     } finally {
       errorSpy.mockRestore();
     }
@@ -671,8 +871,69 @@ describe('main 底部页签（Kit mountTabs）', () => {
     }));
     expect(root.querySelector('.gm-workspace-pane')?.hasAttribute('hidden')).toBe(false);
   });
-});
 
+  it('窄宽断点边界：1000/1040px 走窄宽抽屉，1041px 恢复宽屏三栏', async () => {
+    const originalWidth = window.innerWidth;
+    try {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1000 });
+      hostHooks.onDirectory?.('/repo');
+      await flush();
+
+      const branchPanel = root.querySelector('.gm-pane-branch') as HTMLElement;
+      expect(branchPanel.classList.contains('gm-pane-branch--collapsed')).toBe(true);
+
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1041 });
+      window.dispatchEvent(new Event('resize'));
+      expect(branchPanel.classList.contains('gm-pane-branch--collapsed')).toBe(false);
+
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1040 });
+      window.dispatchEvent(new Event('resize'));
+      expect(branchPanel.classList.contains('gm-pane-branch--collapsed')).toBe(true);
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+    }
+  });
+
+  it('分支与提交加载失败写入错误态，成功加载后清除', async () => {
+    const main = await import('../main');
+    const state = await import('../state');
+
+    serviceMock.getBranches.mockRejectedValueOnce(new Error('branches down'));
+    serviceMock.getLog.mockRejectedValueOnce(new Error('network down'));
+    hostHooks.onDirectory?.('/repo');
+    await flush();
+
+    const { showOperationError } = await import('../components/errors');
+    expect(state.getState().branchesError).toBe(true);
+    expect(state.getState().commitsError).toBe(true);
+    expect(showOperationError).toHaveBeenCalled();
+
+    // 切换分支失败：清掉旧列表并进入错误态
+    serviceMock.getLog.mockRejectedValueOnce(new Error('branch down'));
+    await main.loadCommitsForBranch('feature');
+    expect(state.getState().commitsError).toBe(true);
+    expect(state.getState().allCommits).toEqual([]);
+    expect(state.getState().filteredCommits).toEqual([]);
+
+    // 重试成功：清除错误并恢复列表
+    serviceMock.getBranches.mockResolvedValueOnce([{ name: 'main', isCurrent: true, isRemote: false }]);
+    serviceMock.getLog.mockResolvedValueOnce([{ hash: 'abc1234', message: 'ok' }]);
+    await main.loadCommitsForBranch('main');
+    expect(state.getState().commitsError).toBe(false);
+    expect(state.getState().allCommits).toHaveLength(1);
+  });
+
+  it('首屏未就绪时显示带 role=status 的加载提示', async () => {
+    const boot = root.querySelector('.gm-boot') as HTMLElement | null;
+    expect(boot).toBeTruthy();
+    expect(boot?.getAttribute('role')).toBe('status');
+    expect(boot?.getAttribute('aria-live')).toBe('polite');
+    const actions = boot?.querySelector('[data-boot-actions]');
+    expect(actions?.getAttribute('role')).toBe('alert');
+    expect(actions?.hasAttribute('hidden')).toBe(true);
+    expect(boot?.querySelector('[data-boot-hint]')?.hasAttribute('hidden')).toBe(true);
+  });
+});
 
 describe('提交加载乱序响应（请求序号）', () => {
   /** 构造一个可手动决定完成时机的 Promise */
@@ -766,4 +1027,5 @@ describe('提交加载乱序响应（请求序号）', () => {
     expect(state.getState().logBranch).toBeNull();
     expect(state.getState().allCommits).toEqual([]);
   });
+
 });

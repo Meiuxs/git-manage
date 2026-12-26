@@ -16,12 +16,15 @@ import {
   showDeleteBranchDialog,
   showMergeConflictDialog,
   showConfirmDialog,
+  showShortcutsDialog,
+  showAlertDialog,
 } from '../components/dialogs';
 import { setState, createInitialState, getState } from '../state';
 import type { Branch } from '../state';
 import type { ServiceClient } from '../service';
 import { setLocale } from '../i18n';
 import { expectThemedClass, expectNoHardcodedHex } from './theme-helpers';
+import { host } from '../host';
 
 /** 宿主 toast 断言句柄 */
 const { toastMock } = vi.hoisted(() => ({ toastMock: vi.fn().mockResolvedValue(undefined) }));
@@ -552,20 +555,41 @@ describe('dialogs', () => {
       expect(getState().branches).toEqual(freshBranches);
     });
 
-    it('选中 hard 模式点重置应该调用 reset(dir, hash, hard)', async () => {
+    it('选中 hard 模式应显示危险提示，点重置需二次确认后才执行 reset(hard)', async () => {
       showResetDialog(hash, service, DIRECTORY);
+      const overlay = getOverlay();
+      const warning = overlay.querySelector('[data-reset-warning]') as HTMLElement;
+      expect(warning.hidden).toBe(true);
 
       const hard = document.querySelector('input[value="hard"]') as HTMLInputElement;
       hard.click();
       expect(hard.checked).toBe(true);
+      expect(warning.hidden).toBe(false);
+      expect(warning.textContent).toContain('永久丢弃');
 
       kitBtn('reset-ok').click();
+      // 第一次点击只打开二次确认框，不直接执行 hard reset
+      expect(mock.reset).not.toHaveBeenCalled();
+      expect(document.querySelector('[data-confirm-ok]')).toBeTruthy();
+
+      kitBtn('confirm-ok').click();
 
       await vi.waitFor(() => {
         expect(kitBtn('reset-ok')).toBeNull();
       });
 
       expect(mock.reset).toHaveBeenCalledWith(DIRECTORY, hash, 'hard');
+    });
+
+    it('hard 模式二次确认取消时不应执行 reset 且重置对话框保持打开', () => {
+      showResetDialog(hash, service, DIRECTORY);
+
+      (document.querySelector('input[value="hard"]') as HTMLInputElement).click();
+      kitBtn('reset-ok').click();
+      kitBtn('confirm-cancel').click();
+
+      expect(mock.reset).not.toHaveBeenCalled();
+      expect(kitBtn('reset-ok')).toBeTruthy();
     });
 
     it('点取消应该关闭对话框且不调用 service', () => {
@@ -1796,6 +1820,11 @@ describe('dialogs', () => {
 
       okButton().click();
       await vi.waitFor(() => expect(errorText()).toBe('删除分支失败'));
+      expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
+        kind: 'error',
+        message: '删除分支失败',
+        copy: { text: "error: cannot delete branch 'dev'" },
+      }));
 
       expect(document.querySelector('[data-delete-branch-ok] .oc-sdk-btn')).toBeTruthy(); // 保持打开
       expect(okButton().disabled).toBe(false); // 可重试
@@ -1829,7 +1858,12 @@ describe('dialogs', () => {
       showDeleteBranchDialog('dev', onConfirm);
 
       okButton().click();
-      await vi.waitFor(() => expect(errorText()).toBe('网络连接中断'));
+      await vi.waitFor(() => expect(errorText()).toBe('删除分支失败'));
+      expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
+        kind: 'error',
+        message: '删除分支失败',
+        copy: { text: '网络连接中断' },
+      }));
 
       expect(document.querySelector('[data-delete-branch-ok] .oc-sdk-btn')).toBeTruthy();
     });
@@ -2076,4 +2110,52 @@ describe('dialogs', () => {
     expect(document.activeElement).toBe(trigger);
   });
 
+});
+
+
+describe('showShortcutsDialog', () => {
+  beforeEach(() => {
+    setLocale('zh-CN');
+    document.body.innerHTML = '';
+  });
+
+  it('渲染快捷键列表并可通过按钮/Esc 关闭', () => {
+    showShortcutsDialog();
+    const overlay = document.body.firstElementChild as HTMLElement;
+    expect(overlay.textContent).toContain('快捷键');
+    expect(overlay.querySelectorAll('.gm-shortcuts-row').length).toBeGreaterThanOrEqual(5);
+    expect(overlay.textContent).toContain('Ctrl/Cmd + F');
+    expect(overlay.textContent).toContain('Shift'.length ? '?' : '?');
+
+    (overlay.querySelector('[data-shortcuts-close] .oc-sdk-btn') as HTMLButtonElement).click();
+    expect(document.body.firstElementChild).toBeNull();
+
+    showShortcutsDialog();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(document.body.firstElementChild).toBeNull();
+  });
+});
+
+
+describe('showAlertDialog', () => {
+  beforeEach(() => {
+    setLocale('zh-CN');
+    document.body.innerHTML = '';
+    vi.mocked(host.writeClipboard).mockClear();
+  });
+
+  it('传入 copyText 时渲染复制按钮并写入剪贴板', async () => {
+    showAlertDialog('hook failed tail', 'dialog.error', 'full hook log');
+    const copyBtn = document.querySelector('[data-alert-copy] .oc-sdk-btn') as HTMLButtonElement;
+    expect(copyBtn).toBeTruthy();
+    copyBtn.click();
+    await vi.waitFor(() => {
+      expect(host.writeClipboard).toHaveBeenCalledWith('full hook log');
+    });
+  });
+
+  it('未传入 copyText 时不显示复制按钮', () => {
+    showAlertDialog('plain message');
+    expect(document.querySelector('[data-alert-copy] .oc-sdk-btn')).toBeNull();
+  });
 });

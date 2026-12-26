@@ -9,6 +9,7 @@
 
 import { html } from '../html';
 import { t } from '../i18n';
+import { formatOperationError } from './errors';
 import type { GitCommandLogEntry, ServiceClient } from '../service';
 import type { HostClient } from '@openchamber/sdk';
 import { host } from '../host';
@@ -590,8 +591,7 @@ export function createConsolePanel(
       console.error(JSON.stringify({ prefix: '[console]', event: 'clear_error', error: message }));
       void Promise.resolve(hostClient.toast({
         kind: 'error',
-        message: `${t('console.clearFailed')}: ${message}`,
-        copy: true,
+        ...formatOperationError(message, 'console.clearFailed'),
         dismiss: true,
       })).catch(() => {});
     } finally {

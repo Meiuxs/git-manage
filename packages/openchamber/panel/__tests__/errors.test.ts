@@ -68,6 +68,27 @@ describe('classifyGitError', () => {
       .toBe('op.untrackedWouldBeOverwritten');
   });
 
+  it('常见 Git 错误应归类为对应友好文案', () => {
+    expect(classifyGitError('nothing to commit, working tree clean')).toBe('op.nothingToCommit');
+    expect(classifyGitError("fatal: Unable to create '.git/index.lock': File exists.")).toBe('op.gitLocked');
+    expect(classifyGitError('Author identity unknown')).toBe('op.identityMissing');
+    expect(classifyGitError('pre-commit hook failed')).toBe('op.hookFailed');
+    expect(classifyGitError("fatal: tag 'v1.0' already exists")).toBe('op.tagExists');
+    expect(classifyGitError("error: The branch 'dev' is not fully merged.")).toBe('op.branchNotMerged');
+    expect(classifyGitError('fatal: The current branch main has no upstream branch.')).toBe('op.noUpstream');
+    expect(classifyGitError('You are not currently on a branch.')).toBe('op.detachedHead');
+    expect(classifyGitError('error: you need to resolve your current index first')).toBe('op.resolveConflictsFirst');
+    expect(classifyGitError('fatal: not a git repository (or any of the parent directories)')).toBe('op.notGitRepo');
+    expect(classifyGitError("fatal: pathspec 'gone' did not match any file(s) known to git")).toBe('op.refNotFound');
+    expect(classifyGitError("fatal: couldn't find remote ref feature/x")).toBe('op.refNotFound');
+    expect(classifyGitError('error: No such file or directory')).toBe('op.fileNotFound');
+    expect(classifyGitError('fatal: No space left on device')).toBe('op.diskFull');
+    expect(classifyGitError('EACCES: permission denied')).toBe('op.permissionDenied');
+    expect(classifyGitError('SSL certificate problem: unable to get local issuer certificate')).toBe('op.sslFailed');
+    expect(classifyGitError('fatal: bad object HEAD')).toBe('op.repositoryCorrupt');
+    expect(classifyGitError('fatal: refusing to merge unrelated histories')).toBe('op.notFastForward');
+  });
+
   it('无法识别的错误应返回 null', () => {
     expect(classifyGitError('something totally unexpected')).toBeNull();
   });
@@ -123,6 +144,14 @@ describe('classifyCreateBranchError', () => {
     expect(formatOperationError('mystery', 'branch.loadFailed')).toEqual({
       message: '加载分支失败，请刷新面板后重试',
       copy: { text: 'mystery' },
+    });
+  });
+
+  it('worktree 占用分支错误应解析路径并提示，同时保留完整日志', () => {
+    const raw = "fatal: 'feature/x' is already used by worktree at '/tmp/wt-x'";
+    expect(formatOperationError(raw, 'op.failed')).toEqual({
+      message: expect.stringContaining('/tmp/wt-x'),
+      copy: { text: raw },
     });
   });
 });

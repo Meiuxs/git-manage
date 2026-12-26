@@ -128,9 +128,8 @@ describe('notify', () => {
       expect(host.toast).toHaveBeenCalledTimes(1);
       const request = vi.mocked(host.toast).mock.calls[0][0];
       expect(request.kind).toBe('error');
-      expect(String(request.message)).toContain('还原分支失败');
-      expect(String(request.message)).not.toContain('还原服务不可用');
-      expect(String((request.copy as { text: string }).text)).toContain('还原服务不可用');
+      expect(String(request.message)).toBe('还原分支失败');
+      expect(request.copy).toEqual({ text: '还原服务不可用' });
       // 失败不 expire（对齐 IDEA）：卡片保留
       expect(document.getElementById(NOTIFY_ID)).toBeTruthy();
 

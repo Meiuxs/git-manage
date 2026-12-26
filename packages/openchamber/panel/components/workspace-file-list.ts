@@ -40,6 +40,8 @@ export interface WorkspaceFileListOptions {
   onContextMenu: (event: MouseEvent, path: string) => void;
   /** 切换展示方式（由父级同步到其他列表） */
   onViewModeChange?: (mode: WorkspaceFileListMode) => void;
+  /** 丢弃文件改动（未暂存侧行内按钮 / Delete 快捷键；确认由父级负责） */
+  onDiscard?: (path: string) => void;
 }
 
 /** 列表句柄 */
@@ -94,6 +96,10 @@ export function createWorkspaceFileList(
   const collapsedDirs = new Set<string>();
   let listElement: HTMLElement | null = null;
   let entryByPath = new Map<string, WorkspaceFileEntry>();
+  /** 本次渲染中路径 → option 元素 id（供 listbox 的 aria-activedescendant 使用） */
+  let rowIdByPath = new Map<string, string>();
+  /** option 元素 id 序号（每次渲染重置，保证唯一且可预测） */
+  let rowSeq = 0;
   /** 上次渲染的内容指纹：轮询状态未变化时跳过重建，保留焦点与滚动 */
   let lastKey = '';
 
@@ -139,9 +145,16 @@ export function createWorkspaceFileList(
     const title = diff.oldPath ? `${diff.oldPath} → ${diff.path}` : diff.path;
     const label = actionLabel();
 
+    const rowId = `gm-ws-${options.section}-${rowSeq++}`;
+    rowIdByPath.set(diff.path, rowId);
+    const canDiscard = options.section === 'unstaged'
+      && entry?.status !== 'conflicted'
+      && typeof options.onDiscard === 'function';
+    const discardLabel = t('workspace.discard');
+
     const row = html`
       <div class="gm-workspace-file gm-file-diff-item${selected ? ' gm-file-diff-item-selected' : ''}"
-        data-path="${diff.path}" role="option" aria-selected="${selected ? 'true' : 'false'}"
+        id="${rowId}" data-path="${diff.path}" role="option" aria-selected="${selected ? 'true' : 'false'}"
         style="padding-left: ${TREE_BASE_INDENT + depth * TREE_INDENT_STEP}px" title="${title}">
         <span class="gm-file-diff-status ${statusClass}">${statusText}</span>
         <span class="gm-file-diff-path">${name}</span>
@@ -156,16 +169,26 @@ export function createWorkspaceFileList(
             ]
           : ''}
         ${otherSide ? html`<span class="gm-workspace-both" title="${t('workspace.bothSides')}">•</span>` : ''}
+        ${canDiscard
+          ? html`<button type="button" class="gm-workspace-file-action gm-workspace-file-discard" data-action="discard"
+              tabindex="-1" title="${discardLabel}" aria-label="${discardLabel}"
+              ${options.busy ? 'disabled' : ''}>${getIcon('delete')}</button>`
+          : ''}
         <button type="button" class="gm-workspace-file-action" data-action="toggle"
-          title="${label}" aria-label="${label}" ${options.busy ? 'disabled' : ''}>${options.section === 'staged' ? '−' : '+'}</button>
+          tabindex="-1" title="${label}" aria-label="${label}"
+          ${options.busy ? 'disabled' : ''}>${options.section === 'staged' ? '−' : '+'}</button>
         <button type="button" class="gm-row-menu-btn gm-workspace-row-menu-btn" data-action="row-menu"
           title="${t('common.actions')}" aria-label="${t('common.actions')}" tabindex="-1">${getIcon('more')}</button>
       </div>
     `;
 
     row.addEventListener('click', (event) => {
-      if ((event.target as HTMLElement).closest('[data-action]')) return;
+      if ((event.target as HTMLElement).closest('button')) return;
       options.onSelect(diff.path);
+    });
+    row.querySelector('[data-action="discard"]')?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      options.onDiscard?.(diff.path);
     });
     row.querySelector('[data-action="toggle"]')?.addEventListener('click', (event) => {
       event.stopPropagation();
@@ -256,6 +279,8 @@ export function createWorkspaceFileList(
     const previousScrollLeft = listElement?.scrollLeft ?? 0;
     container.innerHTML = '';
     entryByPath = new Map(options.entries.map(entry => [entry.path, entry]));
+    rowIdByPath = new Map();
+    rowSeq = 0;
 
     const header = html`
       <div class="gm-workspace-section-header">
@@ -305,6 +330,21 @@ export function createWorkspaceFileList(
       else renderNodes(tree, 0, listElement);
     }
 
+    const selectPath = (path: string): void => {
+      options.onSelect(path);
+      // onSelect 会触发重绘，滚动到重建后列表里的同一行
+      const currentRows = Array.from(listElement?.querySelectorAll<HTMLElement>('[data-path]') ?? []);
+      const target = currentRows.find(row => row.getAttribute('data-path') === path);
+      target?.scrollIntoView?.({ block: 'nearest' });
+    };
+    const selectedOrDefaultPath = (rows: HTMLElement[]): string | null => {
+      if (options.selectedPath) {
+        const selectedRow = rows.find(row => row.getAttribute('data-path') === options.selectedPath);
+        if (selectedRow) return options.selectedPath;
+      }
+      return rows[0]?.getAttribute('data-path') ?? null;
+    };
+
     listElement.addEventListener('keydown', (event) => {
       if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
         if (!options.selectedPath) return;
@@ -322,28 +362,57 @@ export function createWorkspaceFileList(
         options.onContextMenu(synthetic, options.selectedPath);
         return;
       }
-      if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+      const target = event.target as HTMLElement | null;
+      const fromButton = Boolean(target?.closest('button'));
+      const navKeys = ['ArrowUp', 'ArrowDown', 'Home', 'End'];
+      if (navKeys.includes(event.key) && !fromButton) {
+        const rows = Array.from(listElement?.querySelectorAll<HTMLElement>('[data-path]') ?? []);
+        if (rows.length === 0) return;
+        event.preventDefault();
+        const current = options.selectedPath
+          ? rows.findIndex(row => row.getAttribute('data-path') === options.selectedPath)
+          : -1;
+        let next: number;
+        if (event.key === 'Home') next = 0;
+        else if (event.key === 'End') next = rows.length - 1;
+        else if (event.key === 'ArrowUp') next = current <= 0 ? 0 : current - 1;
+        else next = current < 0 ? 0 : Math.min(rows.length - 1, current + 1);
+        const path = rows[next]?.getAttribute('data-path');
+        if (path) selectPath(path);
+        return;
+      }
+      if (fromButton) return;
       const rows = Array.from(listElement?.querySelectorAll<HTMLElement>('[data-path]') ?? []);
       if (rows.length === 0) return;
-      event.preventDefault();
-      const current = options.selectedPath
-        ? rows.findIndex(row => row.getAttribute('data-path') === options.selectedPath)
-        : -1;
-      let next: number;
-      if (event.key === 'Home') next = 0;
-      else if (event.key === 'End') next = rows.length - 1;
-      else if (event.key === 'ArrowUp') next = current <= 0 ? 0 : current - 1;
-      else next = current < 0 ? 0 : Math.min(rows.length - 1, current + 1);
-      const path = rows[next]?.getAttribute('data-path');
-      if (path) {
-        options.onSelect(path);
-        // onSelect 会触发重绘，滚动到重建后列表里的同一行
-        const currentRows = Array.from(listElement?.querySelectorAll<HTMLElement>('[data-path]') ?? []);
-        const target = currentRows.find(row => row.getAttribute('data-path') === path);
-        target?.scrollIntoView?.({ block: 'nearest' });
+      if (event.key === ' ' || event.key === 'Spacebar') {
+        // Space 切换当前行的暂存/取消暂存
+        const path = selectedOrDefaultPath(rows);
+        if (!path || options.busy) return;
+        event.preventDefault();
+        options.onAction(path);
+        return;
+      }
+      if (event.key === 'Enter') {
+        const path = selectedOrDefaultPath(rows);
+        if (!path) return;
+        event.preventDefault();
+        selectPath(path);
+        return;
+      }
+      if (event.key === 'Delete' || event.key === 'Backspace') {
+        if (options.section !== 'unstaged' || options.busy || !options.onDiscard) return;
+        const path = selectedOrDefaultPath(rows);
+        const entry = path ? entryByPath.get(path) : null;
+        if (!path || entry?.status === 'conflicted') return;
+        event.preventDefault();
+        options.onDiscard(path);
       }
     });
 
+    if (options.selectedPath) {
+      const activeId = rowIdByPath.get(options.selectedPath);
+      if (activeId) listElement.setAttribute('aria-activedescendant', activeId);
+    }
     container.appendChild(listElement);
     listElement.scrollTop = previousScrollTop;
     listElement.scrollLeft = previousScrollLeft;

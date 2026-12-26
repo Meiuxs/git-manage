@@ -84,7 +84,6 @@ describe('settings-menu', () => {
         '✓显示哈希列',
         '✓标签名称',
         '紧凑引用视图',
-        '✓长边',
         '提交时间戳',
         '引用显示在左侧',
       ]);
@@ -178,12 +177,28 @@ describe('settings-menu', () => {
         showAuthor: true,
         showDate: true,
         showHash: true,
-        showLongEdges: true,
         showTagNames: true,
         compactReferences: false,
         preferCommitDate: false,
         referencesOnLeft: false,
       });
+    });
+
+    it('点击恢复默认应重置显示设置与排序模式并刷新勾号', () => {
+      showSettingsMenu(createClickEvent());
+      vi.runAllTimers();
+      getItem('showAuthor').click();
+      setState(s => { s.sortMode = 'author-asc'; });
+      expect(getState().displaySettings.showAuthor).toBe(false);
+      expect(getCheck('showAuthor')).toBe('');
+
+      const reset = getMenu().querySelector<HTMLElement>('[data-action="reset-defaults"]') as HTMLElement;
+      expect(reset).toBeTruthy();
+      reset.click();
+
+      expect(getState().displaySettings.showAuthor).toBe(true);
+      expect(getState().sortMode).toBe('default');
+      expect(getCheck('showAuthor')).toBe('✓');
     });
 
     it('菜单缺少开关项时同步勾号不应抛错', () => {

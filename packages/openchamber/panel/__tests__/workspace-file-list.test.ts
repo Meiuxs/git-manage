@@ -223,4 +223,72 @@ describe('createWorkspaceFileList', () => {
     const { container } = setup({ entries: [] });
     expect(container.querySelector('.gm-workspace-viewgroup')).toBeNull();
   });
+
+  it('未暂存非冲突行展示丢弃按钮，点击只触发 onDiscard 不触发 select', () => {
+    const discarded: string[] = [];
+    const { container, calls } = setup({
+      entries: [
+        { path: 'a.ts', status: 'modified', additions: 2, deletions: 1 },
+        { path: 'c.ts', status: 'conflicted' },
+      ],
+      onDiscard: (path: string) => discarded.push(path),
+    });
+    const button = container.querySelector('[data-path="a.ts"] [data-action="discard"]') as HTMLButtonElement;
+    expect(button).not.toBeNull();
+    expect(button.getAttribute('aria-label')).toBeTruthy();
+    button.click();
+    expect(discarded).toEqual(['a.ts']);
+    expect(calls.select).toEqual([]);
+    // 冲突文件不能用 checkout 丢弃，不渲染丢弃按钮
+    expect(container.querySelector('[data-path="c.ts"] [data-action="discard"]')).toBeNull();
+  });
+
+  it('已暂存侧不渲染丢弃按钮', () => {
+    const { container } = setup({
+      section: 'staged',
+      entries: [{ path: 'a.ts', status: 'modified' }],
+      onDiscard: () => {},
+    });
+    expect(container.querySelector('[data-action="discard"]')).toBeNull();
+    expect(container.querySelector('[data-action="toggle"]')?.textContent).toBe('−');
+  });
+
+  it('listbox 设置 aria-activedescendant，Space/Delete/Enter 快捷键操作当前行', () => {
+    const discarded: string[] = [];
+    const { container, calls } = setup({
+      selectedPath: 'a.ts',
+      onDiscard: (path: string) => discarded.push(path),
+    });
+    const list = container.querySelector('.gm-workspace-section-list') as HTMLElement;
+    const row = container.querySelector('[data-path="a.ts"]') as HTMLElement;
+    expect(row.id).toBeTruthy();
+    expect(list.getAttribute('aria-activedescendant')).toBe(row.id);
+
+    list.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    expect(calls.action).toEqual(['a.ts']);
+
+    list.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+    expect(discarded).toEqual(['a.ts']);
+
+    list.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(calls.select).toEqual(['a.ts']);
+  });
+
+  it('冲突行按 Delete 不触发丢弃，busy 时 Space 不触发动作', () => {
+    const discarded: string[] = [];
+    const { container, calls } = setup({
+      entries: [{ path: 'c.ts', status: 'conflicted' }],
+      selectedPath: 'c.ts',
+      onDiscard: (path: string) => discarded.push(path),
+    });
+    const list = container.querySelector('.gm-workspace-section-list') as HTMLElement;
+    list.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+    expect(discarded).toEqual([]);
+
+    const busySetup = setup({ selectedPath: 'a.ts', busy: true });
+    const busyList = busySetup.container.querySelector('.gm-workspace-section-list') as HTMLElement;
+    busyList.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    expect(busySetup.calls.action).toEqual([]);
+    expect(calls.action).toEqual([]);
+  });
 });

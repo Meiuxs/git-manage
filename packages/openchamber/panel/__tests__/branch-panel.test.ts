@@ -8,7 +8,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createBranchPanel } from '../components/branch-panel';
 import type { WorktreeInfo } from '../components/worktrees-group';
-import { showContextMenu } from '../components/context-menu';
+import { showContextMenu, showTagContextMenu, performBranchCheckout, performBranchMerge } from '../components/context-menu';
 import { createInitialState, getState, setState, stateManager, Branch } from '../state';
 import { ServiceClient } from '../service';
 import { setLocale, t } from '../i18n';
@@ -23,6 +23,9 @@ import {
 // 右键菜单模块打桩：分支面板只关心是否以正确参数触发 showContextMenu，菜单自身渲染由 context-menu 测试覆盖
 vi.mock('../components/context-menu', () => ({
   showContextMenu: vi.fn(),
+  showTagContextMenu: vi.fn(),
+  performBranchCheckout: vi.fn(),
+  performBranchMerge: vi.fn(),
   hideContextMenu: vi.fn(),
   showCommitContextMenu: vi.fn(),
 }));
@@ -98,6 +101,8 @@ describe('branch-panel', () => {
     onSelectionCleared: ReturnType<typeof vi.fn> = vi.fn(),
     service: ServiceClient = createServiceMock(),
     onOpenWorktree?: (worktree: WorktreeInfo) => void,
+    onRetryBranches?: () => void,
+    onTagSelect?: (tagName: string) => void,
   ) {
     const host = { toast: vi.fn().mockResolvedValue(undefined) } as unknown as HostClient;
     const panel = createBranchPanel(
@@ -108,6 +113,8 @@ describe('branch-panel', () => {
       onBranchSelect,
       onSelectionCleared,
       onOpenWorktree,
+      onRetryBranches,
+      onTagSelect,
     );
     dispose = panel.dispose;
     return panel;
@@ -281,11 +288,9 @@ describe('branch-panel', () => {
     // 收藏分支带星标 svg（title 为「取消收藏」），未收藏分支没有
     const star = branchItem('develop').querySelector('span[title="取消收藏"]');
     expect(star?.querySelector('svg')).toBeTruthy();
-    // 星标在名字右侧；行尾保留 ⋯ 菜单按钮（可发现的操作入口）
-    expect(branchItem('develop').querySelector('[data-action="branch-menu"]')).toBeTruthy();
-    expect(star!.nextElementSibling === branchItem('develop').lastElementChild
-      || star!.nextElementSibling?.getAttribute('data-action') === 'branch-menu'
-      || (star!.nextElementSibling as HTMLElement | null)?.hasAttribute('data-action')).toBe(true);
+    // 星标在名字右侧，行内动作条位于行尾
+    expect(star).toBeTruthy();
+    expect(branchItem('develop').querySelector('.gm-branch-row-actions')).toBeTruthy();
     expect(branchItem('main').querySelector('span[title="取消收藏"]')).toBeNull();
   });
 
@@ -1137,10 +1142,10 @@ describe('branch-panel', () => {
 
     panel.expandAll();
 
-    // 集合 = 初始 {'本地','remote:origin'} + '远程' + 多级分支首段 'a' + 远程首段 'origin' = 5；
+    // 集合 = 初始 {'本地','remote:origin'} + '远程' + '标签' + 多级分支首段 'a' + 远程首段 'origin' = 6；
     // 无 '/' 的根分支（main/develop）不产生文件夹 key，'a/b/c' 只取第一段
     expect(parsePayloads(debugSpy.mock.calls)).toEqual([
-      { prefix: '[branch-panel]', event: 'expand_all', groupCount: 5 },
+      { prefix: '[branch-panel]', event: 'expand_all', groupCount: 6 },
     ]);
 
     expect(branchItem('a/b/c')).toBeTruthy();
@@ -1282,7 +1287,7 @@ describe('branch-panel', () => {
     createPanel(onBranchSelect);
     vi.mocked(showContextMenu).mockClear();
 
-    const menuBtn = branchItem('develop').querySelector('[data-action="branch-menu"]') as HTMLElement;
+    const menuBtn = branchItem('develop').querySelector('[data-branch-action="menu"]') as HTMLElement;
     expect(menuBtn).toBeTruthy();
     menuBtn.click();
 
@@ -1304,6 +1309,332 @@ describe('branch-panel', () => {
 
     expect(getState().branchFilter).toBe('');
     expect(container.textContent).toContain('main');
+  });
+
+  it('树语义完整：tree / treeitem / group、aria-level / expanded / selected / current', () => {
+    setState(s => { s.branches = makeBranches(); });
+    const panel = createPanel();
+    panel.expandAll();
+
+    const tree = container.querySelector('.gm-branch-list') as HTMLElement;
+    expect(tree.getAttribute('role')).toBe('tree');
+    expect(tree.getAttribute('aria-label')).toBe(t('branch.treeLabel'));
+    expect(tree.getAttribute('aria-multiselectable')).toBe('true');
+
+    // 一级分组头
+    const localHeader = groupHeader('本地');
+    expect(localHeader.getAttribute('role')).toBe('treeitem');
+    expect(localHeader.getAttribute('tabindex')).toBe('0');
+    expect(localHeader.getAttribute('aria-level')).toBe('1');
+    expect(localHeader.getAttribute('aria-expanded')).toBe('true');
+    const remoteHeader = groupHeader('远程');
+    expect(remoteHeader.getAttribute('role')).toBe('treeitem');
+    expect(remoteHeader.getAttribute('aria-level')).toBe('1');
+
+    // 文件夹头（二级）与其中分支（三级）
+    const folderHeader = groupHeader('feature');
+    expect(folderHeader.getAttribute('role')).toBe('treeitem');
+    expect(folderHeader.getAttribute('aria-level')).toBe('2');
+    expect(folderHeader.getAttribute('aria-expanded')).toBe('true');
+    expect(branchItem('feature/login').getAttribute('role')).toBe('treeitem');
+    expect(branchItem('feature/login').getAttribute('aria-level')).toBe('3');
+
+    // 本地根分支（二级），当前分支带 aria-current，选中态用 aria-selected
+    const mainItem = branchItem('main');
+    expect(mainItem.getAttribute('role')).toBe('treeitem');
+    expect(mainItem.getAttribute('tabindex')).toBe('0');
+    expect(mainItem.getAttribute('aria-level')).toBe('2');
+    expect(mainItem.getAttribute('aria-current')).toBe('true');
+    expect(mainItem.getAttribute('aria-selected')).toBe('false');
+    expect(branchItem('develop').getAttribute('aria-current')).toBeNull();
+
+    // 远程：一级远程分区 → 二级 origin → 三级根分支
+    const originHeader = groupHeader('remote:origin');
+    expect(originHeader.getAttribute('role')).toBe('treeitem');
+    expect(originHeader.getAttribute('aria-level')).toBe('2');
+    const remoteBranch = branchItem('origin/main');
+    expect(remoteBranch.getAttribute('aria-level')).toBe('3');
+
+    // 子项容器是 role=group
+    const groups = container.querySelectorAll('[role="group"]');
+    expect(groups.length).toBeGreaterThan(0);
+  });
+
+  it('键盘上下/Home/End 在可见树节点间移动焦点', () => {
+    setState(s => { s.branches = makeBranches(); });
+    createPanel();
+
+    const tree = container.querySelector('.gm-branch-list') as HTMLElement;
+    const items = () => [...tree.querySelectorAll<HTMLElement>('[role="treeitem"]')];
+    const localHeader = groupHeader('本地');
+    localHeader.focus();
+    expect(document.activeElement).toBe(localHeader);
+
+    const press = (key: string) => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    };
+
+    // 初始可见顺序：Worktrees 头 → 本地头 → main → develop → feature 文件夹 → 远程头
+    press('ArrowDown');
+    expect(document.activeElement).toBe(branchItem('main'));
+    press('ArrowDown');
+    expect(document.activeElement).toBe(branchItem('develop'));
+    press('ArrowUp');
+    expect(document.activeElement).toBe(branchItem('main'));
+    press('Home');
+    expect(document.activeElement).toBe(items()[0]);
+    expect((document.activeElement as HTMLElement).hasAttribute('data-worktree-header')).toBe(true);
+    press('End');
+    expect(document.activeElement).toBe(groupHeader('远程'));
+    // 末尾继续 ArrowDown 不越界
+    press('ArrowDown');
+    expect(document.activeElement).toBe(groupHeader('远程'));
+  });
+
+  it('键盘左右键可折叠/展开分组、进入子级与回到父级，并在重绘后恢复焦点', () => {
+    setState(s => { s.branches = makeBranches(); });
+    createPanel();
+    const press = (key: string) => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    };
+
+    // 本地分组已展开：→ 进入第一个子分支
+    groupHeader('本地').focus();
+    press('ArrowRight');
+    expect(document.activeElement).toBe(branchItem('main'));
+
+    // 分支项 ← 回到父分组
+    press('ArrowLeft');
+    expect(document.activeElement).toBe(groupHeader('本地'));
+
+    // 展开态 ← 折叠；焦点保持在重新渲染后的同一分组头
+    press('ArrowLeft');
+    expect(groupHeader('本地').getAttribute('aria-expanded')).toBe('false');
+    expect(branchItem('main')).toBeFalsy();
+    expect(document.activeElement).toBe(groupHeader('本地'));
+
+    // 折叠态 ← 无父级时不移动焦点
+    press('ArrowLeft');
+    expect(document.activeElement).toBe(groupHeader('本地'));
+
+    // 折叠态 → 展开；再按 → 进入子级
+    press('ArrowRight');
+    expect(groupHeader('本地').getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(groupHeader('本地'));
+    press('ArrowRight');
+    expect(document.activeElement).toBe(branchItem('main'));
+
+    // 文件夹：默认折叠 → 展开 → 进入子分支 → ← 回文件夹 → ← 折叠
+    groupHeader('feature').focus();
+    expect(groupHeader('feature').getAttribute('aria-expanded')).toBe('false');
+    press('ArrowRight');
+    expect(groupHeader('feature').getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(groupHeader('feature'));
+    press('ArrowRight');
+    expect(document.activeElement).toBe(branchItem('feature/login'));
+    press('ArrowLeft');
+    expect(document.activeElement).toBe(groupHeader('feature'));
+    press('ArrowLeft');
+    expect(groupHeader('feature').getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(groupHeader('feature'));
+  });
+
+  it('键盘 Enter/Space 折叠分组与选择分支，选中态写入 aria-selected', () => {
+    setState(s => { s.branches = makeBranches(); });
+    const onBranchSelect = vi.fn();
+    createPanel(onBranchSelect);
+
+    // Enter 折叠「本地」→ 列表中分支消失
+    const localHeader = groupHeader('本地');
+    localHeader.focus();
+    localHeader.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    expect(groupHeader('本地').getAttribute('aria-expanded')).toBe('false');
+    expect(branchItem('main')).toBeFalsy();
+
+    // Space 重新展开
+    const collapsedHeader = groupHeader('本地');
+    collapsedHeader.focus();
+    collapsedHeader.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
+    expect(groupHeader('本地').getAttribute('aria-expanded')).toBe('true');
+
+    // Enter 激活分支：触发选择回调并更新 aria-selected
+    const develop = branchItem('develop');
+    develop.focus();
+    develop.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    expect(onBranchSelect).toHaveBeenCalledTimes(1);
+    expect(onBranchSelect.mock.calls[0]![0].name).toBe('develop');
+    expect(branchItem('develop').getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(branchItem('develop'));
+
+    // Space 同样可激活另一分支
+    const mainItem = branchItem('main');
+    mainItem.focus();
+    mainItem.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
+    expect(onBranchSelect).toHaveBeenCalledTimes(2);
+    expect(onBranchSelect.mock.calls[1]![0].name).toBe('main');
+    expect(branchItem('develop').getAttribute('aria-selected')).toBe('false');
+  });
+
+  it('Worktrees 头部可键盘折叠，折叠后箭头导航跳过隐藏的工作树行', async () => {
+    const service = createServiceMock();
+    (service.listWorktrees as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { path: '/repo', head: 'abc1234', branch: 'refs/heads/main', bare: false, detached: false, locked: null, isMain: true },
+    ]);
+    setState(s => { s.branches = makeBranches(); });
+    createPanel(vi.fn(), vi.fn(), service);
+    await new Promise(r => setTimeout(r, 0));
+
+    const header = container.querySelector('[data-worktree-header]') as HTMLElement;
+    const list = container.querySelector('[data-worktree-list]') as HTMLElement;
+    expect(header.getAttribute('role')).toBe('treeitem');
+    expect(header.getAttribute('aria-level')).toBe('1');
+    expect(header.getAttribute('tabindex')).toBe('0');
+    expect(list.getAttribute('role')).toBe('group');
+
+    header.focus();
+    header.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    expect(header.getAttribute('aria-expanded')).toBe('false');
+    expect(list.hidden).toBe(true);
+
+    // 折叠后按 ↓ 直接到「本地」分组头，跳过隐藏的工作树行
+    header.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(groupHeader('本地'));
+
+    // 回到头部按 Space 重新展开
+    header.focus();
+    header.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
+    expect(header.getAttribute('aria-expanded')).toBe('true');
+    expect(list.hidden).toBe(false);
+  });
+
+  it('分支加载失败时显示 role=alert 错误条与重试入口，而不是空树', () => {
+    setState(s => {
+      s.branches = [];
+      s.branchesError = true;
+    });
+    const onRetry = vi.fn();
+    createPanel(vi.fn(), vi.fn(), createServiceMock(), undefined, onRetry);
+
+    const error = container.querySelector('.gm-branch-error') as HTMLElement;
+    expect(error).toBeTruthy();
+    expect(error.getAttribute('role')).toBe('alert');
+    expect(error.textContent).toContain(t('branch.loadFailed'));
+    const retry = error.querySelector('[data-branch-retry]') as HTMLButtonElement;
+    expect(retry).toBeTruthy();
+    retry.click();
+    expect(onRetry).toHaveBeenCalledTimes(1);
+
+    // 重试成功后错误条消失
+    setState(s => { s.branchesError = false; s.branches = makeBranches(); });
+    expect(container.querySelector('.gm-branch-error')).toBeNull();
+    expect(branchItem('main')).toBeTruthy();
+  });
+
+
+  it('标签分组可展开、点击按标签过滤日志、右键打开标签菜单', () => {
+    setState(s => {
+      s.branches = makeBranches();
+      s.tags = [{ name: 'v1.0.0', commit: 'abc1234567890' }];
+    });
+    const selectTag = vi.fn();
+    createPanel(vi.fn(), vi.fn(), createServiceMock(), undefined, undefined, selectTag);
+
+    const header = groupHeader('标签');
+    expect(header).toBeTruthy();
+    header.click();
+    const tag = container.querySelector('[data-tag="v1.0.0"]') as HTMLElement;
+    expect(tag).toBeTruthy();
+    expect(tag.textContent).toContain('v1.0.0');
+    expect(tag.textContent).toContain('abc1234');
+
+    tag.click();
+    expect(selectTag).toHaveBeenCalledWith('v1.0.0');
+
+    const freshTag = container.querySelector('[data-tag="v1.0.0"]') as HTMLElement;
+    freshTag.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 }));
+    expect(showTagContextMenu).toHaveBeenCalledWith(
+      expect.any(MouseEvent),
+      { name: 'v1.0.0', commit: 'abc1234567890' },
+      expect.anything(),
+      '/repo',
+    );
+  });
+
+  it('分支搜索支持多词与子序列模糊匹配，并显示命中计数', () => {
+    setState(s => {
+      s.branches = [
+        { name: 'main', isCurrent: true, isRemote: false },
+        { name: 'feature/user-login', isCurrent: false, isRemote: false },
+        { name: 'feature/payment', isCurrent: false, isRemote: false },
+      ];
+    });
+    const panel = createPanel();
+    panel.expandAll();
+    expect(container.querySelector('[data-branch="feature/user-login"]')).toBeTruthy();
+
+    setState(s => { s.branchFilter = 'feat login'; });
+    expect(container.querySelector('[data-branch="feature/user-login"]')).toBeTruthy();
+    expect(container.querySelector('[data-branch="feature/payment"]')).toBeNull();
+    expect(container.querySelector('[data-branch="main"]')).toBeNull();
+    const count = container.querySelector('[data-branch-count]') as HTMLElement;
+    expect(count.hidden).toBe(false);
+    expect(count.textContent).toBe('1/3');
+
+    // 子序列模糊匹配
+    setState(s => { s.branchFilter = 'fl'; });
+    expect(container.querySelector('[data-branch="feature/payment"]')).toBeNull();
+    expect(container.querySelector('[data-branch="feature/user-login"]')).toBeTruthy();
+  });
+
+  it('搜索框按 ArrowDown 聚焦首个树节点，按 Esc 清空搜索', () => {
+    setState(s => { s.branches = makeBranches(); });
+    createPanel();
+    const input = container.querySelector('.gm-branch-search-slot input') as HTMLInputElement;
+    expect(input).toBeTruthy();
+
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    const active = document.activeElement as HTMLElement | null;
+    expect(active?.getAttribute('role')).toBe('treeitem');
+
+    setState(s => { s.branchFilter = 'dev'; });
+    expect(getState().branchFilter).toBe('dev');
+    const nextInput = container.querySelector('.gm-branch-search-slot input') as HTMLInputElement;
+    nextInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(getState().branchFilter).toBe('');
+  });
+
+
+  it('分支行内动作条：签出/合并/更多按钮触发对应动作且不选中分支', () => {
+    setState(s => { s.branches = makeBranches(); });
+    const onBranchSelect = vi.fn();
+    createPanel(onBranchSelect);
+
+    const develop = branchItem('develop');
+    const buttons = Array.from(develop.querySelectorAll<HTMLButtonElement>('[data-branch-action]'));
+    expect(buttons.map(b => b.getAttribute('data-branch-action'))).toEqual(['checkout', 'merge', 'menu']);
+
+    buttons[0]!.click();
+    expect(performBranchCheckout).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'develop' }),
+      expect.anything(),
+      '/repo',
+    );
+    expect(onBranchSelect).not.toHaveBeenCalled();
+
+    buttons[1]!.click();
+    expect(performBranchMerge).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'develop' }),
+      expect.anything(),
+      '/repo',
+    );
+
+    buttons[2]!.click();
+    expect(showContextMenu).toHaveBeenCalled();
+
+    // 当前分支不提供签出/合并按钮，只保留更多菜单
+    const main = branchItem('main');
+    expect(Array.from(main.querySelectorAll('[data-branch-action]')).map(b => b.getAttribute('data-branch-action')))
+      .toEqual(['menu']);
   });
 
 });

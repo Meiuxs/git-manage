@@ -17,7 +17,7 @@
  */
 
 import { html } from '../html';
-import { CommitInfo, FileDiff, Branch } from '../state';
+import { getState, CommitInfo, FileDiff, Branch } from '../state';
 import { ServiceClient } from '../service';
 import { t, getLang } from '../i18n';
 import { formatOperationError } from './errors';
@@ -29,11 +29,43 @@ import { getStatusClass, getStatusLabel } from './file-status';
 import { setupDialogShell, focusFirstDialogControl, type DialogShellHandle } from './dialogs';
 import { bindResizer, type ResizerHandle } from './resizer';
 import { isTopmostOverlay } from './overlay-stack';
+import { host } from '../host';
 
 /** 视图关闭时的清理句柄 */
 export interface CompareViewHandle {
   /** 关闭视图并释放资源（幂等） */
   dispose: () => void;
+}
+
+/**
+ * 渲染内联错误文案并附「复制」按钮（复制完整原始错误日志）
+ * @param raw 原始错误文本
+ * @param fallbackKey 兜底文案键
+ * @param className 错误容器类名
+ */
+function createCompareError(raw: string, fallbackKey: string, className: string): HTMLElement {
+  const box = document.createElement('div');
+  box.className = className;
+  const text = document.createElement('span');
+  text.textContent = formatOperationError(raw, fallbackKey).message;
+  const copy = document.createElement('button');
+  copy.type = 'button';
+  copy.className = 'gm-compare-error-copy';
+  copy.textContent = t('detail.copy');
+  copy.title = t('detail.copy');
+  copy.addEventListener('click', (event) => {
+    event.stopPropagation();
+    void Promise.resolve()
+      .then(() => host.writeClipboard(raw))
+      .then(() => { copy.textContent = t('detail.copied'); })
+      .catch(() => {
+        try {
+          void navigator.clipboard.writeText(raw).then(() => { copy.textContent = t('detail.copied'); }).catch(() => {});
+        } catch { /* ignore */ }
+      });
+  });
+  box.append(text, ' ', copy);
+  return box;
 }
 
 /** 比较视图覆盖层元素 id（单例，重复打开时先关闭旧的） */
@@ -535,7 +567,10 @@ export function showCompareBranchesView(
     detailEl.innerHTML = `<div class="gm-compare-error">${t('compare.loading')}</div>`;
     try {
       // core 的 git-commit-detail 已同时计算并返回 diffs，直接复用，省掉一次重复的差异计算
-      const detail = await service.getCommitDetail(directory, commit.hash);
+      const ignoreWs = getState().diffIgnoreWhitespace;
+      const detail = ignoreWs
+        ? await service.getCommitDetail(directory, commit.hash, true)
+        : await service.getCommitDetail(directory, commit.hash);
       const diffs = detail?.diffs ?? [];
       if (closed || selectedHash !== commit.hash) return;
       rendered = { commit, detail, diffs };
@@ -549,10 +584,7 @@ export function showCompareBranchesView(
         error: String(e),
       }));
       detailEl.innerHTML = '';
-      const error = document.createElement('div');
-      error.className = 'gm-compare-error';
-      error.textContent = formatOperationError(String(e), 'commit.loadDetailFailed').message;
-      detailEl.appendChild(error);
+      detailEl.appendChild(createCompareError(String(e), 'compare.loadFailed', 'gm-compare-error'));
     }
   };
 
@@ -634,14 +666,10 @@ export function showCompareBranchesView(
         error: String(e),
       }));
       if (closed || requestId !== loadSeq) return;
-      const errorText = formatOperationError(String(e), 'compare.loadFailed').message;
       for (const [target, countEl] of [[leftListEl, leftCountEl], [rightListEl, rightCountEl]] as const) {
         target.innerHTML = '';
         countEl.textContent = '';
-        const error = document.createElement('div');
-        error.className = 'gm-compare-error-center';
-        error.textContent = errorText;
-        target.appendChild(error);
+        target.appendChild(createCompareError(String(e), 'compare.loadFailed', 'gm-compare-error-center'));
       }
     }
   };

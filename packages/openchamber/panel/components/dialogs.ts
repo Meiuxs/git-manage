@@ -587,7 +587,8 @@ export function showCreateBranchDialog(options: CreateBranchDialogOptions): void
       // 建分支失败最常见原因是工作区有改动或分支重名，按原因给出可读文案，
       // 原始错误由 showOperationError 保留在可复制的详情里
       const reason = classifyCreateBranchError(errorText(e));
-      showOperationError(e, reason, '[dialog]', 'create_branch_error');
+      const fallbackKey = reason === 'op.branchCreateGeneric' ? 'op.newBranchFailed' : reason;
+      showOperationError(e, fallbackKey, '[dialog]', 'create_branch_error');
       return;
     }
     close();
@@ -724,6 +725,7 @@ export function showResetDialog(hash: string, service: ServiceClient, directory:
             ${t('dialog.resetHard')}
           </label>
         </div>
+        <div data-reset-warning class="gm-dialog-warning" role="alert" hidden>${t('dialog.resetHardWarning')}</div>
         <div class="gm-dialog-actions">
           <div data-reset-cancel class="gm-dialog-slot"></div>
           <div data-reset-ok class="gm-dialog-slot"></div>
@@ -749,38 +751,61 @@ export function showResetDialog(hash: string, service: ServiceClient, directory:
   };
   untrack = registerDialogClose(close);
 
+  const hardWarning = overlay.querySelector('[data-reset-warning]') as HTMLElement | null;
+  const syncHardWarning = (): void => {
+    if (hardWarning) hardWarning.hidden = selectedMode !== 'hard';
+  };
+
   // 模式选择为 radio（Kit 无 radio 原语），保留自绘
-  overlay.querySelector('#reset-modes')?.addEventListener('click', (e) => {
+  const onResetMode = (e: Event): void => {
     const target = e.target as HTMLInputElement;
     if (target.name === 'reset-mode') {
       // radio 的 value 由本对话框模板固定为三种模式之一，运行时断言收窄为联合类型
       selectedMode = target.value as 'soft' | 'mixed' | 'hard';
+      syncHardWarning();
     }
-  });
+  };
+  overlay.querySelector('#reset-modes')?.addEventListener('click', onResetMode);
+  overlay.querySelector('#reset-modes')?.addEventListener('change', onResetMode);
 
   mountBtn(kit, overlay.querySelector('[data-reset-cancel]') as HTMLElement, {
     label: t('dialog.cancel'),
     variant: 'secondary',
     onClick: close,
   });
+  const runReset = (): void => {
+    void (async () => {
+      try {
+        await service.reset(directory, hash, selectedMode);
+        if (!overlay.isConnected) return;
+        const branches = await service.getBranches(directory);
+        if (!overlay.isConnected) return;
+        setState(s => { s.branches = branches; });
+      } catch (e) {
+        // 失败时保持对话框打开并提示，用户可换模式重试
+        showOperationError(e, 'op.resetFailed', '[dialog]', 'reset_branch_error');
+        return;
+      }
+      close();
+    })();
+  };
+
   mountBtn(kit, overlay.querySelector('[data-reset-ok]') as HTMLElement, {
     label: t('dialog.reset'),
     variant: 'destructive',
     onClick: () => {
-      void (async () => {
-        try {
-          await service.reset(directory, hash, selectedMode);
-          if (!overlay.isConnected) return;
-          const branches = await service.getBranches(directory);
-          if (!overlay.isConnected) return;
-          setState(s => { s.branches = branches; });
-        } catch (e) {
-          // 失败时保持对话框打开并提示，用户可换模式重试
-          showOperationError(e, 'op.resetFailed', '[dialog]', 'reset_branch_error');
-          return;
-        }
-        close();
-      })();
+      if (selectedMode === 'hard') {
+        // Hard reset 会永久丢弃未提交改动，必须二次确认
+        showConfirmDialog(
+          t('dialog.resetHardConfirm', { hash }),
+          runReset,
+          true,
+          undefined,
+          { confirmLabel: t('dialog.reset') },
+        );
+        return;
+      }
+      runReset();
     },
   });
 
@@ -1749,11 +1774,11 @@ export function showDeleteBranchDialog(
       const { code, message } = parseDeleteBranchError(e);
       if (code === 'NOT_FOUND') {
         showError(t('branch.notFound', { name: branchName }));
-      } else if (code === 'GIT_ERROR') {
-        showError(formatOperationError(message, 'branch.deleteFailed').message);
       } else {
-        // 非 JSON（网络层等）与未知 code 原样展示
-        showError(message);
+        const payload = formatOperationError(message, 'branch.deleteFailed');
+        showError(payload.message);
+        // 友好文案就地显示；完整原始日志通过 toast 的复制按钮提供
+        void host.toast({ kind: 'error', ...payload, dismiss: true }).catch(() => {});
       }
       console.debug(JSON.stringify({
         prefix: '[dialog]',
@@ -1895,9 +1920,12 @@ export function showRewordCommitDialog(
       void onConfirm(next)
         .then(() => { close(); })
         .catch((e: unknown) => {
-          // 失败就地展示，保持对话框打开便于修改后重试
-          errorText = e instanceof Error ? e.message : String(e);
+          // 失败就地展示友好文案，完整原始日志通过 toast 复制按钮提供
+          const message = e instanceof Error ? e.message : String(e);
+          const payload = formatOperationError(message, 'op.failed');
+          errorText = payload.message;
           renderError();
+          void host.toast({ kind: 'error', ...payload, dismiss: true }).catch(() => {});
         })
         .finally(() => {
           pending = false;
@@ -2005,7 +2033,7 @@ export function showConfirmDialog(
  * @param message 正文（按纯文本渲染，保留换行）
  * @param titleKey 标题文案键
  */
-export function showAlertDialog(message: string, titleKey = 'dialog.error'): void {
+export function showAlertDialog(message: string, titleKey = 'dialog.error', copyText?: string): void {
   const kit = new KitHandles();
   const overlay = html`
     <div class="gm-dialog-overlay gm-dialog-overlay--top">
@@ -2013,6 +2041,7 @@ export function showAlertDialog(message: string, titleKey = 'dialog.error'): voi
         <div class="gm-dialog-title">${t(titleKey)}</div>
         <pre class="gm-dialog-pre"></pre>
         <div class="gm-dialog-actions">
+          <div data-alert-copy class="gm-dialog-slot"></div>
           <div data-alert-ok class="gm-dialog-slot"></div>
         </div>
       </div>
@@ -2036,6 +2065,23 @@ export function showAlertDialog(message: string, titleKey = 'dialog.error'): voi
     overlay.remove();
   };
   untrack = registerDialogClose(close);
+  if (copyText) {
+    let copyHandle: ButtonHandle | null = null;
+    copyHandle = mountBtn(kit, overlay.querySelector('[data-alert-copy]') as HTMLElement, {
+      label: t('detail.copy'),
+      variant: 'secondary',
+      onClick: () => {
+        void Promise.resolve()
+          .then(() => host.writeClipboard(copyText))
+          .then(() => { copyHandle?.update({ label: t('detail.copied') }); })
+          .catch(() => {
+            console.error(JSON.stringify({ prefix: '[dialog]', event: 'alert_copy_failed' }));
+          });
+      },
+    });
+  } else {
+    overlay.querySelector('[data-alert-copy]')?.remove();
+  }
   mountBtn(kit, overlay.querySelector('[data-alert-ok]') as HTMLElement, {
     label: t('dialog.ok'),
     variant: 'default',
@@ -2331,4 +2377,71 @@ export function showPromptDialog(
   });
   shell = setupDialogShell(overlay, { onEscape: close });
   focusFirstDialogControl(overlay, kitInputOf(fieldsEl));
+}
+
+
+/**
+ * 快捷键帮助面板
+ * 列出面板内支持的快捷键；Esc / 点击遮罩 / 关闭按钮均可关闭
+ */
+export function showShortcutsDialog(): void {
+  const kit = new KitHandles();
+  const rows: Array<[string, string]> = [
+    ['Ctrl/Cmd + F', t('shortcuts.search')],
+    ['F5 / Ctrl/Cmd + R', t('shortcuts.refresh')],
+    ['Ctrl/Cmd + L', t('shortcuts.goto')],
+    ['Ctrl/Cmd + Enter', t('shortcuts.commit')],
+    ['Space / Enter / Delete', t('shortcuts.workspace')],
+    ['?', t('shortcuts.help')],
+    ['Esc', t('shortcuts.close')],
+  ];
+  const overlay = html`
+    <div class="gm-dialog-overlay gm-dialog-overlay--top">
+      <div class="gm-dialog-panel gm-dialog-panel--w480">
+        <div class="gm-dialog-title">${t('shortcuts.title')}</div>
+        <div class="gm-shortcuts-list"></div>
+        <div class="gm-dialog-actions">
+          <div data-shortcuts-close class="gm-dialog-slot"></div>
+        </div>
+      </div>
+    </div>
+  `;
+  const list = overlay.querySelector('.gm-shortcuts-list') as HTMLElement;
+  for (const [keys, label] of rows) {
+    const row = document.createElement('div');
+    row.className = 'gm-shortcuts-row';
+    const keysEl = document.createElement('kbd');
+    keysEl.className = 'gm-shortcuts-keys';
+    keysEl.textContent = keys;
+    const labelEl = document.createElement('span');
+    labelEl.className = 'gm-shortcuts-label';
+    labelEl.textContent = label;
+    row.append(keysEl, labelEl);
+    list.appendChild(row);
+  }
+  document.body.appendChild(overlay);
+  let untrack: (() => void) | null = null;
+  const onKeydown = (event: KeyboardEvent): void => {
+    if (event.key !== 'Escape') return;
+    if (!isTopmostOverlay(overlay)) return;
+    event.stopPropagation();
+    close();
+  };
+  const close = (): void => {
+    untrack?.();
+    untrack = null;
+    document.removeEventListener('keydown', onKeydown);
+    kit.disposeAll();
+    overlay.remove();
+  };
+  untrack = registerDialogClose(close);
+  document.addEventListener('keydown', onKeydown);
+  overlay.addEventListener('click', (event) => {
+    if (event.target === overlay) close();
+  });
+  mountBtn(kit, overlay.querySelector('[data-shortcuts-close]') as HTMLElement, {
+    label: t('dialog.ok'),
+    onClick: close,
+  });
+  overlay.querySelector<HTMLElement>('.gm-dialog-panel')?.focus?.();
 }
