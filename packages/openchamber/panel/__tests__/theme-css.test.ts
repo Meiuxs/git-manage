@@ -159,16 +159,34 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
     expect(css).toMatch(/\.gm-workspace-diff-section\s*\{[^}]*grid-column:\s*1;[^}]*grid-row:\s*2;/);
     expect(css).toMatch(/\.gm-file-diff-preview-actions\s*\{[^}]*grid-column:\s*2 \/ -1;[^}]*grid-row:\s*2;/);
     expect(css).not.toContain('.gm-file-diff-preview-file-actions');
-    expect(css).toMatch(/\.gm-dropdown-menu\s*\{[^}]*font-family:\s*var\(--gm-font\)/);
+    // 所有自绘菜单共享 .gm-menu 玻璃浮层原语；下拉菜单只保留层级与滚动约束
+    expect(css).toMatch(/\.gm-menu\s*\{[^}]*font-family:\s*var\(--gm-font\)/);
+    expect(css).toMatch(/\.gm-menu\s*\{[^}]*background:\s*var\(--gm-popup-bg\)/);
+    expect(css).toMatch(/\.gm-dropdown-menu\s*\{[^}]*z-index:\s*var\(--gm-z-dropdown\)/);
     expect(css).toMatch(/\.gm-dropdown-item\s*\{[^}]*font-size:\s*var\(--gm-text-sm\)/);
     expect(css).toMatch(/\.gm-file-diff-wrap\s*\{[^}]*font-size:\s*var\(--gm-text-sm\)/);
     expect(css).toMatch(/\.gm-file-diff-expand\s*\{[^}]*font-size:\s*var\(--gm-text-sm\)/);
-    // 下拉菜单需显示在差异大窗口与文本查看浮层之上
-    const zIndexOf = (selector: string): number => Number(
-      css.match(new RegExp(`\\.${selector}\\s*\\{[^}]*z-index:\\s*(\\d+)`))?.[1] ?? NaN,
-    );
+    // 下拉菜单需显示在差异大窗口与文本查看浮层之上（z-index 解析支持刻度 token）
+    const zIndexOf = (selector: string): number => {
+      const match = css.match(new RegExp(`\\.${selector}\\s*\\{[^}]*z-index:\\s*(?:(\\d+)|var\\((--gm-z-[a-z-]+)\\))`));
+      if (!match) return NaN;
+      if (match[1]) return Number(match[1]);
+      const token = css.match(new RegExp(`${match[2]}:\\s*(\\d+)`))?.[1];
+      return Number(token ?? NaN);
+    };
     expect(zIndexOf('gm-dropdown-menu')).toBeGreaterThan(zIndexOf('gm-filediff-overlay'));
     expect(zIndexOf('gm-dropdown-menu')).toBeGreaterThan(zIndexOf('gm-textview-overlay'));
+  });
+
+  it('设计系统原语：z-index 走刻度 token，菜单共享 .gm-menu，紧凑控件使用 rem', () => {
+    expect(css).toContain('--gm-z-menu: 1000;');
+    expect(css).toContain('--gm-z-tooltip: 1400;');
+    expect(css).toContain('--gm-control-h: 2.143rem;');
+    expect(css).toMatch(/\.gm-menu\s*\{[^}]*z-index:\s*var\(--gm-z-menu\)/);
+    expect(css).toMatch(/\.gm-tooltip\s*\{[^}]*z-index:\s*var\(--gm-z-tooltip\)/);
+    expect(css).toMatch(/\.gm-icon-btn,\s*\.gm-row-menu-btn,\s*\.gm-file-diff-iconbtn,\s*\.gm-detail-copy\s*\{/);
+    expect(css).toMatch(/\.gm-status-btn\s*\{[^}]*min-height:\s*1\.714rem/);
+    expect(css).toMatch(/\.gm-detail-field\s*\{[^}]*grid-template-columns:\s*max-content/);
   });
 
   it('空态与待命态：未选提交时隐藏文件差异标题与列表，空态图标统一主色着色', () => {
@@ -251,8 +269,9 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
   });
 
   it('体验升级组件样式：行内菜单、空态清除、多选操作条、操作状态与表单提示使用语义 token', () => {
-    expect(css).toMatch(/\.gm-row-menu-btn\s*\{[^}]*background:\s*transparent/);
-    expect(css).toMatch(/\.gm-row-menu-btn\s*\{[^}]*color:\s*var\(--gm-muted\)/);
+    // 行菜单按钮的基础外观由 .gm-icon-btn 原语共享（透明背景 + muted 文字色）
+    expect(css).toMatch(/\.gm-icon-btn,\s*\.gm-row-menu-btn,\s*\.gm-file-diff-iconbtn,\s*\.gm-detail-copy\s*\{[^}]*background:\s*transparent/);
+    expect(css).toMatch(/\.gm-icon-btn,\s*\.gm-row-menu-btn,\s*\.gm-file-diff-iconbtn,\s*\.gm-detail-copy\s*\{[^}]*color:\s*var\(--gm-muted\)/);
     expect(css).toMatch(/\.gm-commit-filter-chip\s*\{[^}]*background:\s*var\(--gm-accent-soft\)/);
     expect(css).toMatch(/\.gm-commit-selection-bar\s*\{[^}]*background:\s*var\(--gm-accent-soft\)/);
     expect(css).toMatch(/\.gm-commit-selection-bar\[hidden\]\s*\{[^}]*display:\s*none/);

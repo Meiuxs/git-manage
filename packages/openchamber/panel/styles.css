@@ -69,14 +69,25 @@
   --gm-small-radius: calc(var(--gm-radius) - 4px);
   --gm-popup-radius: calc(var(--gm-radius) + 3px);
 
-  /* ---- 控件尺寸与动效 ---- */
-  --gm-control-h: 30px;
-  --gm-control-h-sm: 26px;
-  --gm-icon-btn: 28px;
+  /* ---- 控件尺寸与动效（rem：随宿主界面字号缩放，支持 200% 文本缩放） ---- */
+  --gm-control-h: 2.143rem;
+  --gm-control-h-sm: 1.857rem;
+  --gm-icon-btn: 2rem;
   --gm-ease: cubic-bezier(0.16, 1, 0.3, 1);
   --gm-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --gm-dur-fast: 120ms;
   --gm-dur: 180ms;
+
+  /* ---- 层级（z-index 刻度）：浮层按档位取值，不裸写数字 ---- */
+  --gm-z-raised: 1;
+  --gm-z-menu: 1000;
+  --gm-z-overlay: 1001;
+  --gm-z-overlay-top: 1002;
+  --gm-z-overlay-max: 1003;
+  --gm-z-menu-raised: 1010;
+  --gm-z-dropdown: 1040;
+  --gm-z-notify: 1100;
+  --gm-z-tooltip: 1400;
 
   /* ---- 层次 / 描边 ---- */
   /* 半像素描边：控件与浮层的“玻璃边”，比 1px 边框更轻 */
@@ -331,7 +342,7 @@ select:focus-visible,
   position: fixed;
   right: 12px;
   bottom: 12px;
-  z-index: 1100;
+  z-index: var(--gm-z-notify);
   background: var(--gm-popup-bg);
   border: none;
   border-radius: var(--gm-popup-radius);
@@ -384,8 +395,8 @@ select:focus-visible,
 /* 侧边栏按钮（button 元素重置浏览器默认外观） */
 .gm-sidebar-btn {
   position: relative;
-  width: 30px;
-  height: 30px;
+  width: 2.143rem;
+  height: 2.143rem;
   padding: 0;
   border: 0;
   background: transparent;
@@ -403,8 +414,10 @@ select:focus-visible,
   display: block;
 }
 
-/* 按职责把 12 个动作分成若干组，用细线隔开，降低一列图标的辨认成本 */
+/* 按职责把图标动作分组，用细线隔开，降低一列图标的辨认成本；
+ * 「删除分支」作为危险动作单独成组，悬停用错误色提示 */
 .gm-sidebar-btn[data-sidebar="newBranch"],
+.gm-sidebar-btn[data-sidebar="delete"],
 .gm-sidebar-btn[data-sidebar="favorite"],
 .gm-sidebar-btn[data-sidebar="settings"],
 .gm-sidebar-btn[data-sidebar="expandAll"] {
@@ -412,6 +425,7 @@ select:focus-visible,
 }
 
 .gm-sidebar-btn[data-sidebar="newBranch"]::before,
+.gm-sidebar-btn[data-sidebar="delete"]::before,
 .gm-sidebar-btn[data-sidebar="favorite"]::before,
 .gm-sidebar-btn[data-sidebar="settings"]::before,
 .gm-sidebar-btn[data-sidebar="expandAll"]::before {
@@ -423,6 +437,10 @@ select:focus-visible,
   height: 1px;
   background: var(--gm-hairline);
   pointer-events: none;
+}
+
+.gm-sidebar-btn[data-sidebar="delete"]:hover {
+  color: var(--gm-error);
 }
 
 /* 按钮悬停 */
@@ -1087,8 +1105,8 @@ select:focus-visible,
   align-items: center;
   justify-content: center;
   margin-left: auto;
-  min-width: 18px;
-  min-height: 18px;
+  min-width: 1.286rem;
+  min-height: 1.286rem;
   padding: 0 4px;
   border: none;
   border-radius: var(--gm-control-radius);
@@ -1133,8 +1151,8 @@ select:focus-visible,
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 18px;
-  min-height: 18px;
+  min-width: 1.286rem;
+  min-height: 1.286rem;
   padding: 0;
   border: none;
   background: transparent;
@@ -1415,7 +1433,7 @@ select:focus-visible,
 /* 字段块：标签列固定宽度，值列自适应，像一张元信息表 */
 .gm-detail-field {
   display: grid;
-  grid-template-columns: 48px minmax(0, 1fr);
+  grid-template-columns: max-content minmax(0, 1fr);
   align-items: baseline;
   gap: 10px;
   padding: 7px 0;
@@ -2476,7 +2494,7 @@ body.gm-resizing-v {
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 1001;
+  z-index: var(--gm-z-overlay);
 }
 
 /* 对话框主体 */
@@ -2838,6 +2856,108 @@ body.gm-resizing-v {
   text-align: center;
 }
 
+/* ============ 通用菜单浮层原语 ============ */
+
+/**
+ * .gm-menu：所有自绘菜单（下拉 / 设置 / 右键 / 工作区 / 项目）共享的玻璃浮层外观；
+ * 各菜单只保留尺寸、内边距、最大高度与层级差异，不再复制背景/阴影/圆角/动效。
+ */
+.gm-menu {
+  position: fixed;
+  background: var(--gm-popup-bg);
+  border: none;
+  border-radius: var(--gm-popup-radius);
+  padding: 5px;
+  z-index: var(--gm-z-menu);
+  min-width: 160px;
+  box-shadow: var(--gm-popup-shadow);
+  backdrop-filter: blur(18px) saturate(1.2);
+  animation: gm-popup-in 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  color: var(--gm-elevated-fg);
+  font-family: var(--gm-font);
+}
+
+/* 紧凑图标按钮原语：统一重置与悬停/禁用/焦点态；尺寸由组件规则决定。
+ * 行菜单 / 复制 / 差异图标按钮共享同一套基础外观，组件规则只保留尺寸与独立状态差异。 */
+.gm-icon-btn,
+.gm-row-menu-btn,
+.gm-file-diff-iconbtn,
+.gm-detail-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--gm-muted);
+  font-family: var(--gm-font);
+  cursor: pointer;
+  border-radius: var(--gm-small-radius);
+  transition: background-color var(--gm-dur-fast) ease-out, color var(--gm-dur-fast) ease-out;
+}
+
+.gm-icon-btn:hover:not(:disabled),
+.gm-row-menu-btn:hover:not(:disabled),
+.gm-file-diff-iconbtn:hover:not(:disabled),
+.gm-detail-copy:hover:not(:disabled) {
+  background: var(--gm-hover);
+  color: var(--gm-fg);
+}
+
+.gm-icon-btn:disabled,
+.gm-row-menu-btn:disabled,
+.gm-file-diff-iconbtn:disabled,
+.gm-detail-copy:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.gm-icon-btn:focus-visible,
+.gm-row-menu-btn:focus-visible,
+.gm-file-diff-iconbtn:focus-visible,
+.gm-detail-copy:focus-visible {
+  outline: 2px solid var(--gm-focus);
+  outline-offset: -2px;
+}
+
+/* 共享 tooltip 原语（components/tooltip.ts 挂载，role="tooltip"） */
+.gm-tooltip {
+  position: fixed;
+  z-index: var(--gm-z-tooltip);
+  max-width: min(320px, calc(100vw - 16px));
+  padding: 4px 8px;
+  border-radius: var(--gm-small-radius);
+  background: var(--gm-popup-bg);
+  box-shadow: var(--gm-popup-shadow);
+  color: var(--gm-fg);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-2xs);
+  line-height: 1.45;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(-2px);
+  transition: opacity var(--gm-dur-fast) ease-out, transform var(--gm-dur-fast) ease-out;
+}
+
+.gm-tooltip[data-visible="true"] {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.gm-tooltip[hidden] {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gm-tooltip {
+    transition: none;
+    transform: none;
+  }
+}
+
 /* ============ dropdown-menu ============ */
 
 /**
@@ -2845,24 +2965,13 @@ body.gm-resizing-v {
  * 主题色/字体/圆角统一走 --gm-* 语义变量；定位坐标等运行时值由组件内联
  */
 
-/* 菜单容器：浮层面板 */
+/* 菜单容器：通用玻璃浮层外观来自 .gm-menu；仅覆盖层级与滚动约束 */
 .gm-dropdown-menu {
-  position: fixed;
-  background: var(--gm-popup-bg);
-  border: none;
-  border-radius: var(--gm-popup-radius);
-  padding: 5px;
-  /* 需高于差异大窗口(1002)、文本查看(1003)与右键菜单(1010)，避免在放大窗口内被压到底层 */
-  z-index: 1040;
-  min-width: 160px;
+  /* 需高于差异大窗口与文本查看、右键菜单，避免在放大窗口内被压到底层 */
+  z-index: var(--gm-z-dropdown);
   /* 长列表（如分支很多）防溢出：限制高度并在菜单内部滚动 */
   max-height: 60vh;
   overflow-y: auto;
-  box-shadow: var(--gm-popup-shadow);
-  backdrop-filter: blur(18px) saturate(1.2);
-  animation: gm-popup-in 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
-  color: var(--gm-elevated-fg);
-  font-family: var(--gm-font);
 }
 
 /* 行基础：可选项/分组标题共用内边距与布局 */
@@ -2926,21 +3035,7 @@ body.gm-resizing-v {
  * 主题色/字体/圆角统一走 --gm-* 语义变量；定位坐标等运行时值由组件内联
  */
 
-/* 菜单容器：浮层面板 */
-.gm-settings-menu {
-  position: fixed;
-  background: var(--gm-popup-bg);
-  border: none;
-  border-radius: var(--gm-popup-radius);
-  padding: 5px;
-  z-index: 1000;
-  min-width: 160px;
-  box-shadow: var(--gm-popup-shadow);
-  backdrop-filter: blur(18px) saturate(1.2);
-  animation: gm-popup-in 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
-  color: var(--gm-elevated-fg);
-  font-family: var(--gm-font);
-}
+/* 菜单容器：通用外观来自 .gm-menu（设置菜单无额外尺寸覆盖） */
 
 /* 标题：弱化样式 */
 .gm-settings-title {
@@ -2988,21 +3083,7 @@ body.gm-resizing-v {
  * 主题色/字体/圆角统一走 --gm-* 语义变量；定位坐标等运行时值由组件内联
  */
 
-/* 菜单容器：浮层面板 */
-.gm-ctx-menu {
-  position: fixed;
-  background: var(--gm-popup-bg);
-  border: none;
-  border-radius: var(--gm-popup-radius);
-  padding: 5px;
-  z-index: 1000;
-  min-width: 160px;
-  box-shadow: var(--gm-popup-shadow);
-  backdrop-filter: blur(18px) saturate(1.2);
-  animation: gm-popup-in 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
-  color: var(--gm-elevated-fg);
-  font-family: var(--gm-font);
-}
+/* 菜单容器：通用外观来自 .gm-menu；右键菜单只保留宽度变体 */
 
 /* 提交菜单稍宽（沿用历史 200px） */
 .gm-ctx-menu-wide {
@@ -3053,7 +3134,7 @@ body.gm-resizing-v {
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 1001;
+  z-index: var(--gm-z-overlay);
 }
 
 /* 对话框面板 */
@@ -3135,20 +3216,9 @@ body.gm-resizing-v {
  * 主题色/字体/圆角统一走 --gm-* 语义变量；定位坐标等运行时值由组件内联
  */
 
-/* 菜单容器：浮层面板 */
+/* 菜单容器：通用外观来自 .gm-menu；文件菜单稍宽 */
 .gm-filectx-menu {
-  position: fixed;
-  background: var(--gm-popup-bg);
-  border: none;
-  border-radius: var(--gm-popup-radius);
-  padding: 5px;
-  z-index: 1000;
   min-width: 200px;
-  box-shadow: var(--gm-popup-shadow);
-  backdrop-filter: blur(18px) saturate(1.2);
-  animation: gm-popup-in 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
-  color: var(--gm-elevated-fg);
-  font-family: var(--gm-font);
 }
 
 /* 菜单项：可点击操作行 */
@@ -3194,7 +3264,7 @@ body.gm-resizing-v {
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 1001;
+  z-index: var(--gm-z-overlay);
 }
 
 /* 作者样式 display:flex 会覆盖 [hidden]，必须显式隐藏 */
@@ -3204,7 +3274,7 @@ body.gm-resizing-v {
 
 /* 遮罩层层级提升（确认/提示对话框叠在其他对话框之上） */
 .gm-dialog-overlay--top {
-  z-index: 1002;
+  z-index: var(--gm-z-overlay-top);
 }
 
 /* 对话框面板 */
@@ -3786,7 +3856,7 @@ body.gm-resizing-v {
 .gm-conflict-action {
   display: inline-flex;
   align-items: center;
-  min-height: 24px;
+  min-height: 1.714rem;
   padding: 2px 6px;
   border: none;
   border-radius: var(--gm-control-radius);
@@ -4794,7 +4864,7 @@ body.gm-resizing-v {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 24px;
+  min-height: 1.714rem;
   padding: 0 6px;
   border: none;
   border-radius: var(--gm-control-radius);
@@ -5018,22 +5088,12 @@ body.gm-resizing-v {
   white-space: nowrap;
 }
 
-/* 项目菜单：fixed 挂 body，玻璃浮层与现有菜单保持同一套主题 */
+/* 项目菜单：fixed 挂 body，通用外观来自 .gm-menu；仅保留布局与宽度 */
 .gm-project-menu {
-  position: fixed;
-  z-index: 1000;
   display: flex;
   flex-direction: column;
   width: min(320px, calc(100vw - 16px));
   max-height: min(440px, calc(100vh - 16px));
-  padding: 5px;
-  border: none;
-  border-radius: var(--gm-popup-radius);
-  background: var(--gm-popup-bg);
-  box-shadow: var(--gm-popup-shadow);
-  backdrop-filter: blur(18px) saturate(1.2);
-  animation: gm-popup-in 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
-  font-family: var(--gm-font);
   font-size: var(--gm-text-sm);
   color: var(--gm-fg);
   overflow: hidden;
@@ -5519,7 +5579,7 @@ body.gm-resizing-v {
 /* 固定定位挂在工具栏内：不受工具栏横向滚动裁剪 */
 .gm-filter-popover {
   position: fixed;
-  z-index: 1000;
+  z-index: var(--gm-z-menu);
   min-width: 240px;
   max-width: 320px;
   padding: 5px;
@@ -5658,17 +5718,11 @@ body.gm-resizing-v {
 }
 
 .gm-detail-copy {
+  /* 基础外观来自 .gm-icon-btn 原语，仅保留尺寸与字号 */
   flex-shrink: 0;
-  height: 22px;
+  min-height: 1.571rem;
   padding: 0 8px;
-  border: none;
-  border-radius: var(--gm-small-radius);
-  background: transparent;
-  color: var(--gm-muted);
-  font-family: var(--gm-font);
   font-size: var(--gm-text-2xs);
-  cursor: pointer;
-  transition: background-color var(--gm-dur-fast) ease-out, color var(--gm-dur-fast) ease-out;
 }
 
 .gm-detail-copy:hover {
@@ -5853,8 +5907,8 @@ body.gm-resizing-v {
 }
 
 .gm-file-diff-viewbtn {
-  height: 22px;
-  padding: 0 8px;
+  min-height: 1.571rem;
+  padding: 2px 8px;
   border: none;
   border-radius: calc(var(--gm-control-radius) - 2px);
   background: transparent;
@@ -5936,7 +5990,7 @@ body.gm-resizing-v {
 }
 
 .gm-filectx-menu {
-  z-index: 1010;
+  z-index: var(--gm-z-menu-raised);
   max-height: 70vh;
   overflow-y: auto;
 }
@@ -6012,7 +6066,7 @@ body.gm-resizing-v {
   justify-content: center;
   background: var(--gm-overlay);
   backdrop-filter: blur(2px);
-  z-index: 1002;
+  z-index: var(--gm-z-overlay-top);
 }
 
 .gm-filediff-dialog {
@@ -6235,7 +6289,7 @@ body.gm-resizing-h {
   justify-content: center;
   background: var(--gm-overlay);
   backdrop-filter: blur(2px);
-  z-index: 1003;
+  z-index: var(--gm-z-overlay-max);
 }
 
 .gm-textview-dialog {
@@ -8025,8 +8079,8 @@ body.gm-resizing-h {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 1.429rem;
+  height: 1.429rem;
   padding: 0;
   border: none;
   border-radius: var(--gm-small-radius);
@@ -8130,22 +8184,13 @@ body.gm-resizing-h {
 
 /* 行内 ⋯ 菜单按钮：默认弱化可见，悬停/聚焦提亮（右键菜单之外的可发现入口） */
 .gm-row-menu-btn {
+  /* 基础外观来自 .gm-icon-btn 原语，仅保留尺寸、透明度与布局 */
   flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 1.571rem;
+  height: 1.571rem;
   margin-left: 4px;
-  padding: 0;
-  border: none;
-  border-radius: var(--gm-small-radius);
-  background: transparent;
-  color: var(--gm-muted);
-  font-family: var(--gm-font);
   font-size: var(--gm-text-sm);
   line-height: 1;
-  cursor: pointer;
   opacity: 0.5;
   transition: opacity var(--gm-dur-fast) ease-out, background-color var(--gm-dur-fast) ease-out,
     color var(--gm-dur-fast) ease-out;
@@ -8391,17 +8436,9 @@ body.gm-resizing-h {
 }
 
 .gm-file-diff-iconbtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: none;
-  border-radius: var(--gm-small-radius);
-  background: transparent;
-  color: var(--gm-muted);
-  cursor: pointer;
+  /* 基础外观来自 .gm-icon-btn 原语，仅保留尺寸 */
+  width: 1.714rem;
+  height: 1.714rem;
 }
 
 .gm-file-diff-iconbtn:hover {
