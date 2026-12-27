@@ -30,6 +30,11 @@ const {
   branchPanelArgs,
   workspaceOptions,
   sidebarHandlers,
+  commandPaletteMock,
+  shortcutsDialogMock,
+  workspaceFocusFilterMock,
+  storageGetMock,
+  storageSetMock,
 } = vi.hoisted(() => {
   const hostHooks: {
     onReady: ((ctx: unknown) => void) | null;
@@ -57,6 +62,11 @@ const {
   const sidebarHandlers: {
     current: { onToggleBranchPanel?: () => void } | null;
   } = { current: null };
+  const commandPaletteMock = vi.fn();
+  const shortcutsDialogMock = vi.fn();
+  const workspaceFocusFilterMock = vi.fn();
+  const storageGetMock = vi.fn().mockResolvedValue(undefined);
+  const storageSetMock = vi.fn().mockResolvedValue(undefined);
   return {
     hostHooks,
     toastMock,
@@ -67,6 +77,11 @@ const {
     branchPanelArgs,
     workspaceOptions,
     sidebarHandlers,
+    commandPaletteMock,
+    shortcutsDialogMock,
+    workspaceFocusFilterMock,
+    storageGetMock,
+    storageSetMock,
   };
 });
 
@@ -77,8 +92,8 @@ vi.mock('../host', () => ({
     onDirectory: (cb: (dir: string) => void) => { hostHooks.onDirectory = cb; },
     toast: toastMock,
     storage: {
-      get: vi.fn().mockResolvedValue(undefined),
-      set: vi.fn().mockResolvedValue(undefined),
+      get: storageGetMock,
+      set: storageSetMock,
       delete: vi.fn().mockResolvedValue(undefined),
       keys: vi.fn().mockResolvedValue([]),
     },
@@ -125,6 +140,7 @@ vi.mock('../components', () => ({
       dispose: vi.fn(),
       setActive: vi.fn(),
       refreshNow: workspaceRefreshMock,
+      focusFilter: workspaceFocusFilterMock,
     };
   },
   createProjectSwitcher: (_container: unknown, options: CapturedProjectOptions) => {
@@ -150,7 +166,9 @@ vi.mock('../components/dialogs', () => ({
   showConfirmDialog: vi.fn(),
   showAlertDialog: vi.fn(),
   closeAllDialogs: vi.fn(),
+  showShortcutsDialog: shortcutsDialogMock,
 }));
+vi.mock('../components/command-palette', () => ({ showCommandPalette: commandPaletteMock }));
 vi.mock('../components/settings-menu', () => ({ showSettingsMenu: vi.fn() }));
 vi.mock('../components/errors', () => ({
   showOperationError: vi.fn(),
@@ -167,6 +185,10 @@ describe('main 底部页签（Kit mountTabs）', () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    storageGetMock.mockReset();
+    storageGetMock.mockResolvedValue(undefined);
+    storageSetMock.mockReset();
+    storageSetMock.mockResolvedValue(undefined);
     projectOptions.current = null;
     branchPanelArgs.current = null;
     workspaceOptions.current = null;
@@ -974,6 +996,106 @@ describe('main 底部页签（Kit mountTabs）', () => {
     await main.loadCommitsForBranch('main');
     expect(state.getState().commitsError).toBe(false);
     expect(state.getState().allCommits).toHaveLength(1);
+  });
+
+  it('状态栏命令面板入口接线并生成当前视图相关命令', async () => {
+    workspaceRefreshMock.mockResolvedValueOnce({
+      currentBranch: 'main',
+      hasCommits: true,
+      upstream: null,
+      remotes: [],
+      ahead: 0,
+      behind: 0,
+      staged: [],
+      unstaged: [{ path: 'a.ts', status: 'modified' }],
+      conflicted: [],
+    });
+    hostHooks.onDirectory?.('/repo');
+    await flush();
+    commandPaletteMock.mockClear();
+
+    const commandButton = root.querySelector('[data-action="status-command-palette"]') as HTMLButtonElement;
+    expect(commandButton).toBeTruthy();
+    expect(commandButton.title).toBe('打开命令面板');
+    commandButton.click();
+    expect(commandPaletteMock).toHaveBeenCalledTimes(1);
+    const options = commandPaletteMock.mock.calls.at(-1)?.[0] as {
+      items: Array<{ id: string; run: () => void | Promise<void> }>;
+    };
+    expect(options.items.length).toBeGreaterThanOrEqual(12);
+    const focusSearch = options.items.find(item => item.id === 'focus-search');
+    expect(focusSearch).toBeTruthy();
+    focusSearch?.run();
+    expect(workspaceFocusFilterMock).toHaveBeenCalled();
+    const viewHistory = options.items.find(item => item.id === 'view-history');
+    viewHistory?.run();
+    expect(root.querySelector('.gm-pane-commits')?.hasAttribute('hidden')).toBe(false);
+  });
+
+  it('首屏渲染前恢复跨会话布局、页签与差异/显示偏好', async () => {
+    const originalWidth = window.innerWidth;
+    try {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1600 });
+      storageGetMock.mockImplementation((key: string) => {
+        if (key === 'preferences:panel:v1') {
+          return Promise.resolve({
+            branchWidth: 410,
+            detailWidth: 500,
+            narrowDetailHeight: 300,
+            bottomPanelHeight: 220,
+            activeBottomTab: 'console',
+            activeDetailTab: 'details',
+            diffWrapLines: false,
+            diffIgnoreWhitespace: true,
+            diffViewMode: 'flat',
+            sortMode: 'author-asc',
+            displaySettings: { showAuthor: false },
+          });
+        }
+        return Promise.resolve(undefined);
+      });
+      hostHooks.onDirectory?.('/repo');
+      await flush();
+      const state = await import('../state');
+
+      expect((root.querySelector('.gm-pane-branch') as HTMLElement).style.width).toBe('410px');
+      expect((root.querySelector('.gm-pane-detail') as HTMLElement).style.width).toBe('500px');
+      expect(root.querySelector('.gm-bottom-panel')?.getAttribute('style')).toContain('height: 220px');
+      expect(root.querySelector('.oc-sdk-tab[data-id="console"]')?.getAttribute('aria-selected')).toBe('true');
+      expect((root.querySelector('#gm-detail-details') as HTMLElement).hidden).toBe(false);
+      expect((root.querySelector('#gm-detail-changes') as HTMLElement).hidden).toBe(true);
+      expect(state.getState().diffWrapLines).toBe(false);
+      expect(state.getState().diffIgnoreWhitespace).toBe(true);
+      expect(state.getState().diffViewMode).toBe('flat');
+      expect(state.getState().sortMode).toBe('author-asc');
+      expect(state.getState().displaySettings.showAuthor).toBe(false);
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+    }
+  });
+
+  it('拖动布局尺寸后去抖保存到扩展存储', async () => {
+    const originalWidth = window.innerWidth;
+    try {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1400 });
+      hostHooks.onDirectory?.('/repo');
+      await flush();
+      storageSetMock.mockClear();
+
+      const resizer = root.querySelector('.gm-branch-resizer') as HTMLElement;
+      resizer.dispatchEvent(new MouseEvent('pointerdown', { button: 0, clientX: 500, bubbles: true }));
+      resizer.dispatchEvent(new MouseEvent('pointermove', { clientX: 800, bubbles: true }));
+      resizer.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+
+      await vi.waitFor(() => {
+        expect(storageSetMock).toHaveBeenCalledWith(
+          'preferences:panel:v1',
+          expect.objectContaining({ branchWidth: 552 }),
+        );
+      });
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+    }
   });
 
   it('首屏未就绪时显示带 role=status 的加载提示', async () => {

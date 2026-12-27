@@ -1,13 +1,13 @@
 # 与 IntelliJ Git 工具窗的能力对比（当前）
 
-> 更新时间：2026-12-18 · 基线：`main`（0.0.11）
+> 更新时间：2026-12-27 · 基线：`main`（0.0.12 + 本轮体验优化）
 > 交互参考对象：IntelliJ IDEA 的 Git 工具窗 / Commit 工具窗。本文只记录**当前实现**与 IntelliJ 的差异；视觉与交互规则以 `docs/ux-design-rules.md` 为准，功能覆盖明细见 `docs/spec-coverage.md`。
 
 ## 1. 整体布局
 
 | 区域 | IntelliJ | Git Manager |
 | --- | --- | --- |
-| 左侧快捷工具栏 | 分支面板顶部工具栏 | 40px 纵向图标栏，动作按职责排序，可整体收起左栏 |
+| 左侧快捷工具栏 | 分支面板顶部工具栏 | 44px 纵向图标栏，动作按职责排序，可整体收起左栏；状态栏提供命令面板与快捷键帮助入口 |
 | 分支树 | 顶部工具栏 + 分支面板 | 左栏：项目切换条 → 视图导航（本地更改 / 所有提交）→ 分支树（Worktrees / 本地 / 远程） |
 | 提交历史 | Log 页签，多列过滤与图选项 | 中栏：搜索簇 + 过滤浮层 + 提交列表（图线、哈希、消息、标签、时间、作者）+ 加载更多 |
 | 变更与详情 | 提交列表下方左右分栏 | 右栏：非工作区视图为提交详情 + 变更文件与差异预览；工作区视图为未暂存/已暂存文件与差异预览 |
@@ -19,7 +19,7 @@
 
 | 能力 | IntelliJ | Git Manager | 说明 |
 | --- | --- | --- | --- |
-| 分组与层级 | Local / Remote / Tags | Worktrees / 本地 / 远程（远程名 → 文件夹 → 分支） | 无 Tags 分组 |
+| 分组与层级 | Local / Remote / Tags | Worktrees / 本地 / 远程（远程名 → 文件夹 → 分支）/ 标签 | 标签支持浏览、按标签过滤、检出、复制、删除与从提交创建 |
 | 当前分支 | ✓ 标记 | `✓` + 加粗 + 底色，仅在本地分组显示 | 首次加载自动展开并滚入视野 |
 | 收藏 | 工具栏/右键 | 星标在名称右侧，右键或工具栏切换 | 持久化到仓库 `.git/git-manager-favorites.json` |
 | 我的分支过滤 | 工具栏 | 工具栏开关，按作者过滤 | — |
@@ -29,7 +29,7 @@
 | 比较分支 | Compare with current | 侧栏比较或右键比较，对话框可拖动分栏 | 并排/统一、换行、布局记忆 |
 | Worktrees | 支持 | 左栏 Worktrees 分组：新建 / 清理 / 移除 / 刷新，移除保留未提交确认 | 主工作区不可移除 |
 | 拖拽 merge/rebase | 支持 | 不支持 | — |
-| Tags | 支持 | 不支持 | — |
+| Tags | 支持 | 支持 | 浏览、按标签过滤、检出、复制、删除、从提交创建；标签重命名与推送未提供 |
 
 ## 3. 提交历史与过滤
 
@@ -43,7 +43,7 @@
 | Cherry-pick | 工具栏/右键 | 右键 + 批量 cherry-pick | — |
 | 提交编辑 | Reword、Undo、Drop、Fixup/Squash、Interactive Rebase | Reword、Uncommit、Drop、Reset、Revert、Push up to Here | 无 Fixup/Squash 与交互式变基 |
 | 从提交建分支 | 有 | 有入口（起点行为待完善） | 见 `spec-coverage.md` 缺口 |
-| Tags / Checkout Revision | 有 | 不支持 | — |
+| 标签 / Checkout Revision | 有 | 部分支持 | 标签可创建、过滤、检出；任意历史提交 Checkout Revision 未提供 |
 
 ## 4. 本地更改（工作区）
 
@@ -73,12 +73,14 @@
 - 面板高度可拖动（120px–60vh），双击/Home 复位，方向键微调。
 - 底部不展示 IntelliJ 式状态计数（新增/修改数、仓库名与路径）；相关信息由提交表单汇总条与项目切换条承载。
 
-## 7. 快捷键与无障碍
+## 7. 快捷键、命令面板与无障碍
 
-- 已实现：列表内上下/Home/End 导航、Ctrl/Cmd+A、输入框 Enter/Ctrl+Enter、对话框与菜单 Esc、菜单方向键导航、拖动条方向键微调。
-- 未实现：IDEA 全局快捷键（Alt+9、Ctrl+F5、Ctrl+F、Ctrl+L、Ctrl+C、F4、Ctrl+D、Delete 等）。
-- 已实现：`:focus-visible` 焦点环、aria 状态、`prefers-reduced-motion`、12 语言 i18n。
+- 已实现面板级快捷键：`Ctrl/Cmd+K` 命令面板、`Ctrl/Cmd+F` 当前视图搜索、`F5`/`Ctrl/Cmd+R` 刷新、`Ctrl/Cmd+L` 跳转提交/分支、`Alt+↑/↓` 差异文件跳转、`?` 快捷键帮助、`Esc` 关闭顶层浮层。
+- 已实现列表/控件键盘：分支树与文件树方向键及 Home/End、Space/Enter 激活、`Shift+F10`/ContextMenu、提交多选、输入框 Enter/Ctrl+Enter、对话框 Tab 焦点陷阱与关闭归还、拖动条方向键微调。
+- 未实现：IDEA 专属导航键（Alt+9、F4、Ctrl+D 等）与用户自定义快捷键；这是为避免覆盖 OpenChamber 宿主快捷键而做的取舍。
+- 已实现无障碍：`:focus-visible` 焦点环、aria 状态、`prefers-reduced-motion`、12 语言 i18n；命令面板具备 Dialog/Combobox/Listbox 语义与禁用原因播报。
+- 命令面板与帮助不因 Git 操作进行中而禁用；隐藏的常驻提交对话框不拦截快捷入口。该约定以 `docs/ux-design-rules.md` 为准。
 
 ## 8. 结论
 
-当前版本已覆盖 IntelliJ Git 工具窗最常用的「分支管理 → 浏览提交 → 本地更改暂存提交 → 差异对比/文件历史/分支比较 → Worktrees/多项目」主链路，并在主题联动、并排差异、大窗口、智能签出与错误反馈上针对现代宿主做了增强。主要差距集中在 Tags、提交历史高级变基、逐行暂存、拖拽与全局快捷键。
+当前版本已覆盖 IntelliJ Git 工具窗最常用的「分支管理 → 浏览提交 → 本地更改暂存提交 → 差异对比/文件历史/分支比较 → Worktrees/多项目」主链路，并在主题联动、并排差异、大窗口、智能签出、错误反馈、跨会话工作现场与命令面板上针对现代宿主做了增强。主要差距集中在提交历史高级变基（交互式变基/Fixup/Squash）、逐行暂存、拖拽操作与用户自定义快捷键；详见 [`docs/spec-coverage.md`](spec-coverage.md) 与 [`docs/ux-audit-2026-12-27.md`](ux-audit-2026-12-27.md)。

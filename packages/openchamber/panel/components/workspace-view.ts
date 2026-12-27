@@ -104,6 +104,8 @@ export interface WorkspaceViewHandle {
   dispose: () => void;
   setActive: (active: boolean) => void;
   refreshNow: () => Promise<WorkspaceStatus | null>;
+  /** 聚焦当前有内容的文件列表筛选框（空列表/干净工作区安全无操作） */
+  focusFilter: () => void;
 }
 
 /** 选中引用 */
@@ -1855,6 +1857,18 @@ export function createWorkspaceView(
   return {
     setActive,
     refreshNow,
+    focusFilter: () => {
+      const status = currentStatus();
+      if (!status || (status.unstaged.length === 0 && status.staged.length === 0)) return;
+      const targetSection: WorkspaceSection = status.unstaged.length > 0 ? 'unstaged' : 'staged';
+      // 折叠的分区先展开，避免快捷键看似无反应
+      if (sectionCollapsed[targetSection]) {
+        sectionCollapsed[targetSection] = false;
+        sync();
+      }
+      const target = targetSection === 'unstaged' ? unstagedList : stagedList;
+      target.focusFilter();
+    },
     dispose: () => {
       disposed = true;
       // 目录切换/重建时菜单节点与全局监听不能留在旧视图上

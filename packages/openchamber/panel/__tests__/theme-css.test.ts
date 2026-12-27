@@ -306,4 +306,15 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
     expect(css).toMatch(/\.gm-file-diff-skeleton-bar\s*\{[^}]*background:\s*var\(--gm-muted-surface\)/);
   });
 
+  it('命令面板：顶部对齐、语义选中态、隐藏态与窄宽收敛', () => {
+    expect(css).toMatch(/\.gm-command-overlay\s*\{[^}]*align-items:\s*flex-start/);
+    expect(css).toMatch(/\.gm-command-panel\s*\{[\s\S]*?width:\s*min\(620px,\s*calc\(100vw - 24px\)\)/);
+    expect(css).toMatch(/\.gm-command-item\[data-active="true"\]\s*\{[^}]*background:\s*var\(--gm-accent-tint\)/);
+    expect(css).toMatch(/\.gm-command-list\[hidden\][^{]*\{[^}]*display:\s*none/);
+    expect(css).toMatch(/\.gm-command-input::-webkit-search-cancel-button/);
+    expect(css).toMatch(/\.gm-command-search-row:focus-within\s*\{[^}]*box-shadow:\s*inset 0 -1\.5px 0 var\(--gm-focus\)/);
+    expect(css).toMatch(/@media \(max-width: 520px\)\s*\{[\s\S]*?\.gm-command-category\s*\{[^}]*display:\s*none/);
+    expect(css).toMatch(/@media \(max-width: 1200px\)\s*\{[\s\S]*?\.gm-status-command-btn span\s*\{[^}]*display:\s*none/);
+  });
+
 });

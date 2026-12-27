@@ -394,4 +394,23 @@ describe('createWorkspaceFileList', () => {
     (container.querySelector('[data-action="expand-all-dirs"]') as HTMLElement).click();
     expect(container.querySelectorAll('[data-path]').length).toBe(14);
   });
+
+  it('focusFilter 在小列表按需显示筛选行并聚焦输入框', () => {
+    const { container, handle } = setup();
+    document.body.appendChild(container);
+    // 默认两条记录不显示筛选行
+    expect(container.querySelector('.gm-workspace-filter')).toBeNull();
+
+    handle.focusFilter();
+    const input = container.querySelector('.gm-workspace-filter') as HTMLInputElement;
+    expect(input).not.toBeNull();
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe('');
+
+    // 主动展示后即使列表变短也保留筛选行，直到视图销毁
+    handle.update({ entries: [] });
+    expect(container.querySelector('.gm-workspace-filter')).not.toBeNull();
+    handle.dispose();
+    container.remove();
+  });
 });

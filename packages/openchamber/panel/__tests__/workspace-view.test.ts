@@ -129,6 +129,27 @@ describe('createWorkspaceView', () => {
     expect(service.getWorkspaceDiff).toHaveBeenCalledWith('/repo', 'u1.ts', 'unstaged');
   });
 
+  it('focusFilter 聚焦有内容侧的筛选框；干净工作区安全无操作', async () => {
+    const service = createService();
+    const { view } = setup(service);
+    await view.refreshNow();
+
+    // 分区折叠时 Ctrl+F 先展开再聚焦，避免静默无落点
+    (document.querySelector('.gm-workspace-section--unstaged [data-action="toggle-section"]') as HTMLElement).click();
+    expect(document.querySelector('.gm-workspace-section--unstaged .gm-workspace-section-list')).toBeNull();
+    view.focusFilter();
+    const input = document.activeElement as HTMLInputElement;
+    expect(input.classList.contains('gm-workspace-filter')).toBe(true);
+    expect(input.closest('.gm-workspace-section--unstaged')).not.toBeNull();
+    expect(
+      document.querySelector('.gm-workspace-section--unstaged [data-action="toggle-section"]')?.getAttribute('aria-expanded'),
+    ).toBe('true');
+
+    service.getWorkspaceStatus.mockResolvedValue({ ...baseStatus, staged: [], unstaged: [] });
+    await view.refreshNow();
+    expect(() => view.focusFilter()).not.toThrow();
+  });
+
   it('按条目是否为空切换分区空态类', async () => {
     const service = createService();
     const { view } = setup(service);

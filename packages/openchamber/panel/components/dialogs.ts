@@ -54,8 +54,8 @@ export function closeAllDialogs(): void {
   activeDialogClosers.clear();
 }
 
-/** 登记对话框关闭函数，返回注销函数 */
-function registerDialogClose(close: () => void): () => void {
+/** 登记对话框关闭函数，返回注销函数（供本文件的弹窗与命令面板等复用） */
+export function registerDialogClose(close: () => void): () => void {
   activeDialogClosers.add(close);
   return () => {
     activeDialogClosers.delete(close);
@@ -2387,6 +2387,7 @@ export function showPromptDialog(
 export function showShortcutsDialog(): void {
   const kit = new KitHandles();
   const rows: Array<[string, string]> = [
+    ['Ctrl/Cmd + K', t('command.open')],
     ['Ctrl/Cmd + F', t('shortcuts.search')],
     ['F5 / Ctrl/Cmd + R', t('shortcuts.refresh')],
     ['Ctrl/Cmd + L', t('shortcuts.goto')],

@@ -72,6 +72,8 @@ export interface WorkspaceFileListOptions {
 /** 列表句柄 */
 export interface WorkspaceFileListHandle {
   update: (next: Partial<WorkspaceFileListOptions>) => void;
+  /** 聚焦文件筛选框；小列表也临时显示筛选行，保证 Ctrl/Cmd+F 永远有落点 */
+  focusFilter: () => void;
   dispose: () => void;
 }
 
@@ -136,6 +138,8 @@ export function createWorkspaceFileList(
   let rowSeq = 0;
   /** 当前筛选词（仅影响列表，不进入父级状态） */
   let query = '';
+  /** 用户通过快捷键主动聚焦筛选时，小列表也显示筛选行 */
+  let forceFilterVisible = false;
   /** 上次渲染的结构指纹（不含选中态）：只有结构变化才重建 DOM */
   let lastStructureKey = '';
   /** 上次渲染的选中态指纹 */
@@ -444,7 +448,9 @@ export function createWorkspaceFileList(
 
   /** 渲染筛选与目录展开/折叠操作行 */
   const renderFilterRow = (allNodes: FileTreeNode[], shownCount: number): HTMLElement | null => {
-    const show = options.entries.length >= FILTER_VISIBLE_THRESHOLD || query.trim() !== '';
+    const show = options.entries.length >= FILTER_VISIBLE_THRESHOLD
+      || query.trim() !== ''
+      || forceFilterVisible;
     if (!show) return null;
     const hasDirs = allNodes.some(node => node.kind === 'dir');
     const filterRow = html`
@@ -774,6 +780,20 @@ export function createWorkspaceFileList(
         lastSelectionKey = nextSelection;
         revealSelectedRow();
       }
+    },
+    focusFilter: () => {
+      const focus = (): boolean => {
+        const input = container.querySelector<HTMLInputElement>('[data-role="filter"]');
+        if (!input) return false;
+        input.focus({ preventScroll: true });
+        input.select();
+        return true;
+      };
+      if (focus()) return;
+      forceFilterVisible = true;
+      resetScrollOnNextRender = true;
+      render();
+      focus();
     },
     dispose: () => {
       disposed = true;

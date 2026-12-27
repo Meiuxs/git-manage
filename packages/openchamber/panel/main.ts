@@ -20,7 +20,7 @@ import type { TabsHandle } from "@openchamber/sdk/ui";
 
 import { html } from './html';
 import { host } from './host';
-import { createInitialState, getState, setState, subscribeFields, WORKSPACE_REFRESH_EVENT, NAV_DIFF_FILE_EVENT } from './state';
+import { createInitialState, getState, setState, subscribeFields, subscribeState, WORKSPACE_REFRESH_EVENT, NAV_DIFF_FILE_EVENT } from './state';
 import { getIcon } from './icons';
 import { setLocale, t, getLang } from './i18n';
 import { createServiceClient } from './service';
@@ -45,6 +45,7 @@ import {
 } from './components';
 import type { ProjectMenuOptions, WorktreeInfo } from './components';
 import { showAlertDialog, showConfirmDialog, showCreateBranchDialog, closeAllDialogs, showShortcutsDialog } from './components/dialogs';
+import { showCommandPalette, type CommandPaletteItem } from './components/command-palette';
 import { showSettingsMenu } from './components/settings-menu';
 import { bindResizer } from './components/resizer';
 import { filterCommits, refreshCommits } from './components/commit-list';
@@ -52,6 +53,11 @@ import { fetchCommitPage } from './commits';
 import { beginOperation, isOperationActive, subscribeOperation } from './operation-status';
 import { loadFavorites as loadFavoritesFromStorage, saveFavorites as saveFavoritesToStorage } from './favorites';
 import { applyRefSnapshot } from './stale-recovery';
+import {
+  loadPanelPreferences,
+  savePanelPreferences,
+  type PanelPreferences,
+} from './preferences';
 
 const root = document.querySelector<HTMLElement>("#root")!;
 const service = createServiceClient(host);
@@ -117,6 +123,107 @@ const NARROW_LAYOUT_MAX_WIDTH = 1040;
 let branchDrawerAutoHidden = false;
 /** 用户是否手动切换过分支面板显隐（本次会话内尊重用户选择） */
 let branchPanelUserToggled = false;
+
+/** 跨会话偏好是否已读取并应用（每个页面实例只执行一次） */
+let preferencesHydrated = false;
+/** 偏好读取单例：目录切换/并发加载共用，避免重复读存储 */
+let preferencesHydration: Promise<void> | null = null;
+/** 偏好保存去抖计时器（拖动/连续切换时只在停止后写一次） */
+let preferencesSaveTimer: number | null = null;
+/** 上一次已保存的状态类偏好指纹，避免无效写入 */
+let preferenceStateSignature = '';
+
+/** 当前可持久化的状态设置指纹（仅状态切片，不含尺寸与页签） */
+function persistableStateSignature(): string {
+  const state = getState();
+  return JSON.stringify([
+    state.diffWrapLines,
+    state.diffIgnoreWhitespace,
+    state.diffViewMode,
+    state.sortMode,
+    state.displaySettings,
+  ]);
+}
+
+/** 收集完整偏好快照 */
+function collectPanelPreferences(): PanelPreferences {
+  const state = getState();
+  return {
+    branchWidth,
+    detailWidth,
+    narrowDetailHeight,
+    bottomPanelHeight,
+    activeBottomTab,
+    activeDetailTab,
+    diffWrapLines: state.diffWrapLines,
+    diffIgnoreWhitespace: state.diffIgnoreWhitespace,
+    diffViewMode: state.diffViewMode,
+    sortMode: state.sortMode,
+    displaySettings: { ...state.displaySettings },
+  };
+}
+
+/** 延迟保存偏好：连续拖动/切换只在停止 250ms 后落盘一次 */
+function schedulePersistPreferences(): void {
+  if (!preferencesHydrated || !directory) return;
+  if (preferencesSaveTimer !== null) window.clearTimeout(preferencesSaveTimer);
+  preferencesSaveTimer = window.setTimeout(() => {
+    preferencesSaveTimer = null;
+    if (!preferencesHydrated || !directory) return;
+    const snapshot = collectPanelPreferences();
+    void savePanelPreferences(host, snapshot).catch((error) => {
+      // 偏好不是关键数据：保存失败不打断当前操作，仅记录调试日志
+      console.debug(JSON.stringify({
+        prefix: '[preferences]',
+        event: 'save_failed',
+        error: String(error),
+      }));
+    });
+  }, 250);
+}
+
+/** 立即落盘待保存的偏好（页面隐藏/关闭前调用，避免丢失最后的布局改动） */
+function flushPersistPreferences(): void {
+  if (preferencesSaveTimer !== null) {
+    window.clearTimeout(preferencesSaveTimer);
+    preferencesSaveTimer = null;
+  }
+  if (!preferencesHydrated || !directory) return;
+  void savePanelPreferences(host, collectPanelPreferences()).catch((error) => {
+    console.debug(JSON.stringify({
+      prefix: '[preferences]',
+      event: 'save_failed',
+      error: String(error),
+    }));
+  });
+}
+
+/** 读取并应用一次跨会话偏好（失败由存储层回退默认值） */
+async function hydratePreferences(): Promise<void> {
+  const prefs = await loadPanelPreferences(host);
+  if (preferencesHydrated) return;
+  branchWidth = prefs.branchWidth;
+  detailWidth = prefs.detailWidth;
+  narrowDetailHeight = prefs.narrowDetailHeight;
+  bottomPanelHeight = prefs.bottomPanelHeight;
+  activeBottomTab = prefs.activeBottomTab;
+  activeDetailTab = prefs.activeDetailTab;
+  setState(s => {
+    s.diffWrapLines = prefs.diffWrapLines;
+    s.diffIgnoreWhitespace = prefs.diffIgnoreWhitespace;
+    s.diffViewMode = prefs.diffViewMode;
+    s.sortMode = prefs.sortMode;
+    s.displaySettings = { ...prefs.displaySettings };
+  });
+  preferenceStateSignature = persistableStateSignature();
+  preferencesHydrated = true;
+}
+
+/** 保证偏好只在首屏渲染前读取一次 */
+function ensurePreferencesHydrated(): Promise<void> {
+  if (!preferencesHydration) preferencesHydration = hydratePreferences();
+  return preferencesHydration;
+}
 
 function getDir(): string {
   if (!directory) throw new Error("目录未初始化");
@@ -492,6 +599,10 @@ async function render(): Promise<void> {
           </button>
           <button type="button" class="gm-status-btn gm-status-btn--icon" data-action="status-refresh"
             title="${t('sidebar.refresh')}" aria-label="${t('sidebar.refresh')}">${getIcon('refresh')}</button>
+          <button type="button" class="gm-status-btn gm-status-command-btn" data-action="status-command-palette"
+            title="${t('command.open')}" aria-label="${t('command.open')}">
+            ${getIcon('search')}<span>${t('command.open')}</span>
+          </button>
           <button type="button" class="gm-status-btn gm-status-btn--icon" data-action="status-shortcuts"
             title="${t('shortcuts.title')}" aria-label="${t('shortcuts.title')}">?</button>
         </span>
@@ -515,7 +626,9 @@ async function render(): Promise<void> {
     const statusRefreshed = statusBar.querySelector<HTMLElement>('[data-role="status-refreshed"]')!;
     let statusBusy = false;
     const statusActionButtons = Array.from(
-      statusBar.querySelectorAll<HTMLButtonElement>('.gm-status-btn'),
+      statusBar.querySelectorAll<HTMLButtonElement>(
+        '.gm-status-btn:not([data-action="status-command-palette"]):not([data-action="status-shortcuts"])',
+      ),
     );
     const syncStatusButtons = (): void => {
       const busy = statusBusy || getState().fetching;
@@ -1049,68 +1162,6 @@ async function render(): Promise<void> {
     contentArea.addEventListener('pointerdown', onContentPointerDown);
     disposables.push({ dispose: () => contentArea.removeEventListener('pointerdown', onContentPointerDown) });
 
-    const refreshCurrentView = async (): Promise<void> => {
-      if (getState().view === 'workspace') {
-        await loadBranches();
-        window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
-      } else {
-        await Promise.all([loadBranches(), refreshCommits(service, getDir())]);
-      }
-      setState(s => { s.lastRefreshedAt = Date.now(); });
-    };
-    const onDocumentKeyDown = (event: KeyboardEvent): void => {
-      if (event.defaultPrevented) return;
-      const target = event.target as HTMLElement | null;
-      const typing = Boolean(target && (
-        target.isContentEditable
-        || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)
-      ));
-      if (event.key === 'Escape') {
-        collapseBranchDrawerIfNarrow({ restoreFocus: true });
-        return;
-      }
-      const mod = event.ctrlKey || event.metaKey;
-      if (mod && event.key.toLowerCase() === 'f') {
-        const selector = getState().view === 'workspace'
-          ? '.gm-branch-search-slot .oc-sdk-input'
-          : '.gm-commit-search-slot .oc-sdk-input';
-        const input = document.querySelector<HTMLInputElement>(selector)
-          ?? document.querySelector<HTMLInputElement>('.gm-commit-search-slot .oc-sdk-input');
-        if (input) {
-          event.preventDefault();
-          input.focus();
-          input.select?.();
-        }
-        return;
-      }
-      if (event.key === 'F5' || (mod && event.key.toLowerCase() === 'r')) {
-        event.preventDefault();
-        void refreshCurrentView();
-        return;
-      }
-      if (mod && event.key.toLowerCase() === 'l') {
-        const gotoBtn = document.querySelector<HTMLButtonElement>('[data-action="btn-goto"]');
-        if (gotoBtn) {
-          event.preventDefault();
-          gotoBtn.click();
-        }
-        return;
-      }
-      if (event.altKey && !mod && !typing && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
-        event.preventDefault();
-        window.dispatchEvent(new CustomEvent(NAV_DIFF_FILE_EVENT, {
-          detail: { delta: event.key === 'ArrowDown' ? 1 : -1 },
-        }));
-        return;
-      }
-      if (!typing && !mod && !event.altKey && event.key === '?') {
-        event.preventDefault();
-        showShortcutsDialog();
-      }
-    };
-    document.addEventListener('keydown', onDocumentKeyDown);
-    disposables.push({ dispose: () => document.removeEventListener('keydown', onDocumentKeyDown) });
-
     // C 区域: 右侧详情面板 (自适应宽度，可拖动左侧分隔条调整)
     const detailResizer = html`
       <div class="gm-detail-resizer" role="separator" aria-orientation="vertical" tabindex="0"
@@ -1263,10 +1314,12 @@ async function render(): Promise<void> {
           onDrag: (delta) => {
             narrowDetailHeight = clampNarrowDetailHeight(resizeStartNarrowHeight - delta);
             applyNarrowSplit();
+            schedulePersistPreferences();
           },
           onReset: () => {
             narrowDetailHeight = null;
             applyNarrowSplit();
+            schedulePersistPreferences();
           },
         });
       } else {
@@ -1285,10 +1338,12 @@ async function render(): Promise<void> {
           onDrag: (delta) => {
             detailWidth = clampDetailWidth(resizeStartWidth - delta);
             applyDetailWidth();
+            schedulePersistPreferences();
           },
           onReset: () => {
             detailWidth = null;
             applyDetailWidth();
+            schedulePersistPreferences();
           },
         });
       }
@@ -1334,10 +1389,12 @@ async function render(): Promise<void> {
           detailWidth = clampDetailWidth(detailWidth);
           applyDetailWidth();
         }
+        schedulePersistPreferences();
       },
       onReset: () => {
         branchWidth = null;
         applyBranchWidth();
+        schedulePersistPreferences();
       },
     }));
 
@@ -1446,6 +1503,7 @@ async function render(): Promise<void> {
 
     /** 切换右侧页签（本次会话内记忆） */
     const setDetailTab = (tab: 'changes' | 'details'): void => {
+      if (activeDetailTab !== tab) schedulePersistPreferences();
       activeDetailTab = tab;
       fileDiffPanel.hidden = tab !== 'changes';
       commitDetailPanel.hidden = tab !== 'details';
@@ -1560,10 +1618,12 @@ async function render(): Promise<void> {
       onDrag: (delta) => {
         bottomPanelHeight = clampBottomHeight(bottomResizeStart - delta);
         applyBottomHeight();
+        schedulePersistPreferences();
       },
       onReset: () => {
         bottomPanelHeight = null;
         applyBottomHeight();
+        schedulePersistPreferences();
       },
     }));
 
@@ -1582,6 +1642,7 @@ async function render(): Promise<void> {
     const switchTab = (tab: 'git' | 'console'): void => {
       activeTab = tab;
       // 写回模块级，重建后仍停留在同一页签
+      if (activeBottomTab !== activeTab) schedulePersistPreferences();
       activeBottomTab = activeTab;
       bottomHandle?.dispose();
       bottomHandle = null;
@@ -1623,6 +1684,232 @@ async function render(): Promise<void> {
     if (activeBottomTab !== 'git') {
       switchTab(activeBottomTab);
     }
+
+    /** 聚焦当前可见视图的搜索：历史视图聚焦提交搜索，工作区聚焦文件筛选（小列表按需显示筛选行） */
+    const focusCurrentSearch = (): void => {
+      if (getState().view === 'workspace') {
+        workspaceComp.focusFilter();
+        return;
+      }
+      const input = document.querySelector<HTMLInputElement>('.gm-commit-search-slot .oc-sdk-input');
+      if (input) {
+        input.focus();
+        input.select?.();
+      }
+    };
+
+    /** 当前视图刷新：与 F5 及状态栏刷新共用 */
+    const refreshCurrentView = async (): Promise<void> => {
+      if (getState().view === 'workspace') {
+        await loadBranches();
+        window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
+      } else {
+        await Promise.all([loadBranches(), refreshCommits(service, getDir())]);
+      }
+      setState(s => { s.lastRefreshedAt = Date.now(); });
+    };
+
+    /** 按当前状态生成命令面板条目（每次打开时重建，禁用原因实时） */
+    const buildPaletteCommands = (): CommandPaletteItem[] => {
+      const state = getState();
+      const current = state.branches.find(b => b.isCurrent) ?? null;
+      const hasRemote = state.branches.some(b => b.isRemote);
+      const hasLocalBranch = state.branches.some(b => !b.isRemote);
+      const operationBusy = Boolean(statusBusy || state.fetching || isOperationActive());
+      const busyReason = operationBusy ? t('op.inProgressBusy') : null;
+      const clickStatusAction = (action: string): void => {
+        statusBar.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)?.click();
+      };
+      return [
+        {
+          id: 'view-workspace',
+          category: 'navigate',
+          label: t('workspace.localChanges'),
+          keywords: ['local changes', 'workspace', 'diff', '本地更改', '工作区'],
+          run: () => {
+            setView('workspace');
+            collapseBranchDrawerIfNarrow();
+          },
+        },
+        {
+          id: 'view-history',
+          category: 'navigate',
+          label: t('workspace.allCommits'),
+          keywords: ['all commits', 'history', 'log', '所有提交', '历史'],
+          run: () => {
+            setView('history');
+            collapseBranchDrawerIfNarrow();
+          },
+        },
+        {
+          id: 'focus-search',
+          category: 'navigate',
+          label: t('shortcuts.search'),
+          keywords: ['focus', 'filter', 'find', 'search', '搜索', '筛选'],
+          shortcut: 'Ctrl/Cmd + F',
+          run: focusCurrentSearch,
+        },
+        {
+          id: 'goto',
+          category: 'navigate',
+          label: t('shortcuts.goto'),
+          keywords: ['jump', 'go to', 'reference', 'commit', 'branch', '跳转'],
+          shortcut: 'Ctrl/Cmd + L',
+          run: () => {
+            document.querySelector<HTMLButtonElement>('[data-action="btn-goto"]')?.click();
+          },
+        },
+        {
+          id: 'refresh',
+          category: 'repository',
+          label: t('sidebar.refresh'),
+          keywords: ['reload', 'refresh', '刷新'],
+          shortcut: 'F5 / Ctrl/Cmd + R',
+          run: refreshCurrentView,
+        },
+        {
+          id: 'fetch',
+          category: 'repository',
+          label: t('sidebar.fetch'),
+          keywords: ['remote', 'sync', 'fetch', '获取', '远程'],
+          disabledReason: state.fetching
+            ? t('sidebar.fetchInProgress')
+            : hasRemote ? null : t('sidebar.updateUnavailable'),
+          run: runSidebarFetch,
+        },
+        {
+          id: 'pull',
+          category: 'repository',
+          label: t('branch.pull'),
+          keywords: ['sync', 'merge', 'pull', '拉取'],
+          disabledReason: busyReason,
+          run: () => { clickStatusAction('status-pull'); },
+        },
+        {
+          id: 'push',
+          category: 'repository',
+          label: t('branch.push'),
+          keywords: ['publish', 'push', '推送'],
+          disabledReason: busyReason,
+          run: () => { clickStatusAction('status-push'); },
+        },
+        {
+          id: 'new-branch',
+          category: 'repository',
+          label: t('sidebar.newBranch'),
+          keywords: ['create', 'new', 'branch', '新建分支'],
+          disabledReason: hasLocalBranch ? null : t('sidebar.newBranchUnavailable'),
+          run: () => {
+            document.querySelector<HTMLButtonElement>('[data-sidebar="newBranch"]')?.click();
+          },
+        },
+        {
+          id: 'copy-branch',
+          category: 'repository',
+          label: t('command.copyBranch'),
+          keywords: ['copy', 'branch name', 'clipboard', '复制', '分支名'],
+          disabledReason: current ? null : t('branch.selectBranch'),
+          run: async () => {
+            if (!current) return;
+            try {
+              await host.writeClipboard(current.name);
+              void host.toast({ kind: 'success', message: t('commit.copied') }).catch(() => {});
+            } catch {
+              void host.toast({ kind: 'error', message: t('commit.copyFailed') }).catch(() => {});
+            }
+          },
+        },
+        {
+          id: 'toggle-branches',
+          category: 'view',
+          label: state.branchPanelHidden ? t('sidebar.showBranches') : t('sidebar.hideBranches'),
+          keywords: ['branch panel', 'sidebar', 'toggle', '分支面板', '侧栏'],
+          run: toggleBranchDrawer,
+        },
+        {
+          id: 'toggle-console',
+          category: 'view',
+          label: t('command.toggleConsole'),
+          keywords: ['console', 'output', 'log', '控制台', '输出'],
+          run: () => { switchTab(activeBottomTab === 'console' ? 'git' : 'console'); },
+        },
+        {
+          id: 'shortcuts',
+          category: 'help',
+          label: t('shortcuts.title'),
+          keywords: ['keyboard', 'help', 'shortcuts', '快捷键', '帮助'],
+          shortcut: '?',
+          run: showShortcutsDialog,
+        },
+      ];
+    };
+
+    /** 打开命令面板：不叠在其他对话框/大窗口上，已有命令面板时复用焦点 */
+    const openCommandPalette = (): void => {
+      // 提交对话框等覆盖层常驻 DOM 并以 hidden 收起，必须只把可见覆盖层视为阻塞
+      const blockingOverlay = Array.from(document.querySelectorAll<HTMLElement>(
+        '.gm-dialog-overlay, .gm-filediff-overlay, .gm-compare-overlay, .gm-textview-overlay',
+      )).find((element) => (
+        !element.classList.contains('gm-command-overlay')
+        && !element.hidden
+        && element.getAttribute('aria-hidden') !== 'true'
+      ));
+      if (blockingOverlay) return;
+      showCommandPalette({ items: buildPaletteCommands() });
+    };
+
+    statusBar.querySelector('[data-action="status-command-palette"]')?.addEventListener('click', openCommandPalette);
+
+    /** 面板级快捷键 */
+    const onDocumentKeyDown = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented) return;
+      const target = event.target as HTMLElement | null;
+      const typing = Boolean(target && (
+        target.isContentEditable
+        || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)
+      ));
+      if (event.key === 'Escape') {
+        collapseBranchDrawerIfNarrow({ restoreFocus: true });
+        return;
+      }
+      const mod = event.ctrlKey || event.metaKey;
+      if (mod && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        openCommandPalette();
+        return;
+      }
+      if (mod && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        focusCurrentSearch();
+        return;
+      }
+      if (event.key === 'F5' || (mod && event.key.toLowerCase() === 'r')) {
+        event.preventDefault();
+        void refreshCurrentView();
+        return;
+      }
+      if (mod && event.key.toLowerCase() === 'l') {
+        const gotoBtn = document.querySelector<HTMLButtonElement>('[data-action="btn-goto"]');
+        if (gotoBtn) {
+          event.preventDefault();
+          gotoBtn.click();
+        }
+        return;
+      }
+      if (event.altKey && !mod && !typing && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+        event.preventDefault();
+        window.dispatchEvent(new CustomEvent(NAV_DIFF_FILE_EVENT, {
+          detail: { delta: event.key === 'ArrowDown' ? 1 : -1 },
+        }));
+        return;
+      }
+      if (!typing && !mod && !event.altKey && event.key === '?') {
+        event.preventDefault();
+        showShortcutsDialog();
+      }
+    };
+    document.addEventListener('keydown', onDocumentKeyDown);
+    disposables.push({ dispose: () => document.removeEventListener('keydown', onDocumentKeyDown) });
   } finally {
     rendering = false;
   }
@@ -2156,6 +2443,15 @@ async function init(): Promise<void> {
       }
     });
   }
+  // 状态类显示偏好变化后自动落盘（布局尺寸/页签在交互处单独安排保存）
+  subscribeState(() => {
+    if (!preferencesHydrated || !directory) return;
+    const signature = persistableStateSignature();
+    if (signature === preferenceStateSignature) return;
+    preferenceStateSignature = signature;
+    schedulePersistPreferences();
+  });
+  window.addEventListener('pagehide', flushPersistPreferences);
   // 先画加载提示：宿主 ready 与首个 git 往返期间用户能看到明确进度
   renderBootScreen();
   // 首屏隐藏，等首个 ready 注入主题后再显示；兜底计时器防宿主静默
@@ -2232,6 +2528,8 @@ async function loadData(options: { reset?: boolean } = {}): Promise<void> {
     console.debug(JSON.stringify({ prefix: '[main]', event: 'load_data_start', directory, mode }));
 
     if (reset) {
+      // 首屏渲染前恢复跨会话布局与显示偏好；存储失败时使用默认值
+      await ensurePreferencesHydrated();
       // 切换项目后旧仓库在途的提交/详情请求全部失效
       commitListSeq += 1;
       commitDetailSeq += 1;
