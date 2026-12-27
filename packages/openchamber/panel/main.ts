@@ -46,6 +46,7 @@ import {
 import type { ProjectMenuOptions, WorktreeInfo } from './components';
 import { showAlertDialog, showConfirmDialog, showCreateBranchDialog, closeAllDialogs, showShortcutsDialog, showStashDialog } from './components/dialogs';
 import { STASHES_REFRESH_EVENT } from './components/stash-group';
+import { initGlobalTooltips } from './components/tooltip';
 import { showCommandPalette, type CommandPaletteItem } from './components/command-palette';
 import { showSettingsMenu } from './components/settings-menu';
 import { bindResizer } from './components/resizer';
@@ -772,6 +773,8 @@ async function render(): Promise<void> {
     disposables.push({
       dispose: () => window.removeEventListener('gm:clear-diffs-source', onClearDiffsSource),
     });
+    // 共享 tooltip 原语：接管 [title] / [data-tooltip]，提供 hover 延迟与键盘聚焦提示
+    disposables.push({ dispose: initGlobalTooltips() });
     syncStatusBar();
 
     // 左侧图标工具栏 (IntelliJ 风格)：先占位保证三栏顺序，handlers 待依赖面板就绪后接线
@@ -1013,7 +1016,7 @@ async function render(): Promise<void> {
     `;
     contentArea.appendChild(workspacePanel);
 
-    // 左侧图标工具栏：12 个图标全部接线（依赖分支面板、提交列表、分支面板组件）
+    // 左侧图标工具栏：10 个图标全部接线（刷新 / 获取远程已收口到状态栏，避免重复入口）
     const sidebarComp = createSidebar(sidebarHost, {
       onToggleBranchPanel: () => {
         toggleBranchDrawer();
@@ -1043,7 +1046,6 @@ async function render(): Promise<void> {
           console.error(JSON.stringify({ prefix: '[sidebar]', event: 'new_branch_error', error: String(e) }));
         }
       },
-      onRefresh: () => { void runSidebarUpdate(); },
       onDeleteBranch: () => {
         // 对齐 IDEA DeleteBranchAction：多选时批量删除所有选中分支，未多选时只删单选分支。
         // IDEA 在多选包含当前分支时整体置灰，这里改为明确提示并中止，避免删掉一半才失败
@@ -1173,7 +1175,6 @@ async function render(): Promise<void> {
         })();
       },
       onToggleMyBranches: () => { void toggleMyBranches(); },
-      onFetch: () => { void runSidebarFetch(); },
       onFavorite: () => { void runSidebarFavorite(); },
       onLocateBranch: () => { void runSidebarLocateBranch(); },
       onSettings: (e) => { showSettingsMenu(e); },
@@ -2091,12 +2092,6 @@ async function runSidebarFavorite(): Promise<void> {
     setState(s => { s.favorites = previous; });
     showOperationError(e, 'branch.favoriteSaveFailed', '[sidebar]', 'save_favorites_error');
   }
-}
-
-/** 侧边栏刷新：重新读取分支/提交/工作区状态（不执行远程 fetch，避免与「获取」按钮语义重复） */
-async function runSidebarUpdate(): Promise<void> {
-  await loadData();
-  window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
 }
 
 /** 侧边栏 Fetch：只获取远程引用并刷新分支列表，不重载提交历史 */
