@@ -83,6 +83,8 @@ npx vitest run packages/openchamber/service
 
 ## 6. 验证结果
 
+> 下列测试数量是各轮验证时的历史快照，不代表当前用例数；当前以 `corepack pnpm run verify` / CI 结果为准。
+
 | 套件 | 结果 |
 |------|------|
 | `packages/core` 单测 | 90 通过 / 1 失败（`getRepositoryRoot` 的 Windows 盘符大小写，既有问题） |

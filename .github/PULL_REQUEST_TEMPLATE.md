@@ -10,9 +10,13 @@
 
 <!-- 如何验证改动有效：新增或更新的测试、手动验证步骤 -->
 
+- [ ] `pnpm lint` 通过
+- [ ] `pnpm run check:consistency` 通过
+- [ ] `pnpm build` 通过（或改动 core 时先 `pnpm run build:core`）
 - [ ] `pnpm typecheck` 通过
-- [ ] `pnpm exec vitest run --dir packages` 全量通过
-- [ ] `pnpm build` 通过
+- [ ] `pnpm run test:unit` 通过
+- [ ] 涉及 VS Code / 本地服务时补跑 `pnpm run test:vscode` / `pnpm run test:blackbox` / `pnpm run check:extension`
+- [ ] 视觉/交互/文档变更已同步对应规则与测试
 
 ## 关联
 

@@ -23,14 +23,17 @@ pnpm install
 | 命令 | 说明 |
 | --- | --- |
 | `pnpm test` | 以 watch 模式运行 vitest，开发时边改边测 |
-| `pnpm exec vitest run` | 一次性运行 core + openchamber 单测，提交前自检用 |
-| `pnpm --filter git-manager-vscode run test` | 运行 VS Code 扩展单测与端到端流程测试 |
+| `pnpm run test:unit` | 一次性运行 core + openchamber 单测，提交前自检用 |
+| `pnpm run test:vscode` | 运行 VS Code 扩展单测与端到端流程测试 |
 | `pnpm run test:blackbox` | 启动真实 service 进程，通过 HTTP 验证协议与副作用 |
+| `pnpm run check:consistency` | 校验文档命令/相对链接与产品/官网版本一致性 |
+| `pnpm run check:extension` | 用 `openchamber-guest-check` 自检已构建的扩展包 |
 | `pnpm typecheck` | 对 core、openchamber、vscode 做全量 TypeScript 类型检查 |
 | `pnpm build` | 构建全部包（core、openchamber、vscode） |
 | `pnpm lint` | 运行 ESLint 9 扁平配置检查 |
+| `pnpm run verify` | 本地完整门禁：一致性、lint、build、typecheck、单测、VS Code 单测、黑盒与扩展自检（不含桌面集成测试） |
 
-> 类型检查与 VS Code 测试依赖 `packages/core/dist`，改动 core 后先执行 `pnpm --filter @git-manage/core run build`；首次拉取也请先 `pnpm build`。
+> 类型检查、单测与 VS Code 测试依赖 `packages/core/dist`，改动 core 或首次拉取后先执行 `pnpm run build:core`（或 `pnpm build`）。本机未全局安装 pnpm 时把上述命令的 `pnpm` 换成 `corepack pnpm`。
 
 ## 提交规范
 
@@ -48,17 +51,20 @@ pnpm install
 - `fix: 修复删除分支不可用问题`
 - `docs: 新增规格覆盖盘点文档`
 
-提交时有两个钩子会自动执行：
+提交与推送时有钩子自动执行（均使用 `corepack pnpm`，不依赖全局 pnpm）：
 
-- **pre-commit**：运行全部包的全量类型检查，不通过则提交被拦截
+- **pre-commit**：ESLint、文档/版本一致性、core 构建、全仓类型检查与前端规范守卫用例（`manifest` / `theme-css` / `i18n`），不通过则提交被拦截
 - **commit-msg**：使用 commitlint 校验提交信息格式，不符合 Conventional Commits 会被拦截
+- **pre-push**：core 构建 + core/openchamber 全量单测
+
+紧急情况下可用 `HUSKY=0 git ...` 跳过钩子，但事后必须补跑 `pnpm run verify`。
 
 ## 分支与 PR
 
 - 开发走 `dev` 或 `feature/*`（可从 `dev` 拉出特性分支），经 PR 合入 `main`
 - 单个 PR 只解决一个问题，改动聚焦、便于评审
 - PR 描述请说清楚动机（解决什么问题）与做法（如何解决的）
-- CI 必须全绿：构建、类型检查、全量单元测试全部通过才能合并
+- CI 必须全绿：lint、一致性检查、构建、类型检查、core/openchamber 单测、VS Code 单测、黑盒测试、扩展自检与真实 VS Code 集成测试均需通过（依赖漏洞审计仅告警）
 - 行为变更（新功能或修复）需要附带测试，或同步更新已有测试
 
 ## 报告问题

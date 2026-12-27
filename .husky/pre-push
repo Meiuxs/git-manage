@@ -1,0 +1,3 @@
+# 推送前跑 core + openchamber 全量单测（VS Code 单测、黑盒与集成测试仍由 CI / verify 覆盖）
+corepack pnpm build:core
+corepack pnpm run test:unit

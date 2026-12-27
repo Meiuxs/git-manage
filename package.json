@@ -6,15 +6,20 @@
   "license": "Apache-2.0",
   "scripts": {
     "dev": "corepack pnpm --filter git-manager dev",
+    "build:core": "corepack pnpm --filter @git-manage/core run build",
     "build": "corepack pnpm --filter @git-manage/core run build && corepack pnpm --filter git-manager run build && corepack pnpm --filter git-manager-vscode run build",
     "prepare": "husky",
     "test": "vitest",
+    "test:unit": "vitest run",
     "mutation": "stryker run",
     "lint": "eslint .",
+    "check:consistency": "node scripts/check-consistency.mjs",
+    "check:extension": "corepack pnpm --filter git-manager exec openchamber-guest-check",
     "typecheck": "corepack pnpm -r typecheck",
+    "verify": "corepack pnpm run check:consistency && corepack pnpm lint && corepack pnpm build && corepack pnpm typecheck && corepack pnpm run test:unit && corepack pnpm run test:vscode && corepack pnpm run test:blackbox && corepack pnpm run check:extension",
     "test:blackbox": "corepack pnpm --filter git-manager run test:blackbox",
     "test:vscode": "corepack pnpm --filter git-manager-vscode run test",
-    "test:all": "vitest run && corepack pnpm --filter git-manager-vscode run test"
+    "test:all": "corepack pnpm run test:unit && corepack pnpm run test:vscode"
   },
   "devDependencies": {
     "@commitlint/cli": "^21.2.4",

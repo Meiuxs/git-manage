@@ -21,7 +21,7 @@
 | --- | --- | --- | --- |
 | 分组与层级 | Local / Remote / Tags | Worktrees / 本地 / 远程（远程名 → 文件夹 → 分支）/ 标签 | 标签支持浏览、按标签过滤、检出、复制、删除与从提交创建 |
 | 当前分支 | ✓ 标记 | `✓` + 加粗 + 底色，仅在本地分组显示 | 首次加载自动展开并滚入视野 |
-| 收藏 | 工具栏/右键 | 星标在名称右侧，右键或工具栏切换 | 持久化到仓库 `.git/git-manager-favorites.json` |
+| 收藏 | 工具栏/右键 | 星标在名称右侧，右键或工具栏切换 | 持久化到宿主扩展存储（旧版 `.git/git-manager-favorites.json` 读取时一次性迁移） |
 | 我的分支过滤 | 工具栏 | 工具栏开关，按作者过滤 | — |
 | 单击分支 | 按模式过滤或导航 | 选中并加载该分支提交，回到历史视图；Ctrl/Cmd 多选用于比较 | 支持键盘操作与 `aria-expanded` |
 | 智能签出 | 有改动时提示 | 工作区有改动被拦截时可选携带改动切换；同文件改动冲突时保留标记与 stash | 兼容 Git 2.20+ |
@@ -42,7 +42,7 @@
 | 提交图 | 多色轨道 | 点轨图线 + 当前/选中强调 | 列表行 36px，支持键盘导航与多选 |
 | Cherry-pick | 工具栏/右键 | 右键 + 批量 cherry-pick | — |
 | 提交编辑 | Reword、Undo、Drop、Fixup/Squash、Interactive Rebase | Reword、Uncommit、Drop、Reset、Revert、Push up to Here | 无 Fixup/Squash 与交互式变基 |
-| 从提交建分支 | 有 | 有入口（起点行为待完善） | 见 `spec-coverage.md` 缺口 |
+| 从提交建分支 | 有 | 有入口（以所选提交为起点） | 启动点通过服务路由传入 |
 | 标签 / Checkout Revision | 有 | 部分支持 | 标签可创建、过滤、检出；任意历史提交 Checkout Revision 未提供 |
 
 ## 4. 本地更改（工作区）
@@ -69,13 +69,13 @@
 
 ## 6. 底部与控制台
 
-- 底部面板为 Git / 控制台两页签；控制台显示 Git 命令记录、支持选择、清空与失败重试。
+- 底部面板为 Git（收起入口）/ 控制台页签；控制台显示 Git 命令记录、支持搜索与仅失败筛选、选择、清空与失败重试。
 - 面板高度可拖动（120px–60vh），双击/Home 复位，方向键微调。
 - 底部不展示 IntelliJ 式状态计数（新增/修改数、仓库名与路径）；相关信息由提交表单汇总条与项目切换条承载。
 
 ## 7. 快捷键、命令面板与无障碍
 
-- 已实现面板级快捷键：`Ctrl/Cmd+K` 命令面板、`Ctrl/Cmd+F` 当前视图搜索、`F5`/`Ctrl/Cmd+R` 刷新、`Ctrl/Cmd+L` 跳转提交/分支、`Alt+↑/↓` 差异文件跳转、`?` 快捷键帮助、`Esc` 关闭顶层浮层。
+- 已实现面板级快捷键：`Ctrl/Cmd+K` 命令面板、`Ctrl/Cmd+F` 当前视图搜索、`F5`/`Ctrl/Cmd+R` 刷新、`Ctrl/Cmd+L` 跳转提交/分支、`Alt+↑/↓` 差异文件跳转、`F7`/`Shift+F7` 差异更改跳转、`?` 快捷键帮助、`Esc` 关闭顶层浮层。
 - 已实现列表/控件键盘：分支树与文件树方向键及 Home/End、Space/Enter 激活、`Shift+F10`/ContextMenu、提交多选、输入框 Enter/Ctrl+Enter、对话框 Tab 焦点陷阱与关闭归还、拖动条方向键微调。
 - 未实现：IDEA 专属导航键（Alt+9、F4、Ctrl+D 等）与用户自定义快捷键；这是为避免覆盖 OpenChamber 宿主快捷键而做的取舍。
 - 已实现无障碍：`:focus-visible` 焦点环、aria 状态、`prefers-reduced-motion`、12 语言 i18n；命令面板具备 Dialog/Combobox/Listbox 语义与禁用原因播报。

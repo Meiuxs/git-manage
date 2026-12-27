@@ -1,7 +1,7 @@
 # 工作区（本地更改）工作台设计
 
 - 日期：2026-12-14
-- 状态：待评审
+- 状态：已实现（2026-12-14 历史设计稿；当前实现与规范以 `docs/ux-design-rules.md`、`docs/spec-coverage.md` 与源码为准）
 - 影响包：`packages/core`、`packages/openchamber`
 - 相关文档：`docs/git-module-feature.md`（功能表）、`docs/git-version-compat.md`
 

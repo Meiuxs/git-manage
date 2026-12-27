@@ -35,12 +35,18 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       # 规范检查不依赖构建产物，放在最前面以便最早暴露问题
+      - name: 文档与版本一致性检查
+        run: pnpm run check:consistency
+
       - name: 代码规范检查
         run: pnpm lint
 
       # 构建必须先于类型检查：openchamber service 引用 core 的构建产物 dist，类型解析依赖它
       - name: 构建
         run: pnpm build
+
+      - name: OpenChamber 扩展接入自检
+        run: pnpm run check:extension
 
       - name: 类型检查（core + openchamber 全量）
         run: pnpm typecheck

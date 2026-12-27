@@ -37,6 +37,14 @@ pnpm monorepo（`pnpm-workspace.yaml` → `packages/*`）：
 - `website/`：GitHub Pages 静态站点（中英双语，无构建步骤，直接上传）。
 - `docs/`：设计说明与兼容性文档；界面视觉/交互以 `docs/ux-design-rules.md` 为唯一规范来源，多语言约定见 `packages/openchamber/I18N.md`。
 
+### 文档权威顺序
+
+- **现行界面规则**：`docs/ux-design-rules.md`（唯一规范来源；旧 IDEA 对照与审计报告仅作背景，冲突时以此为准）。
+- **当前实现覆盖与缺口**：`docs/spec-coverage.md`；**功能概览**：`docs/git-module-feature.md`、`docs/git-ide-comparison.md`。
+- **专题约定**：`docs/git-version-compat.md`（最低 Git 2.20.0）、`packages/openchamber/I18N.md`（多语言）。
+- **历史文档（不代表当前实现）**：`docs/git-ide-feature-spec.md`、`docs/git-ux-detail.md`、`docs/ux-audit-2026-12-27.md`、`docs/superpowers/**`。
+- 改动交互/视觉规则同步 `docs/ux-design-rules.md`；新增/移除功能同步 `docs/spec-coverage.md` 与 `CHANGELOG.md`；文档命令、相对链接与版本号由 `corepack pnpm run check:consistency` 守卫。
+
 ## 代码检索（CodeGraph MCP）
 
 仓库根目录已带 `.codegraph/`（只提交 `.gitignore`，索引数据库/进程文件都在本机，不提交），理解或定位代码时优先用 CodeGraph，不要一上来就 `grep`/`find`/逐个读文件。
@@ -54,25 +62,29 @@ pnpm monorepo（`pnpm-workspace.yaml` → `packages/*`）：
 
 ```bash
 corepack pnpm install --frozen-lockfile
-corepack pnpm build                 # 必须先构建：其它包与 vscode 测试读 core 的 dist
+corepack pnpm build:core            # 只构建 core 的 dist（类型检查与测试依赖它）
+corepack pnpm build                 # 构建全部包（core → openchamber → vscode）
 corepack pnpm lint                  # ESLint 9 扁平配置
-corepack pnpm -r typecheck
-corepack pnpm exec vitest run       # core + openchamber 单测（排除 vscode 包）
-corepack pnpm --filter git-manager-vscode run test
+corepack pnpm run check:consistency # 文档命令/链接与产品/官网版本一致性
+corepack pnpm typecheck             # 全仓类型检查（依赖 core dist）
+corepack pnpm run test:unit         # core + openchamber 单测（排除 vscode 包）
+corepack pnpm run test:vscode
 corepack pnpm run test:blackbox     # 真实 service 进程 + HTTP
+corepack pnpm run check:extension   # openchamber-guest-check 接入自检（需先构建）
+corepack pnpm run verify            # 本地完整门禁，对应 CI verify（不含桌面集成测试）
 ```
 
-- 跑 `packages/vscode` 的测试前先 `corepack pnpm --filter @git-manage/core run build`，
-  否则测试解析到的是旧的 `dist`，会出现「找不到导出」之类的假失败。
-- 集成测试要真实 VS Code 与桌面环境；Linux 下用 `xvfb-run -a`。
-- 根脚本里的 `pnpm -r ...` 依赖 pnpm 在 PATH；CI 由 `pnpm/action-setup` 提供，本地缺 pnpm 时改用 `corepack pnpm -r ...`。
+- 首次拉取或改动 `packages/core` 后先 `corepack pnpm build:core`，否则类型检查、单测与 VS Code 测试可能读到缺失或过期的 `dist`，出现「找不到导出」类假失败。
+- 根 `build` / `typecheck` / `verify` 脚本内部都使用 `corepack pnpm`，本机 `pnpm` 不在 PATH 也能运行。
+- 集成测试要真实 VS Code 与桌面环境；Linux 下用 `xvfb-run -a`，未在 `verify` 内。
+- CI 的 `audit` job 仅告警不阻断；覆盖率与变异测试按需本地执行。
 
 ## 每次修改后的本地预览（必做）
 
-改动完成后（含仅改样式/文案）必须产出离线包并替换本机已安装的 OpenChamber 扩展，让宿主直接看到效果：
+改动完成后（含仅改样式/文案）必须重新构建并替换本机已安装的 OpenChamber 扩展，让宿主直接看到效果：
 
-1. 构建：`corepack pnpm --filter @git-manage/core run build`，再 `corepack pnpm --filter git-manager run build`（`corepack pnpm build` 内部调用 `pnpm`，本机 pnpm 不在 PATH 时会失败；改到 `packages/core` 时必须先重建 core 的 `dist/`）。
-2. 打离线包：`corepack pnpm --filter git-manager run pack`，产物为 `packages/openchamber/release/git-manager-<version>.zip`（`pack.mjs` 仅允许在 `main` 分支执行）。
+1. 构建：`corepack pnpm build:core`，再 `corepack pnpm --filter git-manager run build`（或直接 `corepack pnpm build` 一次构建三包；改到 `packages/core` 时必须重建 core 的 `dist/`）。
+2. 本地日常预览不需要打 zip，直接执行第 3 步替换扩展目录即可；`pack` 仅用于发版前校验，`pack.mjs` 在非 `main` 分支会拒绝执行（需要校验 manifest/入口时用 `corepack pnpm run check:extension`）。
 3. 替换本机扩展目录（本机 OpenChamber 已安装的扩展为 `%USERPROFILE%\.config\openchamber\extensions\git-manager`）：先删除旧 `dist/`，再覆盖 `package.json` 与 `dist/`：
 
    ```powershell
@@ -88,16 +100,19 @@ corepack pnpm run test:blackbox     # 真实 service 进程 + HTTP
 
 - 遵循 Conventional Commits（`commitlint` + `@commitlint/config-conventional`）：
   `feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert`，标题不超过 100 字符。
-- husky 钩子：`pre-commit` 跑全仓 `pnpm typecheck`，`commit-msg` 跑 commitlint。
-- 提交前至少确认：`pnpm lint`、`pnpm -r typecheck`、受影响包的测试通过。
+- husky 钩子（统一用 `corepack pnpm`，本机 `pnpm` 不在 PATH 也能工作）：
+  - `pre-commit`：ESLint、`check:consistency`、`build:core`、全仓 `typecheck`、规范守卫用例（`manifest` / `theme-css` / `i18n`）。
+  - `commit-msg`：commitlint。
+  - `pre-push`：`build:core` + core/openchamber 全量单测。
+- 提交前至少确认：`corepack pnpm run verify`（或至少 lint、typecheck、受影响包测试、`check:consistency`）。紧急跳过钩子用 `HUSKY=0 git ...`，事后补跑 `verify`。
 - 一个提交只做一件事；工作流、源码、测试修复尽量分开。
 
 ## 分支与发布
 
 - 开发走 `dev` 或 `feature/*`，经 PR 合入 `main`；`main` 有分支保护，required check 为 CI 的 `verify`。
 - 版本号：`packages/openchamber/package.json` 是产品版本（决定 zip 名与 tag 校验）；`packages/vscode/package.json` 独立版本（决定 vsix 版本）。
-- 发版流程：改版本 → 合入 `main` → `git tag vX.Y.Z` → `git push origin vX.Y.Z`。
-  - Release 门禁：tag 必须能从 `main` 到达；tag 版本必须等于 `packages/openchamber/package.json` 版本。
+- 发版流程：改版本 → 同步 README 徽章 / 官网版本号与下载链接 / `CHANGELOG.md` 版本段落 → `corepack pnpm run check:consistency` → 合入 `main` → `git tag vX.Y.Z` → `git push origin vX.Y.Z`。
+  - Release 门禁：tag 必须能从 `main` 到达；tag 版本必须等于 `packages/openchamber/package.json` 版本；`CHANGELOG.md` 必须有 `## [X.Y.Z]` 段落。
   - 产物：`git-manager-X.Y.Z.zip`、`git-manager-vscode-A.B.C.vsix`，并同步到 `release` 分支供「从 Git URL 安装」。
   - 发布串行排队，不会并发强推 `release` 分支。
 - `website/**` 有变更时自动部署 GitHub Pages（仅 `main`）。
@@ -130,7 +145,7 @@ corepack pnpm run test:blackbox     # 真实 service 进程 + HTTP
 
 | 工作流 | 触发 | 关键门禁 |
 | --- | --- | --- |
-| `ci.yml` | push `dev`/`main`、PR、手动 | lint → build → typecheck → 单测 → 黑盒 → xvfb 集成测试 |
+| `ci.yml` | push `dev`/`main`、PR、手动 | lint → consistency → build → typecheck → 单测 → vscode 单测 → 黑盒 → guest-check → xvfb 集成测试 |
 | `release.yml` | tag `v*`、手动 | 来源必须是 main；tag 与包版本一致；产物上传并同步 `release` |
 | `package.yml` | push `pkg-*` tag | fork 预览包：build + zip/vsix，挂到同名 prerelease；不校验 main、不写 `release` 分支 |
 | `pages.yml` | `main` 上 `website/**` 变更、手动 | 部署 `website/` 到 GitHub Pages |

@@ -1,2 +1,6 @@
-# 提交前跑两包全量类型检查，约 5-8 秒
-pnpm typecheck
+# 提交前快速门禁：ESLint、文档/版本一致性、core 构建（类型与测试依赖 dist）、全仓类型检查与规范守卫用例
+corepack pnpm lint
+corepack pnpm run check:consistency
+corepack pnpm build:core
+corepack pnpm typecheck
+corepack pnpm exec vitest run packages/openchamber/panel/__tests__/manifest.test.ts packages/openchamber/panel/__tests__/theme-css.test.ts packages/openchamber/panel/__tests__/i18n.test.ts
