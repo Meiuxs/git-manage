@@ -97,4 +97,48 @@ describe('panel preferences', () => {
     await savePanelPreferences({ storage: { set } } as never, prefs);
     expect(set).toHaveBeenCalledWith(PANEL_PREFERENCES_KEY, prefs);
   });
+
+  it('日志选项默认为提交日期顺序、不隐藏合并且不限第一父；旧数据缺失该字段时回退默认', () => {
+    expect(defaultPanelPreferences().logOptions).toEqual({ order: 'date', firstParent: false, noMerges: false });
+    // 版本键未变：旧版本写入的数据没有 logOptions 字段，读取时必须安全回退而不是报错
+    expect(normalizePanelPreferences({ branchWidth: 300 }).logOptions)
+      .toEqual({ order: 'date', firstParent: false, noMerges: false });
+    expect(normalizePanelPreferences({ logOptions: 'broken' }).logOptions.order).toBe('date');
+  });
+
+  it('日志选项逐项归一化：合法值保留，非法值回退默认且不影响其它项', () => {
+    const kept = normalizePanelPreferences({
+      logOptions: { order: 'topo', firstParent: true, noMerges: true },
+    }).logOptions;
+    expect(kept).toEqual({ order: 'topo', firstParent: true, noMerges: true });
+
+    const repaired = normalizePanelPreferences({
+      logOptions: { order: 'weird', firstParent: 'yes', noMerges: true },
+    }).logOptions;
+    expect(repaired).toEqual({ order: 'date', firstParent: false, noMerges: true });
+
+    expect(normalizePanelPreferences({ logOptions: { order: 'date' } }).logOptions.firstParent).toBe(false);
+    // 每次返回新对象，调用方修改不会污染后续读取
+    const a = normalizePanelPreferences({});
+    a.logOptions.firstParent = true;
+    expect(normalizePanelPreferences({}).logOptions.firstParent).toBe(false);
+  });
+
+  it('日志选项随同一存储键读写：读取恢复、保存落盘', async () => {
+    const stored = {
+      logOptions: { order: 'topo', firstParent: true, noMerges: false },
+    };
+    const get = vi.fn().mockResolvedValueOnce(stored);
+    const loaded = await loadPanelPreferences({ storage: { get } } as never);
+    expect(loaded.logOptions).toEqual({ order: 'topo', firstParent: true, noMerges: false });
+
+    const set = vi.fn().mockResolvedValue(undefined);
+    const prefs = defaultPanelPreferences();
+    prefs.logOptions = { order: 'topo', firstParent: false, noMerges: true };
+    await savePanelPreferences({ storage: { set } } as never, prefs);
+    expect(set).toHaveBeenCalledWith(PANEL_PREFERENCES_KEY, prefs);
+    // 写入的是纯 JSON 可序列化结构
+    expect(JSON.parse(JSON.stringify(set.mock.calls[0]![1])).logOptions)
+      .toEqual({ order: 'topo', firstParent: false, noMerges: true });
+  });
 });

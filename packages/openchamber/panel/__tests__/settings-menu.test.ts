@@ -3,7 +3,7 @@
  * 覆盖菜单渲染、开关切换与勾号同步、外部点击关闭、重复打开唯一性
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { showSettingsMenu, hideSettingsMenu } from '../components/settings-menu';
+import { showSettingsMenu, hideSettingsMenu, toggleLogOption, isLogOptionChecked } from '../components/settings-menu';
 import { setState, createInitialState, getState } from '../state';
 import { setLocale } from '../i18n';
 import { expectThemedClass, expectNoHardcodedHex } from './theme-helpers';
@@ -368,6 +368,130 @@ describe('settings-menu', () => {
       document.body.dispatchEvent(new MouseEvent('click', { bubbles: true }));
 
       expect(spy).toHaveBeenCalledWith('click', expect.any(Function));
+    });
+  });
+
+  describe('图选项（排序 / 仅第一父 / 隐藏合并）', () => {
+    /** 按 data-log-key 查找图选项行 */
+    const getLogItem = (key: string): HTMLElement => {
+      const item = getMenu().querySelector<HTMLElement>(`[data-log-key="${key}"]`);
+      expect(item).toBeTruthy();
+      return item as HTMLElement;
+    };
+
+    it('打开后应渲染 3 个图选项，默认均未勾选且不影响 7 个显示设置项', () => {
+      showSettingsMenu(createClickEvent());
+
+      const items = Array.from(getMenu().querySelectorAll('[data-log-key]'));
+      expect(items.map(el => el.textContent)).toEqual(['按拓扑顺序排序', '仅显示第一父提交', '隐藏合并提交']);
+      for (const el of items) {
+        expect(el.getAttribute('aria-checked')).toBe('false');
+        expect(el.querySelector('.git-settings-check')?.textContent).toBe('');
+      }
+      expect(getMenu().querySelectorAll('[data-key]')).toHaveLength(7);
+    });
+
+    it('点击图选项应切换 logOptions（不可变替换）、同步勾号与 aria-checked，菜单保持打开', () => {
+      showSettingsMenu(createClickEvent());
+      vi.runAllTimers();
+      const before = getState().logOptions;
+
+      getLogItem('noMerges').click();
+      expect(getState().logOptions).not.toBe(before);
+      expect(getState().logOptions).toEqual({ order: 'date', firstParent: false, noMerges: true });
+      expect(getLogItem('noMerges').getAttribute('aria-checked')).toBe('true');
+      expect(getLogItem('noMerges').querySelector('.git-settings-check')?.textContent).toBe('✓');
+      expect(document.getElementById('git-settings-menu')).toBeTruthy();
+
+      // 再点一次恢复
+      getLogItem('noMerges').click();
+      expect(getState().logOptions.noMerges).toBe(false);
+      expect(getLogItem('noMerges').getAttribute('aria-checked')).toBe('false');
+    });
+
+    it('拓扑顺序开关只在 date / topo 之间切换，且与其它图选项互不影响', () => {
+      showSettingsMenu(createClickEvent());
+      vi.runAllTimers();
+
+      getLogItem('sortTopo').click();
+      expect(getState().logOptions.order).toBe('topo');
+      getLogItem('firstParent').click();
+      expect(getState().logOptions).toEqual({ order: 'topo', firstParent: true, noMerges: false });
+
+      getLogItem('sortTopo').click();
+      expect(getState().logOptions).toEqual({ order: 'date', firstParent: true, noMerges: false });
+    });
+
+    it('已有非默认图选项时打开菜单应正确回显勾选态', () => {
+      setState(s => { s.logOptions = { order: 'topo', firstParent: false, noMerges: true }; });
+      showSettingsMenu(createClickEvent());
+
+      expect(getLogItem('sortTopo').getAttribute('aria-checked')).toBe('true');
+      expect(getLogItem('firstParent').getAttribute('aria-checked')).toBe('false');
+      expect(getLogItem('noMerges').getAttribute('aria-checked')).toBe('true');
+    });
+
+    it('点击恢复默认应同时重置图选项并刷新勾号', () => {
+      setState(s => { s.logOptions = { order: 'topo', firstParent: true, noMerges: true }; });
+      showSettingsMenu(createClickEvent());
+      vi.runAllTimers();
+
+      getMenu().querySelector<HTMLElement>('[data-action="reset-defaults"]')!.click();
+
+      expect(getState().logOptions).toEqual({ order: 'date', firstParent: false, noMerges: false });
+      expect(getLogItem('sortTopo').getAttribute('aria-checked')).toBe('false');
+      expect(getLogItem('firstParent').getAttribute('aria-checked')).toBe('false');
+      expect(getLogItem('noMerges').getAttribute('aria-checked')).toBe('false');
+    });
+
+    it('菜单与菜单项应带 menu / menuitemcheckbox / menuitem 语义', () => {
+      showSettingsMenu(createClickEvent());
+
+      const menu = getMenu();
+      expect(menu.getAttribute('role')).toBe('menu');
+      expect(menu.getAttribute('aria-label')).toBe('显示设置');
+      expect(getLogItem('sortTopo').getAttribute('role')).toBe('menuitemcheckbox');
+      expect(getItem('showAuthor').getAttribute('role')).toBe('menuitemcheckbox');
+      expect(getItem('showAuthor').getAttribute('aria-checked')).toBe('true');
+      expect(
+        getMenu().querySelector<HTMLElement>('[data-action="reset-defaults"]')?.getAttribute('role'),
+      ).toBe('menuitem');
+    });
+
+    it('键盘可达：方向键移动到图选项后 Enter 触发，Esc 关闭', () => {
+      showSettingsMenu(createClickEvent());
+      vi.runAllTimers();
+      const keydown = (key: string) =>
+        document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+
+      // 菜单共 11 项（7 显示 + 3 图选项 + 恢复默认）：End 落到第 10 项，↑ 三次到第 1 个图选项
+      keydown('End');
+      keydown('ArrowUp');
+      keydown('ArrowUp');
+      keydown('ArrowUp');
+      expect(getLogItem('sortTopo').classList.contains('gm-menu-active')).toBe(true);
+      keydown('Enter');
+      expect(getState().logOptions.order).toBe('topo');
+
+      keydown('ArrowDown');
+      expect(getLogItem('firstParent').classList.contains('gm-menu-active')).toBe(true);
+      keydown(' ');
+      expect(getState().logOptions.firstParent).toBe(true);
+
+      keydown('Escape');
+      expect(document.getElementById('git-settings-menu')).toBeNull();
+    });
+
+    it('toggleLogOption / isLogOptionChecked 为纯函数且不修改入参', () => {
+      const base = { order: 'date' as const, firstParent: false, noMerges: false };
+      const snapshot = { ...base };
+
+      expect(isLogOptionChecked(base, 'sortTopo')).toBe(false);
+      expect(toggleLogOption(base, 'sortTopo')).toEqual({ ...snapshot, order: 'topo' });
+      expect(isLogOptionChecked(toggleLogOption(base, 'sortTopo'), 'sortTopo')).toBe(true);
+      expect(toggleLogOption(base, 'firstParent')).toEqual({ ...snapshot, firstParent: true });
+      expect(toggleLogOption(base, 'noMerges')).toEqual({ ...snapshot, noMerges: true });
+      expect(base).toEqual(snapshot);
     });
   });
 });

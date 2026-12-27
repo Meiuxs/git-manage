@@ -26,11 +26,12 @@ import { showSettingsMenu } from './settings-menu';
 import { showGotoDialog, showDateRangeDialog, showPathFilterDialog, showPathTreeDialog, showConfirmDialog } from './dialogs';
 import { bindMenuKeyboard } from './menu-keyboard';
 import { showDropdownMenu } from './dropdown-menu';
+import { showSequenceConflictDialog } from './sequence-conflict';
 import type { DropdownMenuItem } from './dropdown-menu';
 import { host } from '../host';
 import { formatOperationError, showOperationError } from './errors';
 import { getIcon } from '../icons';
-import { fetchCommitPage } from '../commits';
+import { fetchCommitPage, COMMIT_PAGE_SIZE, toLogQuery, type HistorySearchQuery } from '../commits';
 import { mountBadge, mountSearchField } from '@openchamber/sdk/ui';
 import type {
   BadgeHandle,
@@ -90,6 +91,10 @@ export function createCommitListPanel(
   let searchHandle: SearchFieldHandle | null = null;
   /** 「加载更多」进行中：防重入，并在底部按钮上显示加载文案 */
   let loadingMore = false;
+  /** 全历史搜索结果横幅（位于列表上方，独立于 listbox 语义） */
+  let historyBanner: HTMLElement | null = null;
+  /** 全历史搜索防抖计时器 */
+  let historySearchTimer: number | null = null;
   /** 拖拽结束监听（renderList 每次重建时替换，dispose 时移除） */
   let endDragListener: (() => void) | null = null;
 
@@ -154,7 +159,7 @@ export function createCommitListPanel(
    * @param query 去除首尾空白后的查询串
    * @returns 是否命中
    */
-  const gotoReference = (query: string): boolean => {
+  const gotoReference = (query: string): boolean | Promise<boolean> => {
     const state = getState();
     const keyword = query.toLowerCase();
 
@@ -225,6 +230,67 @@ export function createCommitListPanel(
         }
       })();
       return true;
+    }
+
+    // 2.5 引用解析：哈希前缀 / 标签等未加载到当前列表时，交给服务端解析完整哈希后按页查找
+    if (typeof service.resolveRevision === 'function') {
+      return (async (): Promise<boolean> => {
+        let resolved: string | null = null;
+        try {
+          resolved = await service.resolveRevision(directory, query.trim());
+        } catch {
+          resolved = null;
+        }
+        if (resolved) {
+          const loadedHit = getState().allCommits.find(c => c.hash === resolved);
+          if (loadedHit) {
+            setState(s => {
+              s.selectedCommit = loadedHit;
+              s.selectedCommits = new Set([loadedHit.hash]);
+            });
+            onCommitSelect(loadedHit);
+            scrollToRow(loadedHit.hash);
+            return true;
+          }
+          // 分页向服务器拉取，直到找到目标提交（上限 2000 条，避免超大仓库无限请求）
+          const GOTO_MAX_PAGES = 10;
+          const GOTO_PAGE_SIZE = 200;
+          const branch = getState().logBranch || undefined;
+          const paths = getState().filterPaths.length ? [...getState().filterPaths] : undefined;
+          let skip = getState().allCommits.length;
+          const requestId = ++commitRequestSeq;
+          for (let i = 0; i < GOTO_MAX_PAGES; i += 1) {
+            const page = await fetchCommitPage(service, directory, {
+              branch,
+              paths,
+              skip,
+              pageSize: GOTO_PAGE_SIZE,
+            });
+            if (disposed || requestId !== commitRequestSeq) return true;
+            setState(s => {
+              s.allCommits = [...s.allCommits, ...page.commits];
+              s.commitsHasMore = page.hasMore;
+              s.commitsError = false;
+            });
+            filterCommits();
+            const hit = getState().allCommits.find(c => c.hash === resolved);
+            if (hit) {
+              setState(s => {
+                s.selectedCommit = hit;
+                s.selectedCommits = new Set([hit.hash]);
+              });
+              onCommitSelect(hit);
+              scrollToRow(hit.hash);
+              console.debug(JSON.stringify({ prefix: '[commit-list]', event: 'goto_commit', hash: hit.hash }));
+              return true;
+            }
+            if (!page.hasMore) break;
+            skip += page.commits.length;
+          }
+        }
+        console.debug(JSON.stringify({ prefix: '[commit-list]', event: 'goto_not_found', query }));
+        return false;
+      })();
     }
 
     // 3. 未命中
@@ -431,11 +497,14 @@ export function createCommitListPanel(
           done += 1;
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
+          const conflict = message.toLowerCase().includes('conflict')
+            || message.toLowerCase().includes('cherry-pick is already in progress');
+          if (conflict) {
+            await showSequenceConflictDialog(service, directory, 'cherry-pick', () => refreshCommits(service, directory));
+            return;
+          }
           await refreshCommits(service, directory);
-          const conflict = message.toLowerCase().includes('conflict');
-          const payload = conflict
-            ? { message: t('commit.cherryPickConflict'), copy: { text: message } }
-            : formatOperationError(message, 'commit.cherryPickFailed');
+          const payload = formatOperationError(message, 'commit.cherryPickFailed');
           void host.toast({ kind: 'error', ...payload, dismiss: true }).catch(() => {});
           return;
         }
@@ -456,11 +525,14 @@ export function createCommitListPanel(
           done += 1;
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
+          const conflict = message.toLowerCase().includes('conflict')
+            || message.toLowerCase().includes('revert is already in progress');
+          if (conflict) {
+            await showSequenceConflictDialog(service, directory, 'revert', () => refreshCommits(service, directory));
+            return;
+          }
           await refreshCommits(service, directory);
-          const conflict = message.toLowerCase().includes('conflict');
-          const payload = conflict
-            ? { message: t('commit.revertConflict'), copy: { text: message } }
-            : formatOperationError(message, 'commit.revertFailed');
+          const payload = formatOperationError(message, 'commit.revertFailed');
           void host.toast({ kind: 'error', ...payload, dismiss: true }).catch(() => {});
           return;
         }
@@ -579,7 +651,15 @@ export function createCommitListPanel(
           hashes,
           error: message,
         }));
-        // 冲突等原因导致的失败同样要让用户看到；原始输出放 copy，避免直接展示 git stderr
+        // 冲突时打开冲突对话框（继续/跳过/放弃），而不是只给一条可关闭的 toast
+        if (
+          message.toLowerCase().includes('conflict')
+          || message.toLowerCase().includes('cherry-pick is already in progress')
+        ) {
+          await showSequenceConflictDialog(service, directory, 'cherry-pick', () => refreshCommits(service, directory));
+          return;
+        }
+        // 其它失败同样要让用户看到；原始输出放 copy，避免直接展示 git stderr
         const payload = formatOperationError(message, 'commit.cherryPickFailed');
         void host.toast({
           kind: 'error',
@@ -674,9 +754,23 @@ export function createCommitListPanel(
         aria-label="${t('workspace.allCommits')}"></div>
     `;
 
-    // 超长提交列表使用窗口化渲染：仅渲染可视区域附近的行，滚动时节流重绘
+    // 超长提交列表使用窗口化渲染：仅渲染可视区域附近的行，滚动时节流重绘；
+    // 同时滚动接近底部时自动加载下一页（底部按钮保留作为兜底）
     listContainer.addEventListener('scroll', () => {
-      if (getState().filteredCommits.length <= VIRTUAL_THRESHOLD) return;
+      const el = listContainer;
+      if (!el) return;
+      const scrollState = getState();
+      const nearBottom = el.scrollHeight > el.clientHeight
+        && el.scrollTop + el.clientHeight >= el.scrollHeight - COMMIT_ROW_HEIGHT * 2;
+      if (
+        nearBottom
+        && scrollState.commitsHasMore
+        && !loadingMore
+        && scrollState.filteredCommits.length > 0
+      ) {
+        void loadMoreCommits();
+      }
+      if (scrollState.filteredCommits.length <= VIRTUAL_THRESHOLD) return;
       if (virtualScrollTimer !== null) return;
       virtualScrollTimer = window.setTimeout(() => {
         virtualScrollTimer = null;
@@ -797,6 +891,11 @@ export function createCommitListPanel(
         clearAllListFilters();
         return;
       }
+      // 空态「在全部历史中搜索」按钮（当前已加载条数内无匹配时出现）
+      if ((e.target as HTMLElement).closest('[data-action="search-all-history"]')) {
+        void runHistorySearch();
+        return;
+      }
       // 底部「加载更多」与错误条「重试」不是提交行，先单独处理
       if ((e.target as HTMLElement).closest('[data-action="load-more"]')) {
         void loadMoreCommits();
@@ -866,6 +965,16 @@ export function createCommitListPanel(
       openCommitMenuAt(commit, e.clientX, e.clientY);
     });
 
+    historyBanner = html`
+      <div class="gm-commit-history-banner" role="status" hidden>
+        <span data-role="history-banner-text"></span>
+        <button type="button" class="gm-commit-empty-clear" data-action="exit-history-search"></button>
+      </div>
+    `;
+    historyBanner.querySelector('[data-action="exit-history-search"]')?.addEventListener('click', () => {
+      exitHistorySearch();
+    });
+    container.appendChild(historyBanner);
     container.appendChild(listContainer);
     renderList();
 
@@ -891,12 +1000,21 @@ export function createCommitListPanel(
         'filterPaths',
         'searchRegex',
         'searchCaseSensitive',
+        'logOptions',
+        'historySearchActive',
+        'historySearchCount',
       ],
       (changed) => {
         if (disposed) return;
         console.debug(JSON.stringify({ prefix: '[commit-list]', event: 'sub_changed', changed }));
         // 过滤按钮激活态随关注字段变化刷新（无关字段不进入本回调，不触发重绘）
         updateFilterButtons();
+        // 日志选项（排序方式 / 仅第一父 / 隐藏合并）变化：重新向服务端拉取同一列表
+        if (changed.includes('logOptions')) {
+          if (getState().historySearchActive) scheduleHistorySearch();
+          else void refreshCommits(service, directory);
+          return;
+        }
         // 分支/用户过滤按钮文案（当前选中值）随 state 同步
         if (
           changed.includes('logBranch') ||
@@ -912,10 +1030,10 @@ export function createCommitListPanel(
         if (
           changed.includes('filterAuthor') ||
           changed.includes('filterDateFrom') ||
-          changed.includes('filterDateTo') ||
-          changed.includes('filterPaths')
+          changed.includes('filterDateTo')
         ) {
           renderFilterTag();
+          if (getState().historySearchActive) scheduleHistorySearch();
         }
         if (changed.includes('selectedCommits') || changed.includes('selectedCommit') || changed.includes('filteredCommits') || changed.includes('logBranch')) {
           updateSelectionBar();
@@ -923,6 +1041,7 @@ export function createCommitListPanel(
         // 搜索模式开关（外部直接 setState 场景）→ 重算过滤；点击按钮场景由 toggle 显式调用，管道幂等
         if (changed.includes('searchRegex') || changed.includes('searchCaseSensitive')) {
           filterCommits();
+          if (getState().historySearchActive) scheduleHistorySearch();
         }
         if (changed.includes('logBranch')) {
           lastClickIndex = null; // 分支过滤切换后锚点失效
@@ -937,6 +1056,8 @@ export function createCommitListPanel(
           // 不同步会导致有输入时清除按钮（X）永不出现，外部清空搜索时输入框残留旧文本
           searchHandle?.update({ value: getState().commitSearch });
           filterCommits();
+          // 全历史搜索模式：搜索词变化后重新向服务端查询
+          if (getState().historySearchActive) scheduleHistorySearch();
           return;
         }
         // sortMode 变化 → 走完整过滤管道重算（default 恢复原序，其余按模式排序）
@@ -951,7 +1072,9 @@ export function createCommitListPanel(
           changed.includes('commitsError') ||
           changed.includes('branches') ||
           changed.includes('selectedCommit') ||
-          changed.includes('selectedCommits')
+          changed.includes('selectedCommits') ||
+          changed.includes('historySearchActive') ||
+          changed.includes('historySearchCount')
         ) {
           // 兜底：外部直接写入未排序列表（如 main.ts 数据加载）时按当前排序模式重排一次
           const current = getState();
@@ -1381,14 +1504,115 @@ export function createCommitListPanel(
     }
   };
 
+  /** 退出全历史搜索模式并回到已加载列表 */
+  const exitHistorySearch = (): void => {
+    if (historySearchTimer !== null) {
+      window.clearTimeout(historySearchTimer);
+      historySearchTimer = null;
+    }
+    if (historyBanner) historyBanner.hidden = true;
+    setState(s => {
+      s.historySearchActive = false;
+      s.historySearchCount = null;
+    });
+    void refreshCommits(service, directory);
+  };
+
+  /** 收集当前搜索与过滤条件为全历史搜索的服务端查询 */
+  const buildHistorySearchQuery = (): HistorySearchQuery => {
+    const state = getState();
+    const query: HistorySearchQuery = {};
+    if (state.commitSearch) {
+      query.grep = state.commitSearch;
+      query.grepMode = state.searchRegex ? 'regex' : 'literal';
+      query.grepIgnoreCase = !state.searchCaseSensitive;
+    }
+    if (state.filterAuthor) query.author = state.filterAuthor;
+    if (state.filterDateFrom) query.since = new Date(state.filterDateFrom).toISOString();
+    if (state.filterDateTo) query.until = new Date(state.filterDateTo).toISOString();
+    return query;
+  };
+
+  /** 全历史搜索：服务端按 grep / author / since / until 过滤，最多取 200 条并统计总数 */
+  const runHistorySearch = async (): Promise<void> => {
+    const state = getState();
+    const query = buildHistorySearchQuery();
+    const branch = state.logBranch || undefined;
+    const paths = state.filterPaths.length ? [...state.filterPaths] : undefined;
+    const logQuery = toLogQuery(state.logOptions);
+    const requestId = ++commitRequestSeq;
+    try {
+      const page = await fetchCommitPage(service, directory, {
+        branch,
+        paths,
+        pageSize: COMMIT_PAGE_SIZE * 4,
+        query: { log: state.logOptions, search: query },
+      });
+      if (disposed || requestId !== commitRequestSeq) return;
+      let total: number | null = null;
+      if (typeof service.getLogCount === 'function') {
+        try {
+          total = await service.getLogCount(directory, branch, paths, { ...logQuery, ...query });
+        } catch {
+          total = null;
+        }
+      }
+      if (disposed || requestId !== commitRequestSeq) return;
+      const resolvedCount = total ?? page.commits.length;
+      setState(s => {
+        s.allCommits = page.commits;
+        s.commitsHasMore = false;
+        s.commitsError = false;
+        s.historySearchActive = true;
+        s.historySearchCount = resolvedCount;
+      });
+      filterCommits();
+      renderList();
+      console.debug(JSON.stringify({
+        prefix: '[commit-list]',
+        event: 'history_search_done',
+        count: page.commits.length,
+        total: resolvedCount,
+      }));
+    } catch (e) {
+      if (disposed || requestId !== commitRequestSeq) return;
+      showOperationError(e, 'commit.loadListFailed', '[commit-list]', 'history_search_error');
+    }
+  };
+
+  /** 防抖触发全历史搜索（搜索框输入或日志选项变化时） */
+  const scheduleHistorySearch = (): void => {
+    if (historySearchTimer !== null) window.clearTimeout(historySearchTimer);
+    historySearchTimer = window.setTimeout(() => {
+      historySearchTimer = null;
+      if (!disposed) void runHistorySearch();
+    }, 250);
+  };
+
   const renderList = () => {
     if (disposed || !listContainer) return;
     const state = getState();
+    // 清空前先记录滚动位置：清空会让浏览器把 scrollTop 钳到 0，虚拟滚动与刷新会丢失阅读位置
+    const previousScrollTop = listContainer.scrollTop;
     // 重建列表前释放上一轮引用徽标 handle，避免节点/监听泄漏
     disposeBadges();
     listContainer.innerHTML = '';
 
     const commits = state.filteredCommits;
+    // 全历史搜索结果横幅（位于 listbox 之外，不污染列表语义）
+    if (historyBanner) {
+      historyBanner.hidden = !state.historySearchActive;
+      if (state.historySearchActive) {
+        const textEl = historyBanner.querySelector<HTMLElement>('[data-role="history-banner-text"]');
+        const backBtn = historyBanner.querySelector<HTMLButtonElement>('[data-action="exit-history-search"]');
+        if (textEl) {
+          textEl.textContent = t('commit.historySearchBanner', {
+            n: state.historySearchCount ?? commits.length,
+          });
+        }
+        if (backBtn) backBtn.textContent = t('commit.historySearchBack');
+      }
+    }
     // 加载失败要与「暂无提交」空态区分：错误提示 + 重试，不渲染空态图标文案
     if (state.commitsError) {
       listContainer.appendChild(html`
@@ -1401,11 +1625,20 @@ export function createCommitListPanel(
     }
     if (commits.length === 0) {
       if (hasActiveListFilters()) {
+        const hasSearchCondition = Boolean(
+          state.commitSearch || state.filterAuthor || state.filterDateFrom || state.filterDateTo,
+        );
+        const showHistorySearch = state.commitsHasMore && !state.historySearchActive && hasSearchCondition;
         listContainer.innerHTML = `
           <div class="gm-commit-empty" role="status">
             <span class="gm-commit-empty-icon" aria-hidden="true">${getIcon('history').value}</span>
             <span>${t('commit.noMatch')}</span>
-            <button type="button" class="gm-commit-empty-clear" data-action="empty-clear-filters">${t('filter.clear')}</button>
+            <span class="gm-commit-empty-actions">
+              ${showHistorySearch
+                ? `<button type="button" class="gm-commit-empty-clear" data-action="search-all-history" title="${t('commit.searchAllHistoryTitle')}">${t('commit.searchAllHistory')}</button>`
+                : ''}
+              <button type="button" class="gm-commit-empty-clear" data-action="empty-clear-filters">${t('filter.clear')}</button>
+            </span>
           </div>`;
       } else {
         listContainer.appendChild(html`
@@ -1451,7 +1684,8 @@ export function createCommitListPanel(
     let end = commits.length;
     if (useVirtual) {
       const viewport = listContainer.clientHeight || 600;
-      const scrollTop = listContainer.scrollTop;
+      // 使用清空前记录的滚动位置：清空 innerHTML 后浏览器已把 scrollTop 重置为 0
+      const scrollTop = previousScrollTop;
       const firstVisible = Math.floor(scrollTop / COMMIT_ROW_HEIGHT);
       const visibleCount = Math.ceil(viewport / COMMIT_ROW_HEIGHT) + VIRTUAL_OVERSCAN * 2;
       start = Math.max(0, firstVisible - VIRTUAL_OVERSCAN);
@@ -1497,6 +1731,8 @@ export function createCommitListPanel(
     } else {
       listContainer.removeAttribute('aria-activedescendant');
     }
+    // 恢复滚动位置（列表变短时由浏览器自动钳制到可滚动上限）
+    if (previousScrollTop > 0) listContainer.scrollTop = previousScrollTop;
   };
 
   const dispose = () => {
@@ -1504,6 +1740,10 @@ export function createCommitListPanel(
     if (virtualScrollTimer !== null) {
       window.clearTimeout(virtualScrollTimer);
       virtualScrollTimer = null;
+    }
+    if (historySearchTimer !== null) {
+      window.clearTimeout(historySearchTimer);
+      historySearchTimer = null;
     }
     if (endDragListener) {
       window.removeEventListener('mouseup', endDragListener);
@@ -1819,14 +2059,20 @@ export async function refreshCommits(service: ServiceClient, directory: string):
   // 路径过滤为服务端条件（git log -- path1 path2）：无路径时不传第 3 参，避免多余参数；
   // 传数组副本防止外部后续原地变异已发出的请求参数
   const paths = state.filterPaths.length ? [...state.filterPaths] : undefined;
+  // 刷新保留已加载的页数：已「加载更多」的提交不再被刷新打回第一页
+  const loadedCount = state.allCommits.length;
+  const pageSize = Math.max(COMMIT_PAGE_SIZE, loadedCount);
   const requestId = ++commitRequestSeq;
   try {
-    const page = await fetchCommitPage(service, directory, { branch, paths });
+    const page = await fetchCommitPage(service, directory, { branch, paths, pageSize });
     if (requestId !== commitRequestSeq) return;
     setState(s => {
       s.allCommits = page.commits;
       s.commitsHasMore = page.hasMore;
       s.commitsError = false;
+      // 普通刷新（分支/路径/手动刷新）退出全历史搜索模式
+      s.historySearchActive = false;
+      s.historySearchCount = null;
     });
     filterCommits();
   } catch (e) {

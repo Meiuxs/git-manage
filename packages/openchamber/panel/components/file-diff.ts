@@ -522,6 +522,15 @@ export function createFileDiffPanel(
         <span class="gm-file-diff-title-label">
           ${t('file.changedFiles')} <span class="gm-file-diff-title-count">${state.diffs.length}</span>
         </span>
+        ${state.diffsSource
+          ? html`
+            <span class="gm-file-diff-source">
+              <span class="gm-file-diff-source-text">${t('commit.compareLocal')} · ${state.diffsSource.hash.slice(0, 7)}</span>
+              <button type="button" class="gm-file-diff-source-close" data-action="clear-diffs-source"
+                title="${t('filter.clear')}" aria-label="${t('filter.clear')}">×</button>
+            </span>
+          `
+          : ''}
         <span class="gm-file-diff-title-stats">
           <span class="gm-file-diff-additions" data-role="additions">+0</span>
           <span class="gm-file-diff-deletions" data-role="deletions">-0</span>
@@ -545,6 +554,10 @@ export function createFileDiffPanel(
       setState(s => { s.diffViewMode = 'flat'; });
     });
     titleEl.querySelector('[data-action="expand-window"]')?.addEventListener('click', openWindow);
+    titleEl.querySelector('[data-action="clear-diffs-source"]')?.addEventListener('click', () => {
+      setState(s => { s.diffsSource = null; });
+      window.dispatchEvent(new CustomEvent('gm:clear-diffs-source'));
+    });
     container.appendChild(titleEl);
 
     // 文件列表 + 预览 (上下分割)
@@ -719,8 +732,13 @@ export function createFileDiffPanel(
 
     // 订阅 diffs / selectedCommit，变化时局部更新标题计数 + 文件列表 + 待命态
     if (unsubscribe) unsubscribe();
-    unsubscribe = subscribeFields(['diffs', 'selectedCommit', 'diffWrapLines', 'diffViewMode', 'diffFullContext', 'diffIgnoreWhitespace'], (changed) => {
+    unsubscribe = subscribeFields(['diffs', 'selectedCommit', 'diffWrapLines', 'diffViewMode', 'diffFullContext', 'diffIgnoreWhitespace', 'diffsSource'], (changed) => {
       if (disposed) return;
+      // 「与本地比较」来源标识变化时重建标题行（含来源标签与清除按钮）
+      if (changed.includes('diffsSource') && !changed.includes('diffs')) {
+        render();
+        return;
+      }
       if (changed.includes('diffViewMode')) {
         updateViewButtons();
         renderFileList();

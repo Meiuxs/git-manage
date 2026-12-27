@@ -299,3 +299,106 @@ describe('commit-graph', () => {
     });
   });
 });
+
+describe('commit-graph：过滤后父提交不在列表', () => {
+  it('线性链的父提交在列表中：不标记悬空，行间画全高连线', () => {
+    const rows = calculateGraphRows([
+      createCommit('B', ['A']),
+      createCommit('A'),
+    ]);
+
+    expect(rows[0]).toEqual([col('B', 0, 'primary')]);
+    const svg = generateRowGraphSVG(createCommit('B', ['A']), rows[0], rows[1], 0);
+    expect(svg).toContain(`<line class="gm-graph-line" x1="8" y1="0" x2="8" y2="24" stroke="${TOKEN_0}" stroke-width="2"/>`);
+  });
+
+  it('父提交被过滤掉时该列标记悬空，且不与下一行的同号列连线', () => {
+    // 作者过滤把 A、D 过滤掉：B 的父 A 与 C 的父 D 都不在列表中
+    const b = createCommit('B', ['A']);
+    const commits = [b, createCommit('C', ['D'])];
+    const rows = calculateGraphRows(commits);
+
+    // 第 0 行只有 B 所在的第 0 列，且其下方没有真实提交 → 悬空
+    expect(rows[0]).toEqual([{ hash: 'B', column: 0, color: 'primary', dangling: true }]);
+    const svg = generateRowGraphSVG(b, rows[0], rows[1], 0);
+
+    // 下一行恰好也保留了第 0 列的占位，但 B 的车道不得画成延续到下一行的全高连线
+    expect(rows[1].map(c => c.column)).toContain(0);
+    expect(svg).not.toContain(`<line class="gm-graph-line" x1="8" y1="0" x2="8" y2="24"`);
+    expect(svg).toContain(`<line class="gm-graph-line" x1="8" y1="0" x2="8" y2="12" stroke="${TOKEN_0}" stroke-width="2"/>`);
+    // C 是下一行里真实的提交：它的车道仍正常从中点起笔
+    expect(svg).toContain(`<line class="gm-graph-line" x1="24" y1="12" x2="24" y2="24" stroke="${TOKEN_1}" stroke-width="2"/>`);
+  });
+
+  it('合并提交的第二父不在列表：其车道悬空，只画半高、不延续到下一行', () => {
+    // 列表为新→旧：合并提交 M 在前，第一父 X 在后，第二父 P2 被过滤掉
+    const commits = [
+      createCommit('M', ['X', 'P2']),
+      createCommit('X'),
+    ];
+    const rows = calculateGraphRows(commits);
+
+    // 第 0 列（M → X）下方有真实提交 X，不悬空；第 1 列只有不在列表中的 P2 → 悬空
+    expect(rows[0][0]?.dangling).toBeUndefined();
+    expect(rows[0].find(c => c.hash === 'P2')?.dangling).toBe(true);
+
+    const svg = generateRowGraphSVG(commits[0]!, rows[0], rows[1], 0);
+    // M → X 的车道正常延续
+    expect(svg).toContain(`<line class="gm-graph-line" x1="8" y1="0" x2="8" y2="24" stroke="${TOKEN_0}" stroke-width="2"/>`);
+    // P2 的车道只到中点，既不画全高也不从中点冒出线头
+    expect(svg).toContain(`<line class="gm-graph-line" x1="24" y1="0" x2="24" y2="12" stroke="${TOKEN_1}" stroke-width="2"/>`);
+    expect(svg).not.toContain(`x1="24" y1="12"`);
+    expect(svg).not.toContain(`x1="24" y1="0" x2="24" y2="24"`);
+    // 合并节点仍用 warning 语义色
+    expect(svg).toContain(`<circle class="gm-graph-node" cx="8" cy="12" r="4" fill="${TOKEN_MERGE}"/>`);
+  });
+
+  it('下一行新出现的悬空列不冒出线头', () => {
+    const svg = generateRowGraphSVG(
+      createCommit('A'),
+      [col('A', 0, 'primary')],
+      [{ hash: 'P2', column: 1, color: 'muted', dangling: true }],
+      0,
+    );
+    // 只有第 0 列的半高线，没有第 1 列从中点起笔的线
+    expect(countLines(svg)).toBe(1);
+    expect(svg).not.toContain('x1="24"');
+  });
+
+  it('末行没有下一行，不标记悬空（保持原有形状）', () => {
+    const rows = calculateGraphRows([createCommit('A'), createCommit('B', ['A'])]);
+    expect(rows[1]).toEqual([
+      col('A', 0, 'primary'),
+      col('B', 1, 'muted'),
+    ]);
+  });
+
+  it('parents 字段缺失时不抛错，按无父提交处理', () => {
+    const broken = { ...createCommit('A'), parents: undefined } as unknown as CommitInfo;
+    expect(() => calculateGraphRows([broken])).not.toThrow();
+    expect(calculateGraphRows([broken])).toEqual([[col('A', 0, 'primary')]]);
+    const rows = calculateGraphRows([broken]);
+    expect(() => generateRowGraphSVG(broken, rows[0]!, undefined, 0)).not.toThrow();
+    // 合并提交判定也容忍缺失的 parents：按普通提交着色
+    expect(generateRowGraphSVG(broken, rows[0]!, undefined, 0)).toContain(`fill="${TOKEN_0}"`);
+  });
+
+  it('过滤场景下轨道渲染全链路不抛错（搜索 / 仅第一父 / 隐藏合并后的列表）', () => {
+    const scattered = [
+      createCommit('M', ['P1', 'P2']),
+      createCommit('Q', ['Z9']),
+      createCommit('P1', ['ROOT']),
+    ];
+    const rows = calculateGraphRows(scattered);
+    expect(() => {
+      scattered.forEach((commit, index) => {
+        generateRowGraphSVG(commit, rows[index]!, rows[index + 1], index);
+      });
+    }).not.toThrow();
+    // 输出仍只使用语义 token，不含硬编码色值
+    const all = scattered
+      .map((commit, index) => generateRowGraphSVG(commit, rows[index]!, rows[index + 1], index))
+      .join('');
+    expect(all).not.toMatch(/#[0-9a-fA-F]{3,8}/);
+  });
+});
