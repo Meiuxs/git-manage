@@ -32,7 +32,11 @@ import {
 } from './dialogs';
 import { showCommitNotify } from './notify';
 import { beginOperation, isOperationActive } from '../operation-status';
-import { createWorkspaceFileList, type WorkspaceFileListMode } from './workspace-file-list';
+import {
+  createWorkspaceFileList,
+  type WorkspaceFileListMode,
+  type WorkspaceFileListSelectionModifiers,
+} from './workspace-file-list';
 import { createWorkspaceDiffPreview } from './workspace-diff-preview';
 import { hideWorkspaceContextMenu, showWorkspaceContextMenu } from './workspace-context-menu';
 import { bindResizer } from './resizer';
@@ -44,6 +48,11 @@ import { showFileDiffWindow } from './file-diff-window';
 const POLL_INTERVAL_MS = 3000;
 /** 状态无变化时轮询退避的上限（3s → 6s → 9s → 10s；工作区激活且窗口可见时尽快反映保存） */
 const POLL_MAX_INTERVAL_MS = 10000;
+/** 大量文件或慢请求时的轮询基础间隔与退避上限：降低大仓库下的 git status 压力 */
+const LARGE_WORKSPACE_FILE_THRESHOLD = 500;
+const SLOW_REFRESH_THRESHOLD_MS = 800;
+const LARGE_POLL_INTERVAL_MS = 8000;
+const LARGE_POLL_MAX_INTERVAL_MS = 30000;
 /** 首屏探测结果复用窗口：setActive 紧跟 refreshNow 时不再重复请求状态 */
 const RECENT_STATUS_REUSE_MS = 1000;
 /** 连续失败多少次后显示刷新失败条 */
@@ -183,6 +192,21 @@ export function createWorkspaceView(
   let busy = false;
   /** 未暂存/已暂存两个列表共享的展示方式（会话内保持） */
   let fileViewMode: WorkspaceFileListMode = 'tree';
+  /** 未暂存/已暂存各自的多选集合；同一时刻只允许在一侧多选 */
+  const multiSelection: Record<WorkspaceSection, Set<string>> = {
+    unstaged: new Set<string>(),
+    staged: new Set<string>(),
+  };
+  /** Shift 范围选择的锚点 */
+  const multiAnchor: Record<WorkspaceSection, string | null> = { unstaged: null, staged: null };
+  let multiSection: WorkspaceSection | null = null;
+  /** 分区折叠状态（由列表标题的折叠按钮切换） */
+  const sectionCollapsed: Record<WorkspaceSection, boolean> = { unstaged: false, staged: false };
+  /** 自动刷新暂停（大仓库/长时间离开时可手动暂停，保留手动刷新） */
+  let autoRefreshPaused = false;
+  /** 最近一次状态请求耗时与文件数：用于自适应轮询节奏 */
+  let lastRefreshDurationMs = 0;
+  let workspaceFileCount = 0;
   let statusSeq = 0;
   let diffSeq = 0;
   /** 状态请求进行中：轮询/聚焦不叠加 */
@@ -212,6 +236,9 @@ export function createWorkspaceView(
 
   const toolbar = html`
     <div class="gm-workspace-toolbar">
+      <button type="button" class="gm-workspace-refresh" data-action="toggle-auto-refresh"
+        aria-pressed="false" title="${t('workspace.pauseAutoRefresh')}"
+        aria-label="${t('workspace.pauseAutoRefresh')}">${getIcon('pause')}</button>
       <button type="button" class="gm-workspace-refresh" data-action="workspace-refresh"
         title="${t('sidebar.refresh')}" aria-label="${t('sidebar.refresh')}">${getIcon('refresh')}</button>
     </div>
@@ -219,12 +246,21 @@ export function createWorkspaceView(
   const formHost = html`<div class="gm-commit-dialog-form"></div>`;
   const commitBar = html`
     <div class="gm-workspace-commit-bar">
-      <span class="gm-workspace-commit-summary">
-        <span>${t('workspace.staged')}</span>
-        <span class="gm-workspace-section-count" data-role="staged-count">0</span>
-      </span>
+      <span class="gm-workspace-commit-summary" data-role="commit-summary" hidden></span>
       <button type="button" class="gm-workspace-commit-open" data-action="open-commit"
         title="${t('workspace.commitTitle')}">${t('workspace.commit')}</button>
+    </div>
+  `;
+  const selectionBar = html`
+    <div class="gm-workspace-selection-bar" hidden>
+      <span class="gm-workspace-selection-count" data-role="selection-count"></span>
+      <span class="gm-workspace-selection-actions">
+        <button type="button" class="gm-workspace-selection-btn" data-action="batch-stage">${t('workspace.stage')}</button>
+        <button type="button" class="gm-workspace-selection-btn" data-action="batch-unstage">${t('workspace.unstage')}</button>
+        <button type="button" class="gm-workspace-selection-btn gm-workspace-selection-btn--danger"
+          data-action="batch-discard">${t('workspace.discard')}</button>
+        <button type="button" class="gm-workspace-selection-btn" data-action="batch-clear">${t('filter.clear')}</button>
+      </span>
     </div>
   `;
   const commitOverlay = html`
@@ -277,7 +313,7 @@ export function createWorkspaceView(
     </div>
   `;
   const root = html`<div class="gm-workspace"></div>`;
-  root.append(toolbar, operationBanner, refreshError, listsHost, cleanState, commitBar);
+  root.append(toolbar, selectionBar, operationBanner, refreshError, listsHost, cleanState, commitBar);
   center.appendChild(root);
 
   refreshError.querySelector('[data-action="retry"]')?.addEventListener('click', () => {
@@ -291,6 +327,22 @@ export function createWorkspaceView(
   });
   toolbar.querySelector('[data-action="workspace-refresh"]')?.addEventListener('click', () => {
     void manualRefresh();
+  });
+  toolbar.querySelector('[data-action="toggle-auto-refresh"]')?.addEventListener('click', () => {
+    toggleAutoRefresh();
+  });
+  selectionBar.querySelector('[data-action="batch-stage"]')?.addEventListener('click', () => {
+    void runBatchAction('stage');
+  });
+  selectionBar.querySelector('[data-action="batch-unstage"]')?.addEventListener('click', () => {
+    void runBatchAction('unstage');
+  });
+  selectionBar.querySelector('[data-action="batch-discard"]')?.addEventListener('click', () => {
+    void runBatchAction('discard');
+  });
+  selectionBar.querySelector('[data-action="batch-clear"]')?.addEventListener('click', () => {
+    clearMultiSelection();
+    sync();
   });
   operationBanner.querySelector('[data-action="op-continue"]')?.addEventListener('click', () => {
     void continueOperation();
@@ -323,7 +375,9 @@ export function createWorkspaceView(
    * 双侧都有内容时按 splitRatio 分配并显示分隔条；只有一侧时另一侧只占自然高度
    */
   const applySplitLayout = (unstagedCount: number, stagedCount: number): void => {
-    const bothNonEmpty = unstagedCount > 0 && stagedCount > 0;
+    const effectiveUnstaged = sectionCollapsed.unstaged ? 0 : unstagedCount;
+    const effectiveStaged = sectionCollapsed.staged ? 0 : stagedCount;
+    const bothNonEmpty = effectiveUnstaged > 0 && effectiveStaged > 0;
     sectionResizer.hidden = !bothNonEmpty;
     if (bothNonEmpty) {
       splitRatio = clampSplitRatio(splitRatio);
@@ -334,6 +388,67 @@ export function createWorkspaceView(
       unstagedHost.style.flex = '';
       stagedHost.style.flex = '';
     }
+  };
+
+  /** 清空多选集合与范围锚点 */
+  const clearMultiSelection = (): void => {
+    multiSelection.unstaged.clear();
+    multiSelection.staged.clear();
+    multiAnchor.unstaged = null;
+    multiAnchor.staged = null;
+    multiSection = null;
+  };
+
+  /** 清理状态中已不存在的多选路径 */
+  const pruneMultiSelection = (status: WorkspaceStatus): void => {
+    for (const section of ['unstaged', 'staged'] as const) {
+      const available = new Set(status[section].map(entry => entry.path));
+      const selected = multiSelection[section];
+      for (const path of [...selected]) {
+        if (!available.has(path)) selected.delete(path);
+      }
+      if (multiAnchor[section] && !available.has(multiAnchor[section]!)) {
+        multiAnchor[section] = null;
+      }
+      if (multiSection === section && selected.size === 0) multiSection = null;
+    }
+  };
+
+  /** 大仓库/慢仓库的轮询基础间隔与退避上限 */
+  const currentBasePollInterval = (): number => (
+    workspaceFileCount > LARGE_WORKSPACE_FILE_THRESHOLD
+    || lastRefreshDurationMs > SLOW_REFRESH_THRESHOLD_MS
+      ? LARGE_POLL_INTERVAL_MS
+      : POLL_INTERVAL_MS
+  );
+  const currentMaxPollInterval = (): number => (
+    workspaceFileCount > LARGE_WORKSPACE_FILE_THRESHOLD
+    || lastRefreshDurationMs > SLOW_REFRESH_THRESHOLD_MS
+      ? LARGE_POLL_MAX_INTERVAL_MS
+      : POLL_MAX_INTERVAL_MS
+  );
+
+  /** 同步自动刷新按钮的按下态、文案与图标 */
+  const updateAutoRefreshButton = (): void => {
+    const button = toolbar.querySelector<HTMLButtonElement>('[data-action="toggle-auto-refresh"]');
+    if (!button) return;
+    const label = t(autoRefreshPaused ? 'workspace.resumeAutoRefresh' : 'workspace.pauseAutoRefresh');
+    button.setAttribute('aria-pressed', autoRefreshPaused ? 'true' : 'false');
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.innerHTML = getIcon(autoRefreshPaused ? 'play' : 'pause').value;
+  };
+
+  /** 同步底部提交入口条摘要：草稿已保存 / Amend 提示（不重复已暂存计数） */
+  const updateCommitBarSummary = (): void => {
+    const commitSummary = commitBar.querySelector<HTMLElement>('[data-role="commit-summary"]');
+    if (!commitSummary) return;
+    const formValues = getState().workspace.form;
+    const summary = formValues.amend
+      ? t('workspace.amendWarning')
+      : (formValues.subject.trim() || formValues.body.trim() ? t('workspace.draftSaved') : '');
+    commitSummary.textContent = summary;
+    commitSummary.hidden = summary === '';
   };
 
   /** 更新拖动比例并立即反映到布局 */
@@ -400,8 +515,8 @@ export function createWorkspaceView(
       && status.conflicted.length === 0;
 
     // 空分区只占自然高度，非空分区在空间不足时才有最小可视高度并可内部滚动
-    unstagedHost.classList.toggle('gm-workspace-section--empty', unstaged.length === 0);
-    stagedHost.classList.toggle('gm-workspace-section--empty', staged.length === 0);
+    unstagedHost.classList.toggle('gm-workspace-section--empty', unstaged.length === 0 || sectionCollapsed.unstaged);
+    stagedHost.classList.toggle('gm-workspace-section--empty', staged.length === 0 || sectionCollapsed.staged);
     applySplitLayout(unstaged.length, staged.length);
     // 整体干净：隐藏空分区与提交表单，换成居中的干净态指引
     root.classList.toggle('gm-workspace--clean', workspaceClean);
@@ -420,6 +535,12 @@ export function createWorkspaceView(
       viewMode: fileViewMode,
       emptyMessage: workspaceClean ? t('workspace.cleanBody') : null,
       otherSidePaths: stagedPaths,
+      multiSelectedPaths: multiSection === 'unstaged' ? multiSelection.unstaged : undefined,
+      collapsed: sectionCollapsed.unstaged,
+      onCollapsedChange: (collapsed) => {
+        sectionCollapsed.unstaged = collapsed;
+        sync();
+      },
     });
     stagedList.update({
       entries: staged,
@@ -428,6 +549,12 @@ export function createWorkspaceView(
       viewMode: fileViewMode,
       emptyMessage: null,
       otherSidePaths: unstagedPaths,
+      multiSelectedPaths: multiSection === 'staged' ? multiSelection.staged : undefined,
+      collapsed: sectionCollapsed.staged,
+      onCollapsedChange: (collapsed) => {
+        sectionCollapsed.staged = collapsed;
+        sync();
+      },
     });
     const canPush = status ? (status.remotes.length > 0 && status.currentBranch !== 'HEAD') : true;
     const pushDisabledReason = !status
@@ -447,8 +574,33 @@ export function createWorkspaceView(
       values: getState().workspace.form,
     });
     commitBar.hidden = workspaceClean;
-    const stagedCount = commitBar.querySelector<HTMLElement>('[data-role="staged-count"]');
-    if (stagedCount) stagedCount.textContent = String(staged.length);
+    updateCommitBarSummary();
+
+    const multiCount = multiSection ? multiSelection[multiSection].size : 0;
+    selectionBar.hidden = multiCount === 0 || workspaceClean;
+    if (multiCount > 0 && multiSection) {
+      const countEl = selectionBar.querySelector<HTMLElement>('[data-role="selection-count"]');
+      if (countEl) countEl.textContent = t('workspace.selectedCount', { n: multiCount });
+      const stageBtn = selectionBar.querySelector<HTMLButtonElement>('[data-action="batch-stage"]');
+      const unstageBtn = selectionBar.querySelector<HTMLButtonElement>('[data-action="batch-unstage"]');
+      const discardBtn = selectionBar.querySelector<HTMLButtonElement>('[data-action="batch-discard"]');
+      const sectionEntries = multiSection === 'staged' ? staged : unstaged;
+      const selectedEntries = sectionEntries.filter(item => multiSelection[multiSection!].has(item.path));
+      const hasConflict = selectedEntries.some(item => item.status === 'conflicted');
+      if (stageBtn) {
+        stageBtn.hidden = multiSection !== 'unstaged';
+        stageBtn.disabled = busy;
+      }
+      if (unstageBtn) {
+        unstageBtn.hidden = multiSection !== 'staged';
+        unstageBtn.disabled = busy;
+      }
+      if (discardBtn) {
+        discardBtn.hidden = multiSection !== 'unstaged';
+        discardBtn.disabled = busy || hasConflict;
+        discardBtn.title = hasConflict ? t('op.conflict') : t('workspace.discard');
+      }
+    }
     refreshError.hidden = !refreshFailed;
 
     const entry = status && selected ? findEntry(status, selected) : null;
@@ -632,8 +784,8 @@ export function createWorkspaceView(
     }
   };
 
-  /** 选中文件 */
-  const select = (path: string, section: WorkspaceSection): void => {
+  /** 激活单个文件作为当前预览 */
+  const activateSelection = (path: string, section: WorkspaceSection): void => {
     const current = getState().workspace.selected;
     if (current?.path === path && current.section === section) {
       // 再次点击已选中的文件：重新加载差异（文件可能在外部被修改）
@@ -643,6 +795,62 @@ export function createWorkspaceView(
     patchWorkspace({ selected: { path, section }, diff: null, diffError: false, diffLoading: false });
     sync();
     void loadDiff({ path, section });
+  };
+
+  /** 选中文件（带 Ctrl/Cmd/Shift 时进入多选批量操作） */
+  const select = (
+    path: string,
+    section: WorkspaceSection,
+    modifiers?: WorkspaceFileListSelectionModifiers,
+  ): void => {
+    const multi = Boolean(modifiers && (modifiers.ctrlKey || modifiers.metaKey || modifiers.shiftKey));
+    if (!multi) {
+      clearMultiSelection();
+      multiAnchor[section] = path;
+      activateSelection(path, section);
+      return;
+    }
+    const status = currentStatus();
+    if (!status) return;
+    if (multiSection !== section) {
+      multiSelection.unstaged.clear();
+      multiSelection.staged.clear();
+      multiSection = section;
+    }
+    const list = section === 'staged' ? status.staged : status.unstaged;
+    const selected = multiSelection[section];
+    if (modifiers!.shiftKey) {
+      const current = getState().workspace.selected;
+      const anchor = multiAnchor[section] ?? (current?.section === section ? current.path : path);
+      const anchorIndex = list.findIndex(entry => entry.path === anchor);
+      const targetIndex = list.findIndex(entry => entry.path === path);
+      if (anchorIndex >= 0 && targetIndex >= 0) {
+        const [from, to] = anchorIndex <= targetIndex
+          ? [anchorIndex, targetIndex]
+          : [targetIndex, anchorIndex];
+        for (let i = from; i <= to; i += 1) {
+          const entry = list[i];
+          if (entry) selected.add(entry.path);
+        }
+      } else {
+        selected.add(path);
+      }
+    } else if (selected.has(path)) {
+      selected.delete(path);
+    } else {
+      selected.add(path);
+    }
+    multiAnchor[section] = path;
+    if (selected.size === 0) multiSection = null;
+    // 预览跟随最后一次点击；同一文件不重复加载
+    const current = getState().workspace.selected;
+    if (!current || current.path !== path || current.section !== section) {
+      patchWorkspace({ selected: { path, section }, diff: null, diffError: false, diffLoading: false });
+      sync();
+      void loadDiff({ path, section });
+    } else {
+      sync();
+    }
   };
 
   /**
@@ -701,6 +909,7 @@ export function createWorkspaceView(
     const previous = getState().workspace.status;
     const current = getState().workspace.selected;
     const merged = mergeKnownStats(status, previous);
+    pruneMultiSelection(merged);
     const stillThere = current ? findEntry(merged, current) : null;
     const next = stillThere ? current : defaultSelection(merged);
     const selectionChanged = !stillThere;
@@ -736,6 +945,7 @@ export function createWorkspaceView(
     if (inFlight) return null;
     inFlight = true;
     const seq = ++statusSeq;
+    const startedAt = Date.now();
     if (!getState().workspace.status) {
       patchWorkspace({ loading: true });
       sync();
@@ -757,13 +967,18 @@ export function createWorkspaceView(
     }
     if (disposed || seq !== statusSeq) return null;
     failureCount = 0;
-    // 无变化时指数退避（上限 30s），有变化立即恢复 3s 基础节奏
+    lastRefreshDurationMs = Date.now() - startedAt;
+    workspaceFileCount = status.staged.length + status.unstaged.length;
+    // 无变化时指数退避，有变化立即恢复基础节奏；大仓库/慢请求使用更长的间隔与上限
     const signature = statusSignature(status);
     if (signature === lastStatusSignature) {
-      pollDelay = Math.min(pollDelay * 2, POLL_MAX_INTERVAL_MS);
+      pollDelay = Math.min(
+        Math.max(pollDelay * 2, currentBasePollInterval()),
+        currentMaxPollInterval(),
+      );
     } else {
       lastStatusSignature = signature;
-      pollDelay = POLL_INTERVAL_MS;
+      pollDelay = currentBasePollInterval();
     }
     lastStatusAt = Date.now();
     setState(s => { s.lastRefreshedAt = lastStatusAt; });
@@ -833,6 +1048,7 @@ export function createWorkspaceView(
       statusSeq += 1;
       const next = nextSelectionAfter(result.status, section, path, originalIndex);
       const merged = mergeKnownStats(result.status, currentStatus());
+      pruneMultiSelection(merged);
       patchWorkspace({
         status: merged,
         selected: next,
@@ -872,6 +1088,7 @@ export function createWorkspaceView(
       const otherList = otherSection === 'staged' ? result.status.staged : result.status.unstaged;
       const next = otherList[0] ? { path: otherList[0].path, section: otherSection } : null;
       const merged = mergeKnownStats(result.status, currentStatus());
+      clearMultiSelection();
       patchWorkspace({
         status: merged,
         selected: next,
@@ -881,6 +1098,75 @@ export function createWorkspaceView(
       });
       sync();
       if (next) void loadDiff(next);
+    } catch (error) {
+      const payload = formatOperationError(errorText(error), 'op.failed');
+      options.toast('error', payload.message, payload.copy);
+      await refreshNow();
+    } finally {
+      setBusy(false);
+      sync();
+    }
+  };
+
+  /** 多选批量操作：暂存 / 取消暂存 / 丢弃当前多选侧的文件 */
+  const runBatchAction = async (
+    kind: 'stage' | 'unstage' | 'discard',
+  ): Promise<void> => {
+    if (busy || !multiSection) return;
+    const section = multiSection;
+    const status = currentStatus();
+    if (!status) return;
+    const selected = multiSelection[section];
+    const list = section === 'staged' ? status.staged : status.unstaged;
+    const entries = list.filter(entry => selected.has(entry.path));
+    if (entries.length === 0) return;
+
+    if (kind === 'discard') {
+      if (entries.some(entry => entry.status === 'conflicted')) {
+        // 冲突文件不能 checkout 丢弃，与单文件动作保持一致
+        options.toast('error', t('op.conflict'));
+        return;
+      }
+      const ok = await options.confirm(
+        t('workspace.discardBatchConfirm', { n: entries.length }),
+        true,
+        t('workspace.discard'),
+      );
+      if (!ok) return;
+    }
+
+    setBusy(true);
+    try {
+      // 取消暂存重命名条目时同时重置旧路径，避免留下「已暂存删除 + 未跟踪新文件」
+      const targetPaths = kind === 'unstage'
+        ? entries.flatMap(entry => (entry.oldPath ? [entry.oldPath, entry.path] : [entry.path]))
+        : entries.map(entry => entry.path);
+      const result = kind === 'stage'
+        ? await options.service.stageFiles(options.directory, targetPaths)
+        : kind === 'unstage'
+          ? await options.service.unstageFiles(options.directory, targetPaths)
+          : await options.service.discardFiles(options.directory, targetPaths);
+      statusSeq += 1;
+      const merged = mergeKnownStats(result.status, currentStatus());
+      for (const entry of entries) {
+        multiSelection.unstaged.delete(entry.path);
+        multiSelection.staged.delete(entry.path);
+      }
+      multiAnchor[section] = null;
+      if (multiSelection[section].size === 0) multiSection = null;
+      pruneMultiSelection(merged);
+      const current = getState().workspace.selected;
+      const stillThere = current ? findEntry(merged, current) : null;
+      const next = stillThere ? current : defaultSelection(merged);
+      patchWorkspace({
+        status: merged,
+        selected: next,
+        diff: stillThere ? getState().workspace.diff : null,
+        diffError: false,
+        diffLoading: false,
+      });
+      sync();
+      if (!stillThere && next) void loadDiff(next);
     } catch (error) {
       const payload = formatOperationError(errorText(error), 'op.failed');
       options.toast('error', payload.message, payload.copy);
@@ -1085,12 +1371,16 @@ export function createWorkspaceView(
     busy: false,
     viewMode: fileViewMode,
     otherSidePaths: new Set(),
-    onSelect: path => select(path, 'unstaged'),
+    onSelect: (path, modifiers) => select(path, 'unstaged', modifiers),
     onAction: path => { void runAction('stage', path, 'unstaged'); },
     onAll: () => { void runAll('unstaged'); },
     onContextMenu: (event, path) => openMenu(event, path, 'unstaged'),
     onViewModeChange: setFileViewMode,
     onDiscard: path => { void runAction('discard', path, 'unstaged'); },
+    onCollapsedChange: (collapsed) => {
+      sectionCollapsed.unstaged = collapsed;
+      sync();
+    },
   });
 
   const stagedList = createWorkspaceFileList(stagedHost, {
@@ -1100,11 +1390,15 @@ export function createWorkspaceView(
     busy: false,
     viewMode: fileViewMode,
     otherSidePaths: new Set(),
-    onSelect: path => select(path, 'staged'),
+    onSelect: (path, modifiers) => select(path, 'staged', modifiers),
     onAction: path => { void runAction('unstage', path, 'staged'); },
     onAll: () => { void runAll('staged'); },
     onContextMenu: (event, path) => openMenu(event, path, 'staged'),
     onViewModeChange: setFileViewMode,
+    onCollapsedChange: (collapsed) => {
+      sectionCollapsed.staged = collapsed;
+      sync();
+    },
   });
 
   // 未暂存 / 已暂存之间的分隔条：上下拖动调整比例，双击复位为均分
@@ -1284,6 +1578,8 @@ export function createWorkspaceView(
     onChange: (values) => {
       patchWorkspace({ form: values });
       scheduleDraftSave(values);
+      // 只刷新底部入口条摘要，避免输入时触发列表/预览同步
+      updateCommitBarSummary();
       const toggledOn = values.amend && !amendWasOn;
       amendWasOn = values.amend;
       if (!values.amend) {
@@ -1440,19 +1736,35 @@ export function createWorkspaceView(
     }
   };
 
+  /** 暂停/恢复自动轮询（手动刷新始终可用） */
+  const toggleAutoRefresh = (): void => {
+    autoRefreshPaused = !autoRefreshPaused;
+    updateAutoRefreshButton();
+    if (autoRefreshPaused) {
+      stopPolling();
+      return;
+    }
+    if (active) {
+      pollDelay = currentBasePollInterval();
+      void refreshNow().finally(() => {
+        if (active && !disposed && !autoRefreshPaused) startPolling();
+      });
+    }
+  };
+
   /** 安排下一次轮询（递归 setTimeout，便于按状态变化动态退避） */
   const schedulePoll = (delay: number): void => {
-    if (!active || disposed) return;
+    if (!active || disposed || autoRefreshPaused) return;
     pollTimer = window.setTimeout(() => {
       pollTimer = null;
-      if (!active || disposed) return;
+      if (!active || disposed || autoRefreshPaused) return;
       // 标签页隐藏、窗口失焦或操作进行中：跳过本次请求，按当前节奏继续等待
       if (busy || document.visibilityState !== 'visible' || !windowFocused) {
         schedulePoll(pollDelay);
         return;
       }
       void refreshNow().finally(() => {
-        if (active && !disposed) schedulePoll(pollDelay);
+        if (active && !disposed && !autoRefreshPaused) schedulePoll(pollDelay);
       });
     }, delay);
   };
@@ -1477,21 +1789,21 @@ export function createWorkspaceView(
 
   const onFocus = (): void => {
     windowFocused = true;
-    if (!active || busy) return;
+    if (!active || busy || autoRefreshPaused) return;
     if (focusTimer !== null) window.clearTimeout(focusTimer);
     focusTimer = window.setTimeout(() => {
       focusTimer = null;
       if (!active) return;
-      pollDelay = POLL_INTERVAL_MS;
+      pollDelay = currentBasePollInterval();
       void refreshNow();
-      // 退避期间（最长 30s）回到窗口时立即恢复轮询节奏
+      // 退避期间回到窗口时立即恢复轮询节奏
       startPolling();
     }, FOCUS_DEBOUNCE_MS);
   };
 
   const onVisibilityChange = (): void => {
-    if (active && !busy && document.visibilityState === 'visible') {
-      pollDelay = POLL_INTERVAL_MS;
+    if (active && !busy && !autoRefreshPaused && document.visibilityState === 'visible') {
+      pollDelay = currentBasePollInterval();
       void refreshNow();
       startPolling();
     }
@@ -1527,7 +1839,8 @@ export function createWorkspaceView(
         && Date.now() - lastStatusAt < RECENT_STATUS_REUSE_MS
         && getState().workspace.status !== null;
       if (!recentlyRefreshed) void refreshNow();
-      startPolling();
+      pollDelay = currentBasePollInterval();
+      if (!autoRefreshPaused) startPolling();
     } else {
       closeCommitDialog();
       workspaceWindowHandle?.close();
@@ -1536,6 +1849,7 @@ export function createWorkspaceView(
     }
   };
 
+  updateAutoRefreshButton();
   sync();
 
   return {

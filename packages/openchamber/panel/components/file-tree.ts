@@ -31,6 +31,23 @@ export interface FileTreeFile {
 /** 树节点 */
 export type FileTreeNode = FileTreeDir | FileTreeFile;
 
+/** 按当前折叠状态展开后的可见行（渲染、虚拟滚动与键盘导航共用） */
+export type FlatFileTreeRow =
+  | {
+      kind: 'dir';
+      node: FileTreeDir;
+      tail: FileTreeDir;
+      label: string;
+      depth: number;
+      collapsed: boolean;
+    }
+  | {
+      kind: 'file';
+      node: FileTreeFile;
+      diff: FileDiff;
+      depth: number;
+    };
+
 /** 按名称排序（目录在前，文件在后；大小写/数字更符合资源管理器习惯） */
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
@@ -114,6 +131,46 @@ export function buildFileTree(diffs: FileDiff[]): FileTreeNode[] {
 }
 
 /**
+ * 把已构建的树按折叠状态扁平化为可见行
+ * @param nodes - 根层节点
+ * @param collapsedDirs - 已折叠目录（合并后的路径）
+ * @returns 可见行列表
+ */
+export function flattenFileTreeNodes(
+  nodes: FileTreeNode[],
+  collapsedDirs: ReadonlySet<string>,
+): FlatFileTreeRow[] {
+  const out: FlatFileTreeRow[] = [];
+  const visit = (list: FileTreeNode[], depth: number): void => {
+    for (const node of list) {
+      if (node.kind === 'dir') {
+        const { tail, label } = compactDir(node);
+        const collapsed = collapsedDirs.has(tail.path);
+        out.push({ kind: 'dir', node, tail, label, depth, collapsed });
+        if (!collapsed) visit(tail.children, depth + 1);
+      } else {
+        out.push({ kind: 'file', node, diff: node.diff, depth });
+      }
+    }
+  };
+  visit(nodes, 0);
+  return out;
+}
+
+/**
+ * 把文件差异列表按当前折叠状态扁平化为可见行
+ * @param diffs - 扁平的文件差异列表
+ * @param collapsedDirs - 已折叠目录
+ * @returns 可见行列表
+ */
+export function flattenFileTree(
+  diffs: FileDiff[],
+  collapsedDirs: ReadonlySet<string>,
+): FlatFileTreeRow[] {
+  return flattenFileTreeNodes(buildFileTree(diffs), collapsedDirs);
+}
+
+/**
  * 汇总子树的某个统计值
  * @param nodes - 子树
  * @param field - 统计字段
@@ -159,88 +216,69 @@ export interface FileTreeRenderOptions {
 }
 
 /**
- * 渲染文件目录树
- * @param diffs - 文件差异列表
+ * 根据扁平化行创建单个目录/文件行
+ * @param row - 扁平化后的可见行
  * @param options - 交互回调与状态
- * @returns 树容器
+ * @returns 行元素
  */
-export function renderFileTree(
-  diffs: FileDiff[],
+export function createFileTreeRow(
+  row: FlatFileTreeRow,
   options: FileTreeRenderOptions,
 ): HTMLElement {
-  const container = document.createElement('div');
-  container.className = 'gm-file-tree';
-  container.setAttribute('role', 'tree');
-
-  const nodes = buildFileTree(diffs);
-  for (const node of nodes) {
-    container.appendChild(renderNode(node, 0, options));
-  }
-  return container;
-}
-
-/**
- * 渲染单个节点
- * @param node - 树节点
- * @param depth - 层级（控制缩进）
- * @param options - 交互回调与状态
- * @returns 节点元素
- */
-function renderNode(
-  node: FileTreeNode,
-  depth: number,
-  options: FileTreeRenderOptions,
-): HTMLElement {
-  if (node.kind === 'file') {
-    const statusLabel = getStatusLabel(node.diff);
+  if (row.kind === 'file') {
+    const diff = row.diff;
+    const statusLabel = getStatusLabel(diff);
     const statusClass = getStatusClass(statusLabel);
-    const key = node.diff.id ?? node.path;
+    const key = diff.id ?? diff.path;
     const selected = options.selectedKey !== undefined
       ? options.selectedKey === key
-      : options.selectedPath === node.path;
-    const row = html`
+      : options.selectedPath === diff.path;
+    const element = html`
       <div
         class="gm-file-diff-item gm-file-tree-file${options.fileClass ? ` ${options.fileClass}` : ''}${selected ? ' gm-file-diff-item-selected' : ''}"
-        data-path="${node.path}"
+        data-path="${row.node.path}"
         data-key="${key}"
-        title="${node.diff.oldPath ? `${node.diff.oldPath} → ${node.path}` : node.path}"
+        data-depth="${row.depth}"
+        title="${diff.oldPath ? `${diff.oldPath} → ${diff.path}` : row.node.path}"
         role="treeitem"
+        aria-level="${row.depth + 1}"
         aria-selected="${selected ? 'true' : 'false'}"
-        style="padding-left: ${6 + depth * 16}px"
+        style="padding-left: ${6 + row.depth * 16}px"
       >
         <span class="gm-file-diff-status ${statusClass}">${statusLabel}</span>
-        <span class="gm-file-diff-path">${node.name}${node.diff.listSuffix ?? ''}</span>
-        ${node.diff.additions > 0
-          ? html`<span class="gm-file-diff-additions">+${node.diff.additions}</span>`
+        <span class="gm-file-diff-path">${row.node.name}${diff.listSuffix ?? ''}</span>
+        ${diff.additions > 0
+          ? html`<span class="gm-file-diff-additions">+${diff.additions}</span>`
           : ''}
-        ${node.diff.deletions > 0
-          ? html`<span class="gm-file-diff-deletions">-${node.diff.deletions}</span>`
+        ${diff.deletions > 0
+          ? html`<span class="gm-file-diff-deletions">-${diff.deletions}</span>`
           : ''}
       </div>
     `;
 
-    row.addEventListener('click', (event) => {
+    element.addEventListener('click', (event) => {
       event.stopPropagation();
-      options.onSelectFile(node.diff, row);
+      options.onSelectFile(diff, element);
     });
     if (options.onContextMenuFile) {
-      row.addEventListener('contextmenu', (event) => {
+      element.addEventListener('contextmenu', (event) => {
         event.preventDefault();
         event.stopPropagation();
-        options.onContextMenuFile!(event, node.diff);
+        options.onContextMenuFile!(event, diff);
       });
     }
-    return row;
+    return element;
   }
 
-  const { tail, label } = compactDir(node);
-  const collapsed = options.collapsedDirs.has(tail.path);
-  const row = html`
+  const { tail, label, depth, collapsed } = row;
+  const element = html`
     <div
-      class="gm-file-diff-item gm-file-tree-dir"
+      class="gm-file-diff-item gm-file-tree-dir${options.fileClass ? ` ${options.fileClass}` : ''}"
       data-dir-path="${tail.path}"
+      data-depth="${depth}"
       title="${tail.path}"
       role="treeitem"
+      aria-level="${depth + 1}"
       aria-expanded="${collapsed ? 'false' : 'true'}"
       style="padding-left: ${6 + depth * 16}px"
     >
@@ -254,25 +292,34 @@ function renderNode(
       </svg>
       <span class="gm-file-tree-name">${label}</span>
       <span class="gm-file-tree-stats" aria-hidden="true">
-        ${node.additions > 0 ? html`<span class="gm-file-diff-additions">+${node.additions}</span>` : ''}
-        ${node.deletions > 0 ? html`<span class="gm-file-diff-deletions">-${node.deletions}</span>` : ''}
+        ${row.node.additions > 0 ? html`<span class="gm-file-diff-additions">+${row.node.additions}</span>` : ''}
+        ${row.node.deletions > 0 ? html`<span class="gm-file-diff-deletions">-${row.node.deletions}</span>` : ''}
       </span>
     </div>
   `;
 
-  row.addEventListener('click', (event) => {
+  element.addEventListener('click', (event) => {
     event.stopPropagation();
     options.onToggleDir(tail.path);
   });
+  return element;
+}
 
-  const wrapper = document.createElement('div');
-  wrapper.className = 'gm-file-tree-branch';
-  wrapper.appendChild(row);
-
-  if (!collapsed) {
-    for (const child of tail.children) {
-      wrapper.appendChild(renderNode(child, depth + 1, options));
-    }
+/**
+ * 渲染文件目录树
+ * @param diffs - 文件差异列表
+ * @param options - 交互回调与状态
+ * @returns 树容器（本身只是行容器，role 由外层列表容器提供）
+ */
+export function renderFileTree(
+  diffs: FileDiff[],
+  options: FileTreeRenderOptions,
+): HTMLElement {
+  const container = document.createElement('div');
+  container.className = 'gm-file-tree';
+  container.setAttribute('role', 'none');
+  for (const row of flattenFileTree(diffs, options.collapsedDirs)) {
+    container.appendChild(createFileTreeRow(row, options));
   }
-  return wrapper;
+  return container;
 }

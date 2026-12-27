@@ -3,7 +3,7 @@
  * 覆盖树构建的排序、统计汇总、折叠渲染与点击/右键回调。
  */
 import { describe, it, expect, vi } from 'vitest';
-import { buildFileTree, renderFileTree } from '../components/file-tree';
+import { buildFileTree, flattenFileTree, renderFileTree } from '../components/file-tree';
 import type { FileDiff } from '../state';
 
 /** 构造文件差异 */
@@ -134,5 +134,24 @@ describe('renderFileTree', () => {
     file.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(true);
     expect(onContextMenuFile).toHaveBeenCalledWith(event, expect.objectContaining({ path: 'src/lib/util.ts' }));
+  });
+
+  it('树容器不嵌套 tree 角色，行带 aria-level/data-depth，扁平化跳过折叠目录子项', () => {
+    const container = renderFileTree(diffs, options());
+    expect(container.getAttribute('role')).toBe('none');
+    const dir = container.querySelector('[data-dir-path="src"]') as HTMLElement;
+    expect(dir.getAttribute('role')).toBe('treeitem');
+    expect(dir.getAttribute('aria-level')).toBe('1');
+    expect(dir.getAttribute('data-depth')).toBe('0');
+    const file = container.querySelector('[data-path="src/app.ts"]') as HTMLElement;
+    expect(file.getAttribute('aria-level')).toBe('2');
+    expect(file.getAttribute('data-depth')).toBe('1');
+    expect(file.getAttribute('tabindex')).toBeNull();
+
+    const openRows = flattenFileTree(diffs, new Set());
+    expect(openRows.map(row => row.kind)).toEqual(['dir', 'dir', 'file', 'file']);
+    const collapsedRows = flattenFileTree(diffs, new Set(['src']));
+    expect(collapsedRows.map(row => row.kind)).toEqual(['dir']);
+    expect(collapsedRows[0]?.kind === 'dir' && collapsedRows[0].collapsed).toBe(true);
   });
 });

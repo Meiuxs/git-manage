@@ -1583,14 +1583,23 @@ function createCommitItem(
 
   // 哈希列 / 日期列 / 作者列按显示设置开关；日期列隐藏时作者列接替右对齐
   // 列内容是本函数拼好的可信 HTML 片段，因此用 raw() 标记；其中的 git 文本已由 escapeText 转义
+  const authoredDate = new Date(commit.date);
+  const committedDate = commit.commitDate ? new Date(commit.commitDate) : null;
+  const shownDate = settings.preferCommitDate && committedDate ? committedDate : authoredDate;
   const dateValue = formatDate(
     settings.preferCommitDate && commit.commitDate ? commit.commitDate : commit.date,
   );
+  const authoredAbsolute = formatAbsoluteDate(authoredDate);
+  const committedAbsolute = committedDate ? formatAbsoluteDate(committedDate) : '';
+  // 悬停补充绝对时间与时区；提交时间与创作时间不同时分别展示
+  const dateTitle = committedAbsolute && committedAbsolute !== authoredAbsolute
+    ? `${t('commit.authoredDate')}: ${authoredAbsolute}\n${t('commit.committedDate')}: ${committedAbsolute}`
+    : (formatAbsoluteDate(shownDate) || dateValue);
   const hashCol = settings.showHash
     ? raw(`<span data-col="hash" class="gm-commit-col-hash" title="${escapeText(commit.hash)}">${escapeText(commit.shortHash)}</span>`)
     : '';
   const dateCol = settings.showDate
-    ? raw(`<span data-col="date" class="gm-commit-col-date" title="${escapeText(dateValue)}">${escapeText(dateValue)}</span>`)
+    ? raw(`<span data-col="date" class="gm-commit-col-date" title="${escapeText(dateTitle)}">${escapeText(dateValue)}</span>`)
     : '';
   const authorCol = settings.showAuthor
     ? raw(`<span data-col="author" class="gm-commit-col-author ${settings.showDate ? '' : 'gm-commit-col-author-shift'}" title="${escapeText(commit.authorName)}">${escapeText(commit.authorName)}</span>`)
@@ -1883,4 +1892,22 @@ function formatDate(dateStr: string): string {
   if (diffDay < 7) return t('time.daysAgo', { n: diffDay });
 
   return date.toLocaleDateString(getLang());
+}
+
+/**
+ * 绝对时间 + 时区（用于提交日期悬停 title）
+ * @param date 日期对象
+ * @returns 本地化的完整日期时间；非法日期返回空字符串
+ */
+function formatAbsoluteDate(date: Date): string {
+  if (Number.isNaN(date.getTime())) return '';
+  try {
+    return new Intl.DateTimeFormat(getLang(), {
+      dateStyle: 'medium',
+      timeStyle: 'medium',
+      timeZoneName: 'short',
+    }).format(date);
+  } catch {
+    return date.toLocaleString(getLang());
+  }
 }

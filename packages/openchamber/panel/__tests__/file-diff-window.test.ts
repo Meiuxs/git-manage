@@ -8,7 +8,7 @@ import { showTextDialog } from '../components/file-dialogs';
 import { createInitialState, getState, setState, NAV_DIFF_FILE_EVENT } from '../state';
 import type { FileDiff } from '../state';
 import type { ServiceClient } from '../service';
-import { setLocale } from '../i18n';
+import { setLocale, t } from '../i18n';
 import { selectDiffOption, diffOptionChecked } from './diff-options-helpers';
 
 /** 测试差异 */
@@ -349,5 +349,149 @@ describe('file-diff-window', () => {
 
     expect(document.getElementById('git-file-text-dialog')).toBeNull();
     expect(document.getElementById('git-file-diff-window')).toBeTruthy();
+  });
+
+  it('树状列表使用 tree/treeitem 语义，方向键切换文件并可折叠/展开目录', () => {
+    openWindow();
+    const overlay = document.getElementById('git-file-diff-window')!;
+    const list = overlay.querySelector('.gm-filediff-window-list') as HTMLElement;
+    const path = () => overlay.querySelector('[data-role="preview-path"]')?.textContent;
+    expect(overlay.getAttribute('role')).toBe('dialog');
+    expect(overlay.getAttribute('aria-modal')).toBe('true');
+    expect(overlay.querySelector('.gm-filediff-dialog')?.getAttribute('role')).toBeNull();
+    expect(list.getAttribute('role')).toBe('tree');
+    expect(list.getAttribute('aria-activedescendant')).toBeTruthy();
+    expect(overlay.querySelector('[data-dir-path="src"]')?.getAttribute('aria-level')).toBe('1');
+    expect(overlay.querySelector('[data-path="src/app.ts"]')?.getAttribute('aria-level')).toBe('2');
+
+    const press = (key: string, init: KeyboardEventInit = {}) => {
+      list.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, ...init }));
+    };
+    press('ArrowUp');
+    expect(path()).toBe('src/lib/util.ts');
+    press('End');
+    expect(path()).toBe('README.md');
+    press('Home');
+    expect(path()).toBe('src/lib/util.ts');
+    press('ArrowUp');
+    press('ArrowUp');
+    expect(overlay.querySelector('.gm-file-diff-item--active')?.getAttribute('data-dir-path')).toBe('src');
+    press('ArrowLeft');
+    expect(overlay.querySelector('[data-dir-path="src"]')?.getAttribute('aria-expanded')).toBe('false');
+    expect(overlay.querySelector('[data-path="src/app.ts"]')).toBeNull();
+    press('ArrowRight');
+    expect(overlay.querySelector('[data-dir-path="src"]')?.getAttribute('aria-expanded')).toBe('true');
+    expect(overlay.querySelector('[data-path="src/app.ts"]')).not.toBeNull();
+  });
+
+  it('扁平模式切换为 listbox/option 语义', () => {
+    openWindow();
+    const overlay = document.getElementById('git-file-diff-window')!;
+    const list = overlay.querySelector('.gm-filediff-window-list') as HTMLElement;
+    (overlay.querySelector('[data-view="flat"]') as HTMLElement).click();
+    expect(list.getAttribute('role')).toBe('listbox');
+    expect(overlay.querySelectorAll('[data-path][role="option"]').length).toBe(3);
+    expect(overlay.querySelector('.gm-file-tree')).toBeNull();
+  });
+
+  it('对话框焦点陷阱与关闭后焦点归还', () => {
+    const trigger = document.createElement('button');
+    document.body.appendChild(trigger);
+    trigger.focus();
+    const handle = openWindow();
+    const overlay = document.getElementById('git-file-diff-window')!;
+    expect(overlay.contains(document.activeElement)).toBe(true);
+
+    // 焦点意外跑到对话框外时，Tab 会拉回第一个可聚焦控件
+    trigger.focus();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    expect(overlay.contains(document.activeElement)).toBe(true);
+
+    handle.close();
+    expect(document.activeElement).toBe(trigger);
+    trigger.remove();
+  });
+
+  it('工具栏按钮与双击标题栏可最大化/还原大窗口', () => {
+    openWindow();
+    const overlay = document.getElementById('git-file-diff-window')!;
+    const dialog = overlay.querySelector('.gm-filediff-dialog') as HTMLElement;
+    const button = overlay.querySelector('[data-action="toggle-maximize"]') as HTMLButtonElement;
+    expect(button.getAttribute('aria-pressed')).toBe('false');
+    button.click();
+    expect(dialog.classList.contains('gm-filediff-dialog--maximized')).toBe(true);
+    expect(button.getAttribute('aria-pressed')).toBe('true');
+    expect(button.getAttribute('aria-label')).toBe(t('file.restoreWindow'));
+
+    (overlay.querySelector('.gm-filediff-toolbar') as HTMLElement)
+      .dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    expect(dialog.classList.contains('gm-filediff-dialog--maximized')).toBe(false);
+    expect(button.getAttribute('aria-label')).toBe(t('file.maximize'));
+  });
+
+  it('工作区大窗口支持按未暂存/已暂存/未跟踪筛选', () => {
+    openWindow({
+      diffs: [
+        { id: 'unstaged:a.ts', path: 'src/a.ts', status: 'modified', additions: 1, deletions: 0, lines: [] },
+        { id: 'staged:b.ts', path: 'src/b.ts', status: 'modified', additions: 1, deletions: 0, lines: [] },
+        { id: 'unstaged:u.ts', path: 'src/u.ts', status: 'untracked', additions: 1, deletions: 0, lines: [] },
+      ],
+      selectedPath: 'src/a.ts',
+    });
+    const overlay = document.getElementById('git-file-diff-window')!;
+    const select = overlay.querySelector('[data-role="side-filter"]') as HTMLSelectElement;
+    expect(select.hidden).toBe(false);
+    select.value = 'staged';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(Array.from(overlay.querySelectorAll('[data-key]')).map(el => el.getAttribute('data-key'))).toEqual(['staged:b.ts']);
+    select.value = 'untracked';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(Array.from(overlay.querySelectorAll('[data-key]')).map(el => el.getAttribute('data-key'))).toEqual(['unstaged:u.ts']);
+    select.value = 'unstaged';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(overlay.querySelectorAll('[data-key]')).toHaveLength(2);
+  });
+
+  it('超过 200 项时虚拟渲染列表，键盘仍可跳到末尾文件', () => {
+    const many: FileDiff[] = Array.from({ length: 260 }, (_, index) => ({
+      path: `src/file-${index}.ts`,
+      additions: 1,
+      deletions: 0,
+      lines: [],
+    }));
+    openWindow({ diffs: many, selectedPath: 'src/file-0.ts' });
+    const overlay = document.getElementById('git-file-diff-window')!;
+    const list = overlay.querySelector('.gm-filediff-window-list') as HTMLElement;
+    expect(list.classList.contains('gm-filediff-window-list--virtual')).toBe(true);
+    expect(overlay.querySelectorAll('[data-path]').length).toBeLessThan(260);
+    expect(overlay.querySelector('.gm-file-diff-virtual-spacer')).not.toBeNull();
+    list.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    expect(overlay.querySelector('[data-role="preview-path"]')?.textContent).toBe('src/file-259.ts');
+  });
+
+  it('差异加载失败提供重试与复制错误详情入口', async () => {
+    const loadDiff = vi.fn(async (): Promise<FileDiff> => {
+      throw new Error('boom-detail');
+    });
+    openWindow({ loadDiff });
+    const overlay = document.getElementById('git-file-diff-window')!;
+    await vi.waitFor(() => {
+      expect(overlay.querySelector('.gm-workspace-diff-error')).not.toBeNull();
+    });
+    const buttons = Array.from(overlay.querySelectorAll<HTMLButtonElement>('.gm-workspace-diff-retry'));
+    expect(buttons.map(button => button.textContent)).toEqual([t('workspace.retry'), t('file.copyErrorLog')]);
+    buttons[1]!.click();
+  });
+
+  it('大窗口提供快捷键帮助入口，Escape 先关闭帮助再关闭大窗口', () => {
+    openWindow();
+    const overlay = document.getElementById('git-file-diff-window')!;
+    (overlay.querySelector('[data-action="shortcuts"]') as HTMLElement).click();
+    expect(document.querySelectorAll('.gm-shortcuts-row').length).toBeGreaterThanOrEqual(8);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(document.querySelector('.gm-shortcuts-row')).toBeNull();
+    expect(document.getElementById('git-file-diff-window')).toBeTruthy();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(document.getElementById('git-file-diff-window')).toBeNull();
   });
 });

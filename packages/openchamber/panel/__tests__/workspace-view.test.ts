@@ -24,6 +24,7 @@ vi.mock('../components/file-dialogs', () => ({
 
 import { createWorkspaceView } from '../components/workspace-view';
 import { host } from '../host';
+import { t } from '../i18n';
 import { selectDiffOption, diffOptionChecked } from './diff-options-helpers';
 
 const baseStatus: WorkspaceStatus = {
@@ -1181,6 +1182,158 @@ describe('createWorkspaceView', () => {
     expect(document.getElementById('git-file-diff-window')).not.toBeNull();
     view.setActive(false);
     expect(document.getElementById('git-file-diff-window')).toBeNull();
+  });
+
+  it('底部提交入口条显示草稿状态，不再重复已暂存计数', async () => {
+    const service = createService();
+    const { view } = setup(service);
+    await view.refreshNow();
+    const summary = document.querySelector('.gm-workspace-commit-summary') as HTMLElement;
+    expect(summary).not.toBeNull();
+    expect(document.querySelector('[data-role="staged-count"]')).toBeNull();
+    expect(summary.hidden).toBe(true);
+
+    (document.querySelector('[data-action="open-commit"]') as HTMLElement).click();
+    fillSubject('标题');
+    expect(summary.hidden).toBe(false);
+    expect(summary.textContent).toBe(t('workspace.draftSaved'));
+  });
+
+  it('预览放大按钮带可见文字标签，双击标题栏可打开大窗口', async () => {
+    const service = createService();
+    const { view } = setup(service);
+    await view.refreshNow();
+    const expand = document.querySelector('.gm-workspace-diff-preview [data-action="expand"]') as HTMLElement;
+    expect(expand.querySelector('.gm-file-diff-expand-label')?.textContent).toBe(t('file.expand'));
+    const title = document.querySelector('.gm-workspace-diff-preview .gm-file-diff-preview-title') as HTMLElement;
+    title.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    expect(document.getElementById('git-file-diff-window')).not.toBeNull();
+  });
+
+  it('Ctrl 多选两个文件后出现批量操作条并一次暂存', async () => {
+    const service = createService();
+    const { view } = setup(service);
+    await view.refreshNow();
+    const row = (path: string) => document.querySelector(`.gm-workspace-section--unstaged [data-path="${path}"]`) as HTMLElement;
+    row('u1.ts').dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+    row('u2.ts').dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+    const bar = document.querySelector('.gm-workspace-selection-bar') as HTMLElement;
+    expect(bar.hidden).toBe(false);
+    expect(bar.querySelector('[data-role="selection-count"]')?.textContent).toContain('2');
+
+    (bar.querySelector('[data-action="batch-stage"]') as HTMLElement).click();
+    await vi.waitFor(() => {
+      expect(service.stageFiles).toHaveBeenCalledWith('/repo', ['u1.ts', 'u2.ts']);
+    });
+    expect(bar.hidden).toBe(true);
+  });
+
+  it('多选丢弃需要确认并一次丢弃所有选中路径', async () => {
+    const service = createService();
+    service.discardFiles.mockResolvedValue({
+      success: true,
+      status: { ...baseStatus, unstaged: [], staged: baseStatus.staged },
+    });
+    const { view, options } = setup(service);
+    await view.refreshNow();
+    const row = (path: string) => document.querySelector(`.gm-workspace-section--unstaged [data-path="${path}"]`) as HTMLElement;
+    row('u1.ts').dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+    row('u2.ts').dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+    (document.querySelector('.gm-workspace-selection-bar [data-action="batch-discard"]') as HTMLElement).click();
+    await vi.waitFor(() => {
+      expect(options.confirm).toHaveBeenCalledWith(
+        t('workspace.discardBatchConfirm', { n: 2 }),
+        true,
+        t('workspace.discard'),
+      );
+      expect(service.discardFiles).toHaveBeenCalledWith('/repo', ['u1.ts', 'u2.ts']);
+    });
+  });
+
+  it('已暂存侧多选后批量取消暂存', async () => {
+    const service = createService();
+    service.getWorkspaceStatus.mockResolvedValue({
+      ...baseStatus,
+      staged: [
+        { path: 's.ts', status: 'modified', additions: 1, deletions: 0 },
+        { path: 's2.ts', status: 'modified', additions: 2, deletions: 0 },
+      ],
+      unstaged: [],
+    });
+    service.unstageFiles.mockResolvedValue({
+      success: true,
+      status: { ...baseStatus, staged: [], unstaged: [] },
+    });
+    const { view } = setup(service);
+    await view.refreshNow();
+    const row = (path: string) => document.querySelector(`.gm-workspace-section--staged [data-path="${path}"]`) as HTMLElement;
+    row('s.ts').dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true }));
+    row('s2.ts').dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true }));
+    (document.querySelector('.gm-workspace-selection-bar [data-action="batch-unstage"]') as HTMLElement).click();
+    await vi.waitFor(() => {
+      expect(service.unstageFiles).toHaveBeenCalledWith('/repo', ['s.ts', 's2.ts']);
+    });
+  });
+
+  it('分区标题可折叠并收起对应列表，再次点击恢复', async () => {
+    const service = createService();
+    const { view } = setup(service);
+    await view.refreshNow();
+    const host = document.querySelector('.gm-workspace-section--unstaged') as HTMLElement;
+    (host.querySelector('[data-action="toggle-section"]') as HTMLElement).click();
+    expect(document.querySelector('.gm-workspace-section--unstaged .gm-workspace-section-list')).toBeNull();
+    expect(host.classList.contains('gm-workspace-section--empty')).toBe(true);
+    (host.querySelector('[data-action="toggle-section"]') as HTMLElement).click();
+    expect(document.querySelector('.gm-workspace-section--unstaged .gm-workspace-section-list')).not.toBeNull();
+  });
+
+  it('自动刷新可暂停/恢复，暂停期间不轮询且手动刷新仍可用', async () => {
+    vi.useFakeTimers();
+    const service = createService();
+    const { view } = setup(service);
+    view.setActive(true);
+    await vi.advanceTimersByTimeAsync(0);
+    const initialCalls = service.getWorkspaceStatus.mock.calls.length;
+    const pauseBtn = document.querySelector('[data-action="toggle-auto-refresh"]') as HTMLButtonElement;
+    expect(pauseBtn).not.toBeNull();
+    pauseBtn.click();
+    expect(pauseBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(pauseBtn.title).toBe(t('workspace.resumeAutoRefresh'));
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(service.getWorkspaceStatus.mock.calls.length).toBe(initialCalls);
+
+    pauseBtn.click();
+    expect(pauseBtn.getAttribute('aria-pressed')).toBe('false');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(service.getWorkspaceStatus.mock.calls.length).toBe(initialCalls + 1);
+    // 恢复后的首次刷新若无变化，按既有退避规则下一次间隔为 6s
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(service.getWorkspaceStatus.mock.calls.length).toBe(initialCalls + 2);
+    view.setActive(false);
+  });
+
+  it('大仓库状态刷新采用更长的轮询间隔', async () => {
+    vi.useFakeTimers();
+    const many = Array.from({ length: 600 }, (_, index) => ({
+      path: `f-${index}.ts`,
+      status: 'modified',
+      additions: 1,
+      deletions: 0,
+    }));
+    const service = createService();
+    service.getWorkspaceStatus.mockResolvedValue({ ...baseStatus, staged: [], unstaged: many });
+    const { view } = setup(service);
+    view.setActive(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(service.getWorkspaceStatus).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(service.getWorkspaceStatus).toHaveBeenCalledTimes(2);
+    // 大仓库退避到 16s（上限 30s）
+    await vi.advanceTimersByTimeAsync(15999);
+    expect(service.getWorkspaceStatus).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(service.getWorkspaceStatus).toHaveBeenCalledTimes(3);
+    view.setActive(false);
   });
 
 });

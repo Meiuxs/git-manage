@@ -4,6 +4,11 @@
  * 右侧检查器只有 320–480px，树状对比和逐行差异都施展不开。
  * 这里提供一个接近全屏的覆盖层：左侧文件树（可切扁平）、右侧完整差异。
  * 由「变更文件」标题栏的 ⤢、文件右键「新窗口显示差异」以及比较操作打开。
+ *
+ * 大窗口与内联预览共用键盘模型：
+ * - 焦点停留在列表容器上，方向键/Home/End 切换当前项，←/→ 折叠或展开目录
+ * - Enter/Space 激活，Shift+F10/ContextMenu 打开右键菜单
+ * - role=tree / listbox 随视图模式切换，aria-activedescendant 指向当前项
  */
 
 import { html } from '../html';
@@ -18,20 +23,52 @@ import {
   type DiffOptionsControlHandle,
 } from './diff-layout-toggle';
 import { createFileDiffRow } from './file-row';
-import { renderFileTree } from './file-tree';
+import {
+  renderFileTree,
+  flattenFileTree,
+  createFileTreeRow,
+  type FlatFileTreeRow,
+} from './file-tree';
 import { getStatusClass, getStatusLabel } from './file-status';
-import { isTopmostOverlay } from './overlay-stack';
 import { bindResizer, type ResizerHandle } from './resizer';
 import { copyDiffPath, editDiffSource, canEditSource } from './file-diff-actions';
+import {
+  createFileListKeyboard,
+  type FileListItem,
+  type FileListKeyboardHandle,
+} from './file-list-keyboard';
+import { setupDialogShell, showShortcutsDialog, type DialogShellHandle } from './dialogs';
+import { host } from '../host';
 
 /** 大窗口覆盖层 id（单例，重复打开先关闭旧的） */
 const OVERLAY_ID = 'git-file-diff-window';
 /** 左侧文件区默认宽度 */
 const DEFAULT_SIDE_WIDTH = 320;
+/** 超过该可见项数量启用窗口化渲染 */
+const VIRTUAL_THRESHOLD = 200;
+/** 虚拟窗口上下各多渲染的行数 */
+const VIRTUAL_OVERSCAN = 8;
+/** 虚拟列表固定行高（与 styles.css 的 --gm-filediff-virtual-row-h 保持一致） */
+const VIRTUAL_ROW_HEIGHT = 32;
 
 /** 列表项唯一标识：本地工作区同名文件可能分属未暂存/已暂存两侧 */
 function diffKeyOf(diff: FileDiff): string {
   return diff.id ?? diff.path;
+}
+
+/** 复制文本到剪贴板并给出结果反馈（错误详情复制用） */
+async function copyTextToClipboard(text: string): Promise<void> {
+  try {
+    await host.writeClipboard(text);
+  } catch {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      void host.toast({ kind: 'error', message: t('commit.copyFailed') }).catch(() => {});
+      return;
+    }
+  }
+  void host.toast({ kind: 'success', message: t('commit.copied') }).catch(() => {});
 }
 
 /** 大窗口打开参数 */
@@ -115,13 +152,30 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
   let loadedDiff: FileDiff | null = null;
   let loadingDiff = false;
   let diffError = false;
+  let diffErrorDetail = '';
   let diffSeq = 0;
   let query = '';
+  /** 工作区侧筛选：all / unstaged / staged / untracked */
+  let sideFilter: 'all' | 'unstaged' | 'staged' | 'untracked' = 'all';
   const collapsedDirs = new Set<string>();
   /** 显示选项菜单句柄 */
   let optionsControl: DiffOptionsControlHandle | null = null;
   /** 异步重载请求序号：旧响应晚到时丢弃 */
   let reloadSeq = 0;
+  let maximized = false;
+  let dialogShell: DialogShellHandle | null = null;
+  let keyboard: FileListKeyboardHandle | null = null;
+  /** 虚拟列表状态 */
+  let virtualMode = false;
+  let virtualRowsHost: HTMLElement | null = null;
+  let virtualTopSpacer: HTMLElement | null = null;
+  let virtualBottomSpacer: HTMLElement | null = null;
+  let virtualScrollTimer: number | null = null;
+  let currentItems: FileListItem[] = [];
+  let currentTreeRows: FlatFileTreeRow[] = [];
+  let currentVisibleDiffs: FileDiff[] = [];
+  /** 当前活动项（目录时仅保留 id，具体 depth/collapsed 以 currentItems 为准） */
+  let activeItem: FileListItem | null = null;
 
   /** 当前选中的元数据条目 */
   const currentDiff = (): FileDiff | null => (
@@ -132,8 +186,8 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
   const pressed = (view: 'tree' | 'flat'): string => (getState().diffViewMode === view ? 'true' : 'false');
 
   const overlay = html`
-    <div id="${OVERLAY_ID}" class="gm-filediff-overlay">
-      <div class="gm-filediff-dialog" role="dialog" aria-modal="true" aria-label="${options.title}">
+    <div id="${OVERLAY_ID}" class="gm-filediff-overlay" aria-label="${options.title}">
+      <div class="gm-filediff-dialog">
         <div class="gm-filediff-toolbar">
           <span class="gm-filediff-window-title">${options.title}</span>
           <span class="gm-filediff-window-stats" data-role="stats"></span>
@@ -146,16 +200,29 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
               aria-pressed="${pressed('flat')}"
               title="${t('file.flatView')}">${t('file.flatView')}</button>
           </span>
+          <button type="button" class="gm-filediff-close gm-filediff-maximize" data-action="toggle-maximize"
+            aria-pressed="false" title="${t('file.maximize')}" aria-label="${t('file.maximize')}">⤢</button>
+          <button type="button" class="gm-filediff-close" data-action="shortcuts"
+            title="${t('shortcuts.title')}" aria-label="${t('shortcuts.title')}">?</button>
           <button type="button" class="gm-filediff-close" data-action="close"
             aria-label="${t('sidebar.close')}" title="${t('sidebar.close')}">×</button>
         </div>
         <div class="gm-filediff-body">
           <div class="gm-filediff-side">
             <div class="gm-filediff-side-head">
-              <input type="search" class="gm-filediff-filter" data-role="filter"
-                placeholder="${t('file.filterPlaceholder')}" aria-label="${t('file.filterPlaceholder')}" />
+              <div class="gm-filediff-filter-row">
+                <input type="search" class="gm-filediff-filter" data-role="filter"
+                  placeholder="${t('file.filterPlaceholder')}" aria-label="${t('file.filterPlaceholder')}" />
+                <select class="gm-filediff-side-filter" data-role="side-filter" aria-label="${t('filter.title')}" hidden>
+                  <option value="all">${t('filter.all')}</option>
+                  <option value="unstaged">${t('workspace.unstaged')}</option>
+                  <option value="staged">${t('workspace.staged')}</option>
+                  <option value="untracked">${t('workspace.untracked')}</option>
+                </select>
+              </div>
             </div>
-            <div class="gm-filediff-window-list" role="tree"></div>
+            <div class="gm-filediff-window-list" id="gm-filediff-window-list" role="tree" tabindex="0"
+              aria-label="${t('file.changedFiles')}"></div>
           </div>
           <div class="gm-filediff-side-resizer" role="separator" aria-orientation="vertical"
             tabindex="0" aria-label="${t('file.resizeSidebar')}" title="${t('file.resizeSidebar')}"></div>
@@ -182,6 +249,8 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
     </div>
   `;
 
+  const dialogEl = overlay.querySelector('.gm-filediff-dialog') as HTMLElement;
+  const toolbarEl = overlay.querySelector('.gm-filediff-toolbar') as HTMLElement;
   const sideEl = overlay.querySelector('.gm-filediff-side') as HTMLElement;
   const listEl = overlay.querySelector('.gm-filediff-window-list') as HTMLElement;
   const contentEl = overlay.querySelector('[data-role="content"]') as HTMLElement;
@@ -191,6 +260,8 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
   const editSourceBtn = overlay.querySelector<HTMLButtonElement>('[data-action="edit-source"]');
   const windowStatsEl = overlay.querySelector('[data-role="stats"]') as HTMLElement;
   const filterEl = overlay.querySelector('[data-role="filter"]') as HTMLInputElement;
+  const sideFilterEl = overlay.querySelector('[data-role="side-filter"]') as HTMLSelectElement;
+  const maximizeBtn = overlay.querySelector<HTMLButtonElement>('[data-action="toggle-maximize"]');
 
   sideEl.style.width = `${sideWidth}px`;
   /** 同步窗口标题栏总统计 */
@@ -221,48 +292,93 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
   const close = (): void => {
     if (closed) return;
     closed = true;
+    if (virtualScrollTimer !== null) {
+      window.clearTimeout(virtualScrollTimer);
+      virtualScrollTimer = null;
+    }
     window.removeEventListener('resize', onWindowResize);
     window.removeEventListener(NAV_DIFF_FILE_EVENT, onNavFile);
     unsubscribeState();
     optionsControl?.dispose();
     optionsControl = null;
     resizerHandle?.dispose();
+    dialogShell?.dispose();
+    dialogShell = null;
     document.body.classList.remove('gm-resizing-h');
-    document.removeEventListener('keydown', onKeydown);
     overlay.remove();
   };
   (overlay as HTMLElement & { __close?: () => void }).__close = close;
-
-  /** Escape 关闭 */
-  const onKeydown = (event: KeyboardEvent): void => {
-    if (event.key === 'Escape') {
-      // 上层还有对话框（如另存为/确认）时，Escape 只交给最上层处理
-      if (!isTopmostOverlay(overlay)) return;
-      event.stopPropagation();
-      close();
-    }
-  };
-  document.addEventListener('keydown', onKeydown);
 
   overlay.querySelector('[data-action="close"]')?.addEventListener('click', close);
   overlay.addEventListener('click', (event) => {
     if (event.target === overlay) close();
   });
+  overlay.querySelector('[data-action="shortcuts"]')?.addEventListener('click', () => {
+    showShortcutsDialog();
+  });
+  maximizeBtn?.addEventListener('click', () => {
+    toggleMaximized();
+  });
+  toolbarEl.addEventListener('dblclick', (event) => {
+    if ((event.target as HTMLElement).closest('button, input, select, textarea')) return;
+    toggleMaximized();
+  });
 
-  /** 当前过滤后的差异列表 */
+  /** 最大化/还原大窗口（双击标题栏或工具栏按钮） */
+  function toggleMaximized(): void {
+    maximized = !maximized;
+    dialogEl.classList.toggle('gm-filediff-dialog--maximized', maximized);
+    if (maximizeBtn) {
+      const label = t(maximized ? 'file.restoreWindow' : 'file.maximize');
+      maximizeBtn.setAttribute('aria-pressed', maximized ? 'true' : 'false');
+      maximizeBtn.title = label;
+      maximizeBtn.setAttribute('aria-label', label);
+      maximizeBtn.textContent = maximized ? '⤡' : '⤢';
+    }
+  }
+
+  /** 当前过滤后的差异列表（路径 + 所在侧/未跟踪筛选） */
   const visibleDiffs = (): FileDiff[] => {
     const needle = query.trim().toLowerCase();
-    if (!needle) return diffs;
-    return diffs.filter(diff => (
-      diff.path.toLowerCase().includes(needle)
-      || (diff.oldPath?.toLowerCase().includes(needle) ?? false)
-    ));
+    return diffs.filter((diff) => {
+      if (needle) {
+        const pathMatch = diff.path.toLowerCase().includes(needle)
+          || (diff.oldPath?.toLowerCase().includes(needle) ?? false);
+        if (!pathMatch) return false;
+      }
+      if (sideFilter === 'all') return true;
+      if (sideFilter === 'untracked') return diff.status === 'untracked';
+      const id = diff.id ?? '';
+      return sideFilter === 'staged' ? id.startsWith('staged:') : id.startsWith('unstaged:');
+    });
   };
 
-  /** 同步列表中所有条目的选中色 */
+  /** 是否包含工作区两侧标识（决定是否显示侧筛选下拉） */
+  const hasWorkspaceSides = (): boolean => diffs.some((diff) => (
+    diff.id?.startsWith('staged:') || diff.id?.startsWith('unstaged:')
+  ));
+
+  /** 当前可见树行（树状模式）或文件行（扁平模式） */
+  const buildCurrentRows = (visible: FileDiff[]): FlatFileTreeRow[] => {
+    if (getState().diffViewMode === 'tree') {
+      return flattenFileTree(visible, collapsedDirs);
+    }
+    return visible.map(diff => ({ kind: 'file', node: { kind: 'file', name: diff.path, path: diff.path, diff }, diff, depth: 0 }));
+  };
+
+  const itemFromTreeRow = (row: FlatFileTreeRow): FileListItem => (
+    row.kind === 'file'
+      ? { id: `file:${diffKeyOf(row.diff)}`, kind: 'file', key: diffKeyOf(row.diff), depth: row.depth }
+      : { id: `dir:${row.tail.path}`, kind: 'dir', dirPath: row.tail.path, depth: row.depth, collapsed: row.collapsed }
+  );
+
+  /** 同步列表中所有条目的选中色与 aria-selected */
   const updateSelectionClasses = (): void => {
-    listEl.querySelectorAll('[data-key]').forEach(el => {
-      el.classList.toggle('gm-file-diff-item-selected', el.getAttribute('data-key') === selectedKey);
+    listEl.querySelectorAll('[data-key]').forEach((el) => {
+      const row = el as HTMLElement;
+      const active = row.getAttribute('data-key') === selectedKey;
+      row.classList.toggle('gm-file-diff-item-selected', active);
+      row.setAttribute('aria-selected', active ? 'true' : 'false');
     });
   };
 
@@ -289,7 +405,15 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
       loadingEl.className = 'gm-workspace-diff-loading';
       loadingEl.setAttribute('role', 'status');
       loadingEl.textContent = t('compare.loading');
-      contentEl.appendChild(loadingEl);
+      const skeleton = document.createElement('div');
+      skeleton.className = 'gm-file-diff-skeleton';
+      skeleton.setAttribute('aria-hidden', 'true');
+      for (let i = 0; i < 4; i += 1) {
+        const bar = document.createElement('span');
+        bar.className = 'gm-file-diff-skeleton-bar';
+        skeleton.appendChild(bar);
+      }
+      contentEl.append(loadingEl, skeleton);
       return;
     }
     if (options.loadDiff && diffError) {
@@ -306,6 +430,14 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
       retry.textContent = t('workspace.retry');
       retry.addEventListener('click', () => { void loadSelectedDiff(); });
       errorEl.append(message, retry);
+      if (diffErrorDetail) {
+        const copy = document.createElement('button');
+        copy.type = 'button';
+        copy.className = 'gm-workspace-diff-retry';
+        copy.textContent = t('file.copyErrorLog');
+        copy.addEventListener('click', () => { void copyTextToClipboard(diffErrorDetail); });
+        errorEl.append(copy);
+      }
       contentEl.appendChild(errorEl);
       return;
     }
@@ -354,6 +486,7 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
     }
     loadingDiff = true;
     diffError = false;
+    diffErrorDetail = '';
     loadedDiff = null;
     renderPreview();
     try {
@@ -367,6 +500,7 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
       console.error(JSON.stringify({ prefix: '[file-diff-window]', event: 'diff_error', error: String(error) }));
       loadingDiff = false;
       diffError = true;
+      diffErrorDetail = error instanceof Error ? error.message : String(error);
       renderPreview();
     }
   }
@@ -409,11 +543,64 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
     renderContent();
   };
 
+  /** 查找当前渲染的项对应 DOM 行 */
+  const rowElementOf = (item: FileListItem): HTMLElement | null => {
+    if (item.kind === 'file' && item.key !== undefined) {
+      return Array.from(listEl.querySelectorAll<HTMLElement>('[data-key]'))
+        .find(el => el.getAttribute('data-key') === item.key) ?? null;
+    }
+    if (item.kind === 'dir' && item.dirPath !== undefined) {
+      return Array.from(listEl.querySelectorAll<HTMLElement>('[data-dir-path]'))
+        .find(el => el.getAttribute('data-dir-path') === item.dirPath) ?? null;
+    }
+    return null;
+  };
+
+  /** 当前活动项（以最新可见项为准；无活动项时回退到选中文件或首项） */
+  const getActiveItem = (): FileListItem | null => {
+    if (activeItem) {
+      const found = currentItems.find(item => item.id === activeItem!.id);
+      if (found) return found;
+    }
+    if (selectedKey) {
+      const selected = currentItems.find(item => item.kind === 'file' && item.key === selectedKey);
+      if (selected) return selected;
+    }
+    return currentItems[0] ?? null;
+  };
+
+  /** 让当前活动项滚动到可视区；虚拟列表按索引重算窗口 */
+  const scrollActiveIntoView = (): void => {
+    const active = getActiveItem();
+    if (!active) return;
+    const index = currentItems.findIndex(item => item.id === active.id);
+    if (index < 0) return;
+    if (virtualMode) {
+      const viewport = listEl.clientHeight || VIRTUAL_ROW_HEIGHT * 20;
+      const rowTop = index * VIRTUAL_ROW_HEIGHT;
+      const rowBottom = rowTop + VIRTUAL_ROW_HEIGHT;
+      if (rowTop < listEl.scrollTop) {
+        listEl.scrollTop = rowTop;
+        renderVirtualWindow();
+      } else if (rowBottom > listEl.scrollTop + viewport) {
+        listEl.scrollTop = Math.max(0, rowBottom - viewport);
+        renderVirtualWindow();
+      }
+      keyboard?.sync();
+      return;
+    }
+    rowElementOf(active)?.scrollIntoView?.({ block: 'nearest' });
+    keyboard?.sync();
+  };
+
   /** 按列表唯一标识选中文件并刷新预览 */
   const selectKey = (key: string): void => {
+    activeItem = { id: `file:${key}`, kind: 'file', key, depth: 0 };
     if (key === selectedKey) {
       const current = currentDiff();
       if (current) options.onShowDiff?.(current.path, current);
+      updateSelectionClasses();
+      scrollActiveIntoView();
       return;
     }
     selectedKey = key;
@@ -428,10 +615,7 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
       void loadSelectedDiff();
     }
     updateSelectionClasses();
-    // 用属性比较查找当前行，避免把含引号/方括号的路径拼进选择器
-    const row = Array.from(listEl.querySelectorAll<HTMLElement>('[data-key]'))
-      .find(el => el.getAttribute('data-key') === key);
-    row?.scrollIntoView?.({ block: 'nearest' });
+    scrollActiveIntoView();
   };
 
   /** 兼容旧选择接口：按路径或唯一标识选中 */
@@ -441,50 +625,146 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
     if (target) selectKey(diffKeyOf(target));
   };
 
-  const renderList = (): void => {
-    const visible = visibleDiffs();
-    listEl.innerHTML = '';
-    if (visible.length === 0) {
-      listEl.innerHTML = `<div class="gm-file-diff-empty">${t('file.noChanges')}</div>`;
-      return;
-    }
-
-    if (getState().diffViewMode === 'tree') {
-      listEl.appendChild(renderFileTree(visible, {
-        selectedKey,
-        collapsedDirs,
-        onToggleDir: (dirPath) => {
-          if (collapsedDirs.has(dirPath)) collapsedDirs.delete(dirPath);
-          else collapsedDirs.add(dirPath);
-          renderList();
-          updateSelectionClasses();
-        },
-        onSelectFile: (diff) => selectKey(diffKeyOf(diff)),
-        onContextMenuFile: (event, diff) => {
-          event.preventDefault();
-          options.onFileContextMenu?.(event, diff, () => selectKey(diffKeyOf(diff)));
-        },
-        fileClass: 'gm-file-diff-tree-row',
-      }));
-      return;
-    }
-
-    for (const diff of visible) {
+  /** 树状模式下创建单个文件树行 */
+  const treeRenderOptions = (): Parameters<typeof createFileTreeRow>[1] => ({
+    selectedKey,
+    collapsedDirs,
+    onToggleDir: (dirPath) => {
+      activeItem = { id: `dir:${dirPath}`, kind: 'dir', dirPath, depth: 0 };
+      if (collapsedDirs.has(dirPath)) collapsedDirs.delete(dirPath);
+      else collapsedDirs.add(dirPath);
+      renderList();
+    },
+    onSelectFile: (diff) => {
       const key = diffKeyOf(diff);
-      listEl.appendChild(createFileDiffRow(diff, {
-        selected: key === selectedKey,
-        key,
-        onClick: (event) => {
-          event.stopPropagation();
+      activeItem = { id: `file:${key}`, kind: 'file', key, depth: 0 };
+      selectKey(key);
+    },
+    onContextMenuFile: (event, diff) => {
+      event.preventDefault();
+      options.onFileContextMenu?.(event, diff, () => selectKey(diffKeyOf(diff)));
+    },
+    fileClass: 'gm-file-diff-tree-row',
+  });
+
+  /** 创建扁平模式文件行 */
+  const createFlatRow = (diff: FileDiff): HTMLElement => {
+    const key = diffKeyOf(diff);
+    return createFileDiffRow(diff, {
+      selected: key === selectedKey,
+      key,
+      onClick: (event) => {
+        event.stopPropagation();
+        activeItem = { id: `file:${key}`, kind: 'file', key, depth: 0 };
+        selectKey(key);
+      },
+      onContextMenu: (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        options.onFileContextMenu?.(event, diff, () => {
+          activeItem = { id: `file:${key}`, kind: 'file', key, depth: 0 };
           selectKey(key);
-        },
-        onContextMenu: (event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          options.onFileContextMenu?.(event, diff, () => selectKey(key));
-        },
-      }));
+        });
+      },
+    });
+  };
+
+  /** 重新计算虚拟窗口并只渲染可视区域行 */
+  const renderVirtualWindow = (): void => {
+    if (!listEl || !virtualMode || !virtualRowsHost) return;
+    virtualScrollTimer = null;
+    const total = currentItems.length;
+    const viewport = listEl.clientHeight || VIRTUAL_ROW_HEIGHT * 20;
+    const first = Math.max(0, Math.floor(listEl.scrollTop / VIRTUAL_ROW_HEIGHT) - VIRTUAL_OVERSCAN);
+    const visibleCount = Math.ceil(viewport / VIRTUAL_ROW_HEIGHT) + VIRTUAL_OVERSCAN * 2;
+    const last = Math.min(total, first + visibleCount);
+    virtualRowsHost.innerHTML = '';
+    if (virtualTopSpacer) virtualTopSpacer.style.height = `${first * VIRTUAL_ROW_HEIGHT}px`;
+    if (virtualBottomSpacer) virtualBottomSpacer.style.height = `${Math.max(0, total - last) * VIRTUAL_ROW_HEIGHT}px`;
+    const treeMode = getState().diffViewMode === 'tree';
+    for (let i = first; i < last; i += 1) {
+      if (treeMode) {
+        const rowData = currentTreeRows[i];
+        if (rowData) virtualRowsHost.appendChild(createFileTreeRow(rowData, treeRenderOptions()));
+      } else {
+        const diff = currentVisibleDiffs[i];
+        if (diff) virtualRowsHost.appendChild(createFlatRow(diff));
+      }
     }
+    keyboard?.sync();
+  };
+
+  const renderList = (): void => {
+    if (virtualScrollTimer !== null) {
+      window.clearTimeout(virtualScrollTimer);
+      virtualScrollTimer = null;
+    }
+    const visible = visibleDiffs();
+    currentVisibleDiffs = visible;
+    const treeMode = getState().diffViewMode === 'tree';
+    currentTreeRows = buildCurrentRows(visible);
+    currentItems = treeMode
+      ? currentTreeRows.map(itemFromTreeRow)
+      : visible.map(diff => ({ id: `file:${diffKeyOf(diff)}`, kind: 'file', key: diffKeyOf(diff), depth: 0 }));
+    listEl.setAttribute('role', treeMode ? 'tree' : 'listbox');
+    listEl.setAttribute('aria-label', t('file.changedFiles'));
+    sideFilterEl.hidden = !hasWorkspaceSides();
+    sideFilterEl.value = sideFilter;
+    listEl.innerHTML = '';
+    virtualMode = false;
+    virtualRowsHost = null;
+    virtualTopSpacer = null;
+    virtualBottomSpacer = null;
+
+    if (currentItems.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'gm-file-diff-empty';
+      if (diffs.length === 0) {
+        empty.textContent = t('file.noChanges');
+      } else {
+        const message = document.createElement('span');
+        message.textContent = t('search.noMatch');
+        const clear = document.createElement('button');
+        clear.type = 'button';
+        clear.className = 'gm-workspace-filter-clear';
+        clear.textContent = t('filter.clear');
+        clear.addEventListener('click', () => {
+          query = '';
+          sideFilter = 'all';
+          filterEl.value = '';
+          sideFilterEl.value = 'all';
+          renderList();
+          filterEl.focus({ preventScroll: true });
+        });
+        empty.append(message, clear);
+      }
+      listEl.appendChild(empty);
+      keyboard?.sync();
+      return;
+    }
+
+    if (currentItems.length > VIRTUAL_THRESHOLD) {
+      virtualMode = true;
+      listEl.classList.add('gm-filediff-window-list--virtual');
+      virtualTopSpacer = document.createElement('div');
+      virtualTopSpacer.className = 'gm-file-diff-virtual-spacer';
+      virtualRowsHost = document.createElement('div');
+      virtualRowsHost.className = 'gm-file-diff-virtual-rows';
+      virtualBottomSpacer = document.createElement('div');
+      virtualBottomSpacer.className = 'gm-file-diff-virtual-spacer';
+      listEl.append(virtualTopSpacer, virtualRowsHost, virtualBottomSpacer);
+      renderVirtualWindow();
+    } else if (treeMode) {
+      listEl.classList.remove('gm-filediff-window-list--virtual');
+      listEl.appendChild(renderFileTree(visible, treeRenderOptions()));
+    } else {
+      listEl.classList.remove('gm-filediff-window-list--virtual');
+      for (const diff of visible) listEl.appendChild(createFlatRow(diff));
+    }
+    updateSelectionClasses();
+    keyboard?.sync();
+    // 初次渲染/过滤后确保当前选中文件在窗口内可见
+    scrollActiveIntoView();
   };
 
   const updateViewButtons = (): void => {
@@ -560,16 +840,20 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
 
   /** 差异列表刷新后同步统计、列表与预览 */
   const applyDiffs = (next: FileDiff[]): void => {
-    const previous = currentDiff();
+    const previousDiff = currentDiff();
     const previousKey = selectedKey;
     diffs = next;
     if (!selectedKey || !diffs.some(item => diffKeyOf(item) === selectedKey)) {
       // 优先沿用同路径（如暂存动作把文件从一侧移到另一侧），再退回首个文件
-      const replacement = previous ? diffs.find(item => item.path === previous.path) : null;
+      const replacement = previousDiff ? diffs.find(item => item.path === previousDiff.path) : null;
       const target = replacement ?? diffs[0] ?? null;
       selectedKey = target ? diffKeyOf(target) : null;
     }
     const keyChanged = selectedKey !== previousKey;
+    if (activeItem) {
+      const stillExists = currentItems.some(item => item.id === activeItem!.id);
+      if (!stillExists) activeItem = null;
+    }
     updateWindowStats();
     renderList();
     updateSelectionClasses();
@@ -582,7 +866,7 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
     }
   };
 
-  /** 全局显示状态变化：换行/列表视图/工作区同步，差异列表 / 忽略空白按数据源同步 */
+  // 全局显示状态变化：换行/列表视图/工作区同步，差异列表 / 忽略空白按数据源同步
   const unsubscribeState = subscribeFields(['diffWrapLines', 'diffs', 'diffIgnoreWhitespace', 'diffViewMode', 'workspace'], (changed) => {
     if (closed) return;
     if (changed.includes('diffViewMode')) {
@@ -618,6 +902,46 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
     renderList();
     updateSelectionClasses();
   });
+  sideFilterEl.addEventListener('change', () => {
+    const value = sideFilterEl.value;
+    sideFilter = value === 'unstaged' || value === 'staged' || value === 'untracked' ? value : 'all';
+    renderList();
+    updateSelectionClasses();
+  });
+
+  // 左侧列表虚拟滚动：节流后重绘窗口
+  listEl.addEventListener('scroll', () => {
+    if (!virtualMode || virtualScrollTimer !== null) return;
+    virtualScrollTimer = window.setTimeout(() => {
+      if (!closed) renderVirtualWindow();
+    }, 0);
+  });
+
+  // 统一键盘控制器：树状/扁平、内联/大窗口行为一致
+  keyboard = createFileListKeyboard({
+    list: listEl,
+    getItems: () => currentItems,
+    getActive: () => getActiveItem(),
+    setActive: (item) => { activeItem = item; },
+    onSelectFile: (item) => {
+      if (item.key !== undefined) selectKey(item.key);
+    },
+    onToggleDir: (item) => {
+      if (item.dirPath === undefined) return;
+      activeItem = item;
+      if (collapsedDirs.has(item.dirPath)) collapsedDirs.delete(item.dirPath);
+      else collapsedDirs.add(item.dirPath);
+      renderList();
+    },
+    onContextMenu: (event, item) => {
+      if (item.key === undefined) return;
+      const diff = diffs.find(entry => diffKeyOf(entry) === item.key);
+      if (diff) options.onFileContextMenu?.(event, diff, () => selectKey(item.key!));
+    },
+    getRowElement: rowElementOf,
+    onActiveChange: () => scrollActiveIntoView(),
+  });
+  listEl.addEventListener('keydown', (event) => keyboard?.onKeydown(event));
 
   // 左侧宽度拖动（双击复位）
   const resizer = overlay.querySelector('.gm-filediff-side-resizer') as HTMLElement;
@@ -648,11 +972,11 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
   });
 
   document.body.appendChild(overlay);
+  dialogShell = setupDialogShell(overlay, { onEscape: close });
   renderList();
   void loadSelectedDiff();
   updateViewButtons();
-  overlay.setAttribute('tabindex', '-1');
-  overlay.focus?.();
+  listEl.focus({ preventScroll: true });
 
   return { close, select };
 }

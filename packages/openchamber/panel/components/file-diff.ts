@@ -22,10 +22,15 @@ import {
   type DiffOptionsControlHandle,
 } from './diff-layout-toggle';
 import { createFileDiffRow } from './file-row';
-import { renderFileTree } from './file-tree';
+import { renderFileTree, flattenFileTree } from './file-tree';
 import { getStatusClass, getStatusLabel } from './file-status';
 import { bindResizer, type ResizerHandle } from './resizer';
 import { copyDiffPath, editDiffSource, canEditSource } from './file-diff-actions';
+import {
+  createFileListKeyboard,
+  type FileListItem,
+  type FileListKeyboardHandle,
+} from './file-list-keyboard';
 
 /** 变更文件列表默认占差异区的比例 */
 const DEFAULT_LIST_RATIO = 0.34;
@@ -51,6 +56,10 @@ export function createFileDiffPanel(
   let listContainer: HTMLElement | null = null;
   let previewContainer: HTMLElement | null = null;
   let selectedPath: string | null = null;
+  /** 列表键盘活动项（目录/文件） */
+  let activeItem: FileListItem | null = null;
+  let fileKeyboard: FileListKeyboardHandle | null = null;
+  let currentListItems: FileListItem[] = [];
   let unsubscribe: (() => void) | null = null;
   let titleEl: HTMLElement | null = null;
   let splitAreaEl: HTMLElement | null = null;
@@ -125,9 +134,11 @@ export function createFileDiffPanel(
   /** 选中文件并渲染内联差异 */
   const selectFile = (path: string): void => {
     selectedPath = path;
+    activeItem = { id: `file:${path}`, kind: 'file', key: path, depth: 0 };
     const diff = getState().diffs.find(d => d.path === path) || null;
     renderPreview(diff);
     updateSelectionClasses();
+    fileKeyboard?.sync();
   };
 
   /** 跳到上/下一个变更文件（循环），同步列表滚动 */
@@ -141,8 +152,10 @@ export function createFileDiffPanel(
     const diff = diffs[next];
     if (!diff) return;
     selectedPath = diff.path;
+    activeItem = { id: `file:${diff.path}`, kind: 'file', key: diff.path, depth: 0 };
     renderPreview(diff);
     updateSelectionClasses();
+    fileKeyboard?.sync();
     const row = Array.from(listContainer?.querySelectorAll<HTMLElement>('[data-path]') ?? [])
       .find(el => el.getAttribute('data-path') === diff.path);
     row?.scrollIntoView?.({ block: 'nearest' });
@@ -230,8 +243,8 @@ export function createFileDiffPanel(
           <button type="button" class="gm-file-diff-wrap" data-action="next-file"
             title="${t('file.nextFile')}" aria-label="${t('file.nextFile')}">↓</button>
           ${optionsControl.element}
-          <button type="button" class="gm-file-diff-expand" data-action="expand"
-            aria-label="${t('file.expand')}" title="${t('file.expand')}">⤢</button>
+          <button type="button" class="gm-file-diff-expand gm-file-diff-expand--labeled" data-action="expand"
+            aria-label="${t('file.expand')}" title="${t('file.expand')}">⤢<span class="gm-file-diff-expand-label">${t('file.expand')}</span></button>
         </span>
       </div>
     `;
@@ -254,6 +267,11 @@ export function createFileDiffPanel(
     title.querySelector('[data-action="next-file"]')?.addEventListener('click', (event) => {
       event.stopPropagation();
       navigateFile(1);
+    });
+    // 与工作区预览一致：双击标题栏快速打开差异大窗口
+    title.addEventListener('dblclick', (event) => {
+      if ((event.target as HTMLElement).closest('button, input, select, textarea')) return;
+      openWindow();
     });
     previewContainer.appendChild(title);
 
@@ -391,6 +409,7 @@ export function createFileDiffPanel(
       if (dirRow) {
         const dirPath = dirRow.getAttribute('data-dir-path');
         if (!dirPath) return;
+        activeItem = { id: `dir:${dirPath}`, kind: 'dir', dirPath, depth: 0 };
         if (collapsedDirs.has(dirPath)) collapsedDirs.delete(dirPath);
         else collapsedDirs.add(dirPath);
         renderFileList();
@@ -406,29 +425,64 @@ export function createFileDiffPanel(
       }
     });
 
-    // 键盘选择文件：↑/↓/Home/End 在可见行之间移动并即时预览
-    listContainer.addEventListener('keydown', (e) => {
-      if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return;
-      const rows = Array.from(listContainer?.querySelectorAll<HTMLElement>('[data-path]') ?? []);
-      if (rows.length === 0) return;
-      e.preventDefault();
-
-      const current = selectedPath
-        ? rows.findIndex(row => row.getAttribute('data-path') === selectedPath)
-        : -1;
-      let next: number;
-      if (e.key === 'Home') next = 0;
-      else if (e.key === 'End') next = rows.length - 1;
-      else if (e.key === 'ArrowUp') next = current <= 0 ? 0 : current - 1;
-      else next = current < 0 ? 0 : Math.min(rows.length - 1, current + 1);
-
-      const row = rows[next]!;
-      const path = row.getAttribute('data-path');
-      if (path) {
-        selectFile(path);
-        row.scrollIntoView?.({ block: 'nearest' });
-      }
+    // 统一键盘控制器：树状/扁平共用 ↑/↓/Home/End/←/→/Enter/Space/Shift+F10
+    const list = listContainer;
+    fileKeyboard = createFileListKeyboard({
+      list,
+      getItems: () => currentListItems,
+      getActive: () => {
+        if (activeItem) {
+          const found = currentListItems.find(item => item.id === activeItem!.id);
+          if (found) return found;
+        }
+        if (selectedPath) {
+          const selected = currentListItems.find(item => item.kind === 'file' && item.key === selectedPath);
+          if (selected) return selected;
+        }
+        return currentListItems[0] ?? null;
+      },
+      setActive: (item) => { activeItem = item; },
+      onSelectFile: (item) => {
+        if (item.key) selectFile(item.key);
+      },
+      onToggleDir: (item) => {
+        if (item.dirPath === undefined) return;
+        activeItem = item;
+        if (collapsedDirs.has(item.dirPath)) collapsedDirs.delete(item.dirPath);
+        else collapsedDirs.add(item.dirPath);
+        renderFileList();
+        updateSelectionClasses();
+      },
+      onContextMenu: (event, item) => {
+        if (item.key === undefined) return;
+        const diff = getState().diffs.find(entry => entry.path === item.key);
+        if (diff) openFileMenu(event, diff);
+      },
+      getRowElement: (item) => {
+        if (item.kind === 'file' && item.key !== undefined) {
+          return Array.from(list.querySelectorAll<HTMLElement>('[data-path]'))
+            .find(el => el.getAttribute('data-path') === item.key) ?? null;
+        }
+        if (item.kind === 'dir' && item.dirPath !== undefined) {
+          return Array.from(list.querySelectorAll<HTMLElement>('[data-dir-path]'))
+            .find(el => el.getAttribute('data-dir-path') === item.dirPath) ?? null;
+        }
+        return null;
+      },
+      onActiveChange: () => {
+        const active = activeItem
+          ? currentListItems.find(item => item.id === activeItem!.id)
+          : null;
+        if (!active) return;
+        const row = active.kind === 'file'
+          ? Array.from(list.querySelectorAll<HTMLElement>('[data-path]'))
+            .find(el => el.getAttribute('data-path') === active.key)
+          : Array.from(list.querySelectorAll<HTMLElement>('[data-dir-path]'))
+            .find(el => el.getAttribute('data-dir-path') === active.dirPath);
+        row?.scrollIntoView?.({ block: 'nearest' });
+      },
     });
+    list.addEventListener('keydown', (event) => fileKeyboard?.onKeydown(event));
 
     listContainer.addEventListener('contextmenu', (e) => {
       const path = findPathFromEvent(e);
@@ -545,13 +599,22 @@ export function createFileDiffPanel(
   const renderFileList = () => {
     if (!listContainer) return;
     const state = getState();
+    listContainer.setAttribute('role', state.diffViewMode === 'tree' ? 'tree' : 'listbox');
+    listContainer.setAttribute('aria-label', t('file.changedFiles'));
     listContainer.innerHTML = '';
     if (state.diffs.length === 0) {
+      currentListItems = [];
       listContainer.innerHTML = `<div class="gm-file-diff-empty">${t('file.noChanges')}</div>`;
+      fileKeyboard?.sync();
       return;
     }
 
     if (state.diffViewMode === 'tree') {
+      currentListItems = flattenFileTree(state.diffs, collapsedDirs).map(row => (
+        row.kind === 'file'
+          ? { id: `file:${row.diff.id ?? row.diff.path}`, kind: 'file' as const, key: row.diff.id ?? row.diff.path, depth: row.depth }
+          : { id: `dir:${row.tail.path}`, kind: 'dir' as const, dirPath: row.tail.path, depth: row.depth, collapsed: row.collapsed }
+      ));
       listContainer.appendChild(renderFileTree(state.diffs, {
         selectedPath,
         collapsedDirs,
@@ -568,9 +631,16 @@ export function createFileDiffPanel(
         },
         fileClass: 'gm-file-diff-tree-row',
       }));
+      fileKeyboard?.sync();
       return;
     }
 
+    currentListItems = state.diffs.map(diff => ({
+      id: `file:${diff.id ?? diff.path}`,
+      kind: 'file' as const,
+      key: diff.id ?? diff.path,
+      depth: 0,
+    }));
     for (const diff of state.diffs) {
       listContainer.appendChild(createFileDiffRow(diff, {
         selected: diff.path === selectedPath,
@@ -585,6 +655,7 @@ export function createFileDiffPanel(
         },
       }));
     }
+    fileKeyboard?.sync();
   };
 
   /**

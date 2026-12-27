@@ -23,8 +23,8 @@
   --gm-fg: var(--oc-fg, #1f2328);
   --gm-muted: var(--oc-muted, #656d76);
   /* 三级文字由 muted 向背景收敛；--oc-subtle 是「表面」令牌，不能当文字色用。
-   * 92% / 66%：亮暗回退下元信息保持约 4.4:1、行号保持约 2.7:1 以上，避免小字发灰 */
-  --gm-subtle: color-mix(in srgb, var(--gm-muted) 92%, var(--gm-bg));
+   * 95% / 66%：亮暗回退下元信息达到约 4.7:1、行号保持约 2.7:1 以上，避免小字发灰 */
+  --gm-subtle: color-mix(in srgb, var(--gm-muted) 95%, var(--gm-bg));
   --gm-faint: color-mix(in srgb, var(--gm-muted) 66%, var(--gm-bg));
   --gm-border: var(--oc-border, #d0d7de);
   --gm-hover: var(--oc-hover, rgb(20 22 26 / 0.055));
@@ -1497,6 +1497,11 @@ select:focus-visible,
   padding: 3px 0;
 }
 
+.gm-file-diff-list:focus-visible {
+  outline: 2px solid var(--gm-focus);
+  outline-offset: -2px;
+}
+
 /* 列表 / 差异分隔条：可拖动、可键盘调整 */
 .gm-file-diff-resizer {
   flex: 0 0 9px;
@@ -1543,6 +1548,12 @@ body.gm-resizing-v {
 /* 文件条目选中 */
 .gm-file-diff-item-selected {
   background: var(--gm-selection);
+}
+
+/* 键盘活动项（aria-activedescendant 模式下焦点在列表容器上） */
+.gm-file-diff-item--active {
+  background: var(--gm-hover);
+  box-shadow: inset 0 0 0 1px var(--gm-focus);
 }
 
 /* 状态标记：单字母对齐用等宽底宽，本地化多字文案（未跟踪/冲突）必须单行不换行 */
@@ -5214,6 +5225,32 @@ body.gm-resizing-v {
   color: var(--gm-fg);
 }
 
+.gm-file-diff-expand--labeled {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: auto;
+  padding: 0 8px;
+}
+
+.gm-file-diff-expand-label {
+  display: none;
+  font-size: var(--gm-text-2xs);
+  white-space: nowrap;
+}
+
+.gm-workspace-diff-preview,
+.gm-file-diff-preview {
+  container-type: inline-size;
+}
+
+@container (min-width: 520px) {
+  .gm-file-diff-expand-label {
+    display: inline;
+  }
+}
+
 /* 右键菜单禁用项 */
 .gm-filectx-item-disabled {
   color: var(--gm-subtle);
@@ -5370,6 +5407,12 @@ body.gm-resizing-v {
   color: var(--gm-fg);
 }
 
+.gm-filediff-dialog--maximized {
+  width: 100vw;
+  height: 100vh;
+  border-radius: 0;
+}
+
 .gm-filediff-body {
   display: flex;
   flex: 1;
@@ -5391,7 +5434,15 @@ body.gm-resizing-v {
   box-shadow: inset 0 -0.5px 0 var(--gm-hairline);
 }
 
+.gm-filediff-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .gm-filediff-filter {
+  flex: 1;
+  min-width: 0;
   width: 100%;
   height: 28px;
   padding: 0 8px;
@@ -5408,10 +5459,51 @@ body.gm-resizing-v {
   box-shadow: inset 0 0 0 1px var(--gm-focus);
 }
 
+.gm-filediff-side-filter {
+  flex: 0 0 auto;
+  max-width: 96px;
+  height: 28px;
+  padding: 0 4px;
+  border: none;
+  border-radius: var(--gm-control-radius);
+  background: var(--gm-muted-surface);
+  color: var(--gm-fg);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-2xs);
+  outline: none;
+}
+
+.gm-filediff-side-filter:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--gm-focus);
+}
+
+.gm-filediff-side-filter[hidden] {
+  display: none;
+}
+
 .gm-filediff-window-list {
   flex: 1;
   overflow: auto;
   min-height: 0;
+}
+
+.gm-filediff-window-list:focus-visible {
+  outline: 2px solid var(--gm-focus);
+  outline-offset: -2px;
+}
+
+/* 大窗口大量文件时窗口化渲染（与 file-diff-window.ts 的 VIRTUAL_ROW_HEIGHT 一致） */
+.gm-filediff-window-list--virtual .gm-file-diff-item {
+  height: 32px;
+  min-height: 32px;
+}
+
+.gm-file-diff-virtual-spacer {
+  flex: 0 0 auto;
+}
+
+.gm-file-diff-virtual-rows {
+  display: block;
 }
 
 .gm-filediff-side-resizer {
@@ -6047,6 +6139,172 @@ body.gm-resizing-h {
   box-shadow: inset 0 0 0 1px var(--gm-focus);
 }
 
+.gm-workspace-section-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: var(--gm-small-radius);
+  background: transparent;
+  color: var(--gm-muted);
+  cursor: pointer;
+}
+
+.gm-workspace-section-toggle:hover {
+  background: var(--gm-hover);
+  color: var(--gm-fg);
+}
+
+.gm-workspace-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  padding: 0 8px 4px;
+}
+
+.gm-workspace-filter {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--gm-control-radius);
+  background: var(--gm-muted-surface);
+  color: var(--gm-fg);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-xs);
+  outline: none;
+}
+
+.gm-workspace-filter:focus {
+  box-shadow: inset 0 0 0 1px var(--gm-focus);
+}
+
+.gm-workspace-filter-clear {
+  height: 24px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--gm-small-radius);
+  background: transparent;
+  color: var(--gm-primary-text);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-2xs);
+  cursor: pointer;
+}
+
+.gm-workspace-filter-clear:hover {
+  background: var(--gm-hover);
+}
+
+.gm-workspace-dir-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.gm-workspace-dir-control {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: var(--gm-small-radius);
+  background: transparent;
+  color: var(--gm-muted);
+  cursor: pointer;
+}
+
+.gm-workspace-dir-control:hover {
+  background: var(--gm-hover);
+  color: var(--gm-fg);
+}
+
+.gm-workspace-empty--nomatch {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 大量文件时使用固定行高窗口化渲染（与 workspace-file-list.ts 的常量一致） */
+.gm-workspace-section-list--virtual .gm-workspace-file,
+.gm-workspace-section-list--virtual .gm-workspace-dir {
+  height: 32px;
+  margin: 0 6px;
+}
+
+.gm-workspace-virtual-spacer {
+  flex: 0 0 auto;
+}
+
+.gm-workspace-virtual-rows {
+  display: block;
+}
+
+.gm-workspace-file--multi {
+  background: var(--gm-accent-tint);
+}
+
+.gm-workspace-selection-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 4px 10px;
+  background: var(--gm-accent-soft);
+  box-shadow: inset 0 -0.5px 0 var(--gm-hairline);
+}
+
+.gm-workspace-selection-bar[hidden] {
+  display: none;
+}
+
+.gm-workspace-selection-count {
+  color: var(--gm-primary-text);
+  font-size: var(--gm-text-2xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.gm-workspace-selection-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.gm-workspace-selection-btn {
+  height: 24px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--gm-small-radius);
+  background: var(--gm-panel-strong-bg);
+  color: var(--gm-fg);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-2xs);
+  cursor: pointer;
+}
+
+.gm-workspace-selection-btn:hover:not(:disabled) {
+  background: var(--gm-hover);
+}
+
+.gm-workspace-selection-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.gm-workspace-selection-btn--danger {
+  color: var(--gm-error-text);
+}
+
 .gm-workspace-viewgroup {
   margin-left: auto;
   display: inline-flex;
@@ -6361,6 +6619,44 @@ body.gm-resizing-h {
   text-align: center;
 }
 
+.gm-file-diff-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 16px 16px;
+}
+
+.gm-file-diff-skeleton-bar {
+  display: block;
+  height: 12px;
+  border-radius: var(--gm-small-radius);
+  background: var(--gm-muted-surface);
+  animation: gm-skeleton-pulse 1.2s ease-in-out infinite;
+}
+
+.gm-file-diff-skeleton-bar:nth-child(2) {
+  width: 78%;
+}
+
+.gm-file-diff-skeleton-bar:nth-child(3) {
+  width: 90%;
+}
+
+.gm-file-diff-skeleton-bar:nth-child(4) {
+  width: 64%;
+}
+
+@keyframes gm-skeleton-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+
+  50% {
+    opacity: 1;
+  }
+}
+
 /* 差异加载失败：与「无差异」区分，提供重试 */
 .gm-workspace-diff-error {
   display: flex;
@@ -6469,6 +6765,10 @@ body.gm-resizing-h {
   gap: 6px;
   color: var(--gm-muted);
   font-size: var(--gm-text-2xs);
+}
+
+.gm-workspace-commit-summary[hidden] {
+  display: none;
 }
 
 .gm-workspace-commit-open {
@@ -7343,6 +7643,7 @@ body.gm-resizing-h {
   flex-shrink: 0;
   display: flex;
   justify-content: flex-end;
+  gap: 2px;
   padding: 4px 8px 0;
 }
 
@@ -7465,4 +7766,30 @@ body.gm-resizing-h {
   outline: 2px solid var(--gm-focus);
   outline-offset: 2px;
   border-radius: var(--gm-small-radius);
+}
+
+/* 触控设备：保持视觉紧凑的同时扩大交互热区 */
+@media (pointer: coarse) {
+  .gm-file-diff-iconbtn,
+  .gm-file-diff-expand,
+  .gm-filediff-close,
+  .gm-workspace-refresh,
+  .gm-workspace-dir-control,
+  .gm-workspace-section-toggle {
+    min-width: 32px;
+    min-height: 32px;
+  }
+
+  .gm-row-menu-btn {
+    min-width: 28px;
+    min-height: 28px;
+  }
+
+  .gm-workspace-file-action {
+    min-height: 26px;
+  }
+
+  .gm-file-diff-expand--labeled {
+    padding: 0 10px;
+  }
 }

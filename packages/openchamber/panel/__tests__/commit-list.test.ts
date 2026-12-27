@@ -1109,6 +1109,22 @@ describe('commit-list', () => {
     expect(row('t5').textContent).toContain(new Date(commits[5].date).toLocaleDateString('zh-CN'));
   });
 
+  it('提交日期悬停显示绝对时间，创作/提交时间不同时分别展示', () => {
+    const committed = new Date('2026-01-02T11:30:00Z');
+    const base = makeCommits()[0]!;
+    setupCommits([{
+      ...base,
+      date: new Date('2026-01-01T10:00:00Z').toISOString(),
+      commitDate: committed.toISOString(),
+    }]);
+    createPanel();
+    const dateEl = row('h1').querySelector('[data-col="date"]') as HTMLElement;
+    const title = dateEl.getAttribute('title') ?? '';
+    expect(title).toContain(t('commit.authoredDate'));
+    expect(title).toContain(t('commit.committedDate'));
+    expect(title).toContain('2026');
+  });
+
   // ===== 排序（sortMode） =====
 
   it('sortMode 为 default 时应保持提交原序（过滤重算后仍为原序）', () => {

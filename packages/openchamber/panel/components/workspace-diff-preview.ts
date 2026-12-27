@@ -272,6 +272,10 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
     const label = pathLabel ?? selection.path;
 
     const title = html`<div class="gm-file-diff-preview-title"></div>`;
+    title.addEventListener('dblclick', (event) => {
+      if ((event.target as HTMLElement).closest('button, input, select, textarea')) return;
+      state.onExpand?.();
+    });
     if (statusLabel) {
       title.appendChild(html`
         <span class="gm-file-diff-status ${statusClassOf(statusKind, statusLabel)}" title="${statusLabel}">${statusLabel}</span>
@@ -337,8 +341,8 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
     }
     if (state.onExpand) {
       const expandButton = html`
-        <button type="button" class="gm-file-diff-iconbtn" data-action="expand"
-          title="${t('file.expand')}" aria-label="${t('file.expand')}">⤢</button>
+        <button type="button" class="gm-file-diff-expand gm-file-diff-expand--labeled" data-action="expand"
+          title="${t('file.expand')}" aria-label="${t('file.expand')}">⤢<span class="gm-file-diff-expand-label">${t('file.expand')}</span></button>
       `;
       expandButton.addEventListener('click', () => state.onExpand?.());
       actions.appendChild(expandButton);

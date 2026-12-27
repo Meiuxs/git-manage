@@ -2392,6 +2392,9 @@ export function showShortcutsDialog(): void {
     ['Ctrl/Cmd + L', t('shortcuts.goto')],
     ['Ctrl/Cmd + Enter', t('shortcuts.commit')],
     ['Space / Enter / Delete', t('shortcuts.workspace')],
+    ['Alt + ↑ / ↓', `${t('file.prevFile')} / ${t('file.nextFile')}`],
+    ['⤢ / 2×', t('shortcuts.expandDiff')],
+    ['2×', t('shortcuts.maximizeWindow')],
     ['?', t('shortcuts.help')],
     ['Esc', t('shortcuts.close')],
   ];
@@ -2420,22 +2423,16 @@ export function showShortcutsDialog(): void {
     list.appendChild(row);
   }
   document.body.appendChild(overlay);
+  const shell = setupDialogShell(overlay, { onEscape: () => close() });
   let untrack: (() => void) | null = null;
-  const onKeydown = (event: KeyboardEvent): void => {
-    if (event.key !== 'Escape') return;
-    if (!isTopmostOverlay(overlay)) return;
-    event.stopPropagation();
-    close();
-  };
   const close = (): void => {
     untrack?.();
     untrack = null;
-    document.removeEventListener('keydown', onKeydown);
+    shell.dispose();
     kit.disposeAll();
     overlay.remove();
   };
   untrack = registerDialogClose(close);
-  document.addEventListener('keydown', onKeydown);
   overlay.addEventListener('click', (event) => {
     if (event.target === overlay) close();
   });
@@ -2443,5 +2440,5 @@ export function showShortcutsDialog(): void {
     label: t('dialog.ok'),
     onClick: close,
   });
-  overlay.querySelector<HTMLElement>('.gm-dialog-panel')?.focus?.();
+  focusFirstDialogControl(overlay);
 }

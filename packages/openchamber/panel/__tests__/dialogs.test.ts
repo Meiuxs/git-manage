@@ -2134,6 +2134,29 @@ describe('showShortcutsDialog', () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(document.body.firstElementChild).toBeNull();
   });
+
+  it('快捷键帮助具备对话框语义、焦点陷阱与关闭后焦点归还', () => {
+    const trigger = document.createElement('button');
+    document.body.appendChild(trigger);
+    trigger.focus();
+    showShortcutsDialog();
+    const overlay = document.querySelector('.gm-dialog-overlay') as HTMLElement;
+    expect(overlay.getAttribute('role')).toBe('dialog');
+    expect(overlay.getAttribute('aria-modal')).toBe('true');
+    expect(overlay.contains(document.activeElement)).toBe(true);
+    expect(overlay.textContent).toContain('Alt + ↑ / ↓');
+    expect(overlay.querySelectorAll('.gm-shortcuts-row').length).toBeGreaterThanOrEqual(8);
+
+    // 焦点跑到对话框外时，Tab 拉回对话框内
+    trigger.focus();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    expect(overlay.contains(document.activeElement)).toBe(true);
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(document.querySelector('.gm-dialog-overlay')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    trigger.remove();
+  });
 });
 
 

@@ -3,7 +3,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { createWorkspaceFileList } from '../components/workspace-file-list';
-import { setLocale } from '../i18n';
+import { setLocale, t } from '../i18n';
 import type { WorkspaceFileEntry } from '../state';
 
 const entries: WorkspaceFileEntry[] = [
@@ -118,16 +118,17 @@ describe('createWorkspaceFileList', () => {
     expect(container.querySelector('[data-path="a.ts"]')?.getAttribute('aria-selected')).toBe('true');
   });
 
-  it('重建列表后保留滚动位置', () => {
+  it('仅选中项变化时复用列表 DOM 并保留滚动位置', () => {
     const { container, handle } = setup();
     const list = container.querySelector('.gm-workspace-section-list') as HTMLElement;
     list.scrollTop = 72;
     list.scrollLeft = 6;
     handle.update({ selectedPath: 'a.ts' });
     const next = container.querySelector('.gm-workspace-section-list') as HTMLElement;
-    expect(next).not.toBe(list);
+    expect(next).toBe(list);
     expect(next.scrollTop).toBe(72);
     expect(next.scrollLeft).toBe(6);
+    expect(container.querySelector('[data-path="a.ts"]')?.getAttribute('aria-selected')).toBe('true');
   });
 
   it('目录行使用与分支面板一致的 chevron 与文件夹图标', () => {
@@ -290,5 +291,107 @@ describe('createWorkspaceFileList', () => {
     busyList.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
     expect(busySetup.calls.action).toEqual([]);
     expect(calls.action).toEqual([]);
+  });
+
+  it('按路径或状态筛选，无匹配时展示清除入口并保留输入焦点', () => {
+    setLocale('zh-CN');
+    const many: WorkspaceFileEntry[] = Array.from({ length: 15 }, (_, index) => ({
+      path: `f-${index}.ts`,
+      status: index % 2 === 0 ? 'modified' : 'untracked',
+      additions: 1,
+      deletions: 0,
+    }));
+    const { container } = setup({ entries: many });
+    document.body.appendChild(container);
+    const filterOf = () => container.querySelector<HTMLInputElement>('[data-role="filter"]');
+    expect(filterOf()).not.toBeNull();
+
+    filterOf()!.focus();
+    filterOf()!.value = 'f-1';
+    filterOf()!.dispatchEvent(new Event('input'));
+    expect(container.querySelector('.gm-workspace-section-count')?.textContent).toBe('6/15');
+    expect(filterOf()).not.toBeNull();
+    expect(document.activeElement).toBe(filterOf());
+
+    filterOf()!.value = 'untracked';
+    filterOf()!.dispatchEvent(new Event('input'));
+    expect(container.querySelector('.gm-workspace-section-count')?.textContent).toBe('7/15');
+    expect(container.querySelectorAll('[data-path]').length).toBe(7);
+
+    filterOf()!.value = 'zzz-no-match';
+    filterOf()!.dispatchEvent(new Event('input'));
+    const noMatch = container.querySelector('.gm-workspace-empty--nomatch');
+    expect(noMatch?.textContent).toContain(t('workspace.filterNoMatch'));
+    (noMatch!.querySelector('[data-action="clear-filter"]') as HTMLElement).click();
+    expect(container.querySelectorAll('[data-path]').length).toBe(15);
+    expect(container.querySelector('.gm-workspace-section-count')?.textContent).toBe('15');
+    container.remove();
+  });
+
+  it('超过 200 个可见行时启用虚拟渲染，键盘可跳到未渲染的尾项', () => {
+    const many: WorkspaceFileEntry[] = Array.from({ length: 260 }, (_, index) => ({
+      path: `dir/file-${index}.ts`,
+      status: 'modified',
+      additions: index,
+      deletions: 0,
+    }));
+    const { container, calls } = setup({ entries: many });
+    const list = container.querySelector('.gm-workspace-section-list') as HTMLElement;
+    expect(list.classList.contains('gm-workspace-section-list--virtual')).toBe(true);
+    expect(container.querySelectorAll('[data-path]').length).toBeLessThan(260);
+    expect(container.querySelector('.gm-workspace-virtual-spacer')).not.toBeNull();
+
+    list.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    expect(calls.select).toEqual(['dir/file-259.ts']);
+  });
+
+  it('选中态与多选态变化只更新行属性，不重建列表 DOM', () => {
+    const { container, handle } = setup();
+    const list = container.querySelector('.gm-workspace-section-list') as HTMLElement;
+    handle.update({ selectedPath: 'a.ts', multiSelectedPaths: new Set(['dir/b.ts']) });
+    expect(container.querySelector('.gm-workspace-section-list')).toBe(list);
+    expect(container.querySelector('[data-path="a.ts"]')?.getAttribute('aria-selected')).toBe('true');
+    expect(container.querySelector('[data-path="dir/b.ts"]')?.classList.contains('gm-workspace-file--multi')).toBe(true);
+    expect(container.querySelector('[data-path="dir/b.ts"]')?.getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('行点击传递 Ctrl/Cmd/Shift 修饰键供父级多选', () => {
+    const modifiers: Array<{ ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean } | undefined> = [];
+    const { container } = setup({
+      onSelect: (_path: string, mods?: { ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean }) => {
+        modifiers.push(mods);
+      },
+    });
+    (container.querySelector('[data-path="a.ts"]') as HTMLElement)
+      .dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+    expect(modifiers[0]?.ctrlKey).toBe(true);
+    expect(modifiers[0]?.shiftKey).toBe(false);
+  });
+
+  it('分区标题折叠受父级控制并同步 aria-expanded', () => {
+    const changes: boolean[] = [];
+    const { container, handle } = setup({
+      onCollapsedChange: (collapsed: boolean) => changes.push(collapsed),
+    });
+    (container.querySelector('[data-action="toggle-section"]') as HTMLElement).click();
+    expect(changes).toEqual([true]);
+    handle.update({ collapsed: true });
+    expect(container.querySelector('.gm-workspace-section-list')).toBeNull();
+    expect(container.querySelector('[data-action="toggle-section"]')?.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('目录支持全部折叠与全部展开', () => {
+    const entries: WorkspaceFileEntry[] = Array.from({ length: 14 }, (_, index) => ({
+      path: `dir${index % 2}/file-${index}.ts`,
+      status: 'modified',
+      additions: 1,
+      deletions: 0,
+    }));
+    const { container } = setup({ entries });
+    (container.querySelector('[data-action="collapse-all-dirs"]') as HTMLElement).click();
+    expect(container.querySelectorAll('[data-path]').length).toBe(0);
+    expect(container.querySelectorAll('[data-dir-path]').length).toBe(2);
+    (container.querySelector('[data-action="expand-all-dirs"]') as HTMLElement).click();
+    expect(container.querySelectorAll('[data-path]').length).toBe(14);
   });
 });

@@ -32,6 +32,46 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
     expect(css).toContain('--gm-radius: var(--oc-radius');
   });
 
+  it('默认回退主题的元信息文字对比度达到 WCAG AA（4.5:1）', () => {
+    const blockAt = (startMarker: string): string => {
+      const start = css.indexOf(startMarker);
+      return css.slice(start, css.indexOf('}', start));
+    };
+    const light = blockAt(':root {');
+    const dark = blockAt(':root[data-oc-theme="dark"] {');
+    const fallback = (block: string, name: string): [number, number, number] | null => {
+      const match = block.match(new RegExp(`${name}: var\\(--oc-[a-z-]+, (#[0-9a-fA-F]{6})\\)`));
+      if (!match) return null;
+      const hex = match[1]!.slice(1);
+      return [0, 2, 4].map(index => parseInt(hex.slice(index, index + 2), 16)) as [number, number, number];
+    };
+    const mix = (a: number[], b: number[], percent: number): number[] => (
+      a.map((value, index) => Math.round(value * percent / 100 + b[index]! * (100 - percent) / 100))
+    );
+    const luminance = (color: number[]): number => {
+      const channels = color.map((value) => {
+        const c = value / 255;
+        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * channels[0]! + 0.7152 * channels[1]! + 0.0722 * channels[2]!;
+    };
+    const contrast = (a: number[], b: number[]): number => {
+      const l1 = luminance(a);
+      const l2 = luminance(b);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+    const subtlePercent = Number(css.match(/--gm-subtle: color-mix\(in srgb, var\(--gm-muted\) (\d+)%, var\(--gm-bg\)\)/)?.[1]);
+    expect(subtlePercent).toBeGreaterThan(0);
+    for (const block of [light, dark]) {
+      const bg = fallback(block, '--gm-bg');
+      const muted = fallback(block, '--gm-muted');
+      expect(bg).not.toBeNull();
+      expect(muted).not.toBeNull();
+      expect(contrast(muted!, bg!)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(mix(muted!, bg!, subtlePercent), bg!)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   it('深色回退跟随宿主 data-oc-theme，而不是只看系统偏好', () => {
     expect(css).toContain(':root[data-oc-theme="dark"]');
     // 宿主缺失 data-oc-theme 时才退回系统偏好
@@ -247,6 +287,23 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
     expect(css).toMatch(/\.gm-commit-error-retry\s*\{[^}]*color:\s*var\(--gm-primary-text\)/);
     expect(css).toMatch(/\.gm-branch-error\s*\{[^}]*color:\s*var\(--gm-warning-text\)/);
     expect(css).toMatch(/\.gm-branch-error-retry\s*\{[^}]*color:\s*var\(--gm-primary-text\)/);
+  });
+
+  it('工作区筛选、虚拟滚动、多选批量与大窗口键盘/最大化样式使用语义 token', () => {
+    expect(css).toMatch(/\.gm-workspace-filter\s*\{[^}]*background:\s*var\(--gm-muted-surface\)/);
+    expect(css).toMatch(/\.gm-workspace-filter:focus\s*\{[^}]*box-shadow:\s*inset 0 0 0 1px var\(--gm-focus\)/);
+    expect(css).toMatch(/\.gm-workspace-section-list--virtual\s+\.gm-workspace-file[\s\S]*?height:\s*32px/);
+    expect(css).toMatch(/\.gm-workspace-selection-bar\s*\{[^}]*background:\s*var\(--gm-accent-soft\)/);
+    expect(css).toMatch(/\.gm-workspace-selection-bar\[hidden\]\s*\{[^}]*display:\s*none/);
+    expect(css).toMatch(/\.gm-workspace-selection-btn--danger\s*\{[^}]*color:\s*var\(--gm-error-text\)/);
+    expect(css).toMatch(/\.gm-file-diff-item--active\s*\{[^}]*box-shadow:\s*inset 0 0 0 1px var\(--gm-focus\)/);
+    expect(css).toMatch(/\.gm-filediff-dialog--maximized\s*\{[^}]*width:\s*100vw[^}]*height:\s*100vh/);
+    expect(css).toMatch(/\.gm-filediff-window-list:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--gm-focus\)/);
+    expect(css).toMatch(/\.gm-file-diff-list:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--gm-focus\)/);
+    expect(css).toMatch(/\.gm-filediff-side-filter\[hidden\]\s*\{[^}]*display:\s*none/);
+    expect(css).toMatch(/@container \(min-width: 520px\)\s*\{[\s\S]*?\.gm-file-diff-expand-label\s*\{[^}]*display:\s*inline/);
+    expect(css).toMatch(/@media \(pointer: coarse\)\s*\{[\s\S]*?\.gm-file-diff-iconbtn[\s\S]*?min-width:\s*32px/);
+    expect(css).toMatch(/\.gm-file-diff-skeleton-bar\s*\{[^}]*background:\s*var\(--gm-muted-surface\)/);
   });
 
 });
