@@ -278,7 +278,8 @@ export async function forcePush(
       try {
         const upstream = await getBranchUpstream(currentBranch, options);
         if (upstream) {
-          await gitExecStrict(['push', '--force'], options);
+          // 优先使用 --force-with-lease：远端在本地 fetch 之后被他人更新时拒绝覆盖，避免静默丢失提交
+          await gitExecStrict(['push', '--force-with-lease'], options);
           return;
         }
       } catch {
@@ -292,7 +293,8 @@ export async function forcePush(
       throw new Error('no such remote: no remote repository configured');
     }
   }
-  const args = ['push', '--force', targetRemote, ...(branch ? [branch] : [])];
+  // 与 upstream 路径一致：用 --force-with-lease 替代裸 --force，强推前校验远端未被他人推进
+  const args = ['push', '--force-with-lease', targetRemote, ...(branch ? [branch] : [])];
   await gitExecStrict(args, options);
 }
 
