@@ -1,14 +1,17 @@
 /**
- * 自绘菜单的键盘导航
+ * 自绘菜单的键盘导航（对齐 WAI-ARIA APG Menu 模式）
  *
  * 统一实现 OpenChamber 的菜单键盘契约：
- * - ↑/↓ 与 Ctrl+P / Ctrl+N 在可选项之间移动
+ * - 打开时焦点移入首个可用项（roving focus），容器 role="menu" 时补齐
+ *   menuitem / tabindex / aria-disabled 语义；
+ * - ↑/↓ 与 Ctrl+P / Ctrl+N 在可选项之间移动并同步真实焦点
  * - Home / End 跳到首项 / 末项
  * - Enter / Space 激活当前项（复用菜单自己的 click 处理）
- * - Escape 关闭菜单
+ * - Escape 关闭菜单（交给调用方处理焦点归还）
+ * - Tab / Shift+Tab 关闭菜单并把焦点还给打开前的元素
  *
- * 监听挂在 document 捕获阶段：菜单是 fixed 浮层，焦点通常仍在触发按钮上，
- * 依赖元素焦点收不到方向键；捕获阶段同时可以阻止底下列表跟着滚动。
+ * 监听挂在 document 捕获阶段：菜单是 fixed 浮层，依赖元素焦点收不到方向键；
+ * 捕获阶段同时可以阻止底下列表跟着滚动。
  */
 
 export type MenuKeyboardOptions = {
@@ -18,10 +21,12 @@ export type MenuKeyboardOptions = {
   itemSelector: string;
   /** 额外的禁用判定（默认不排除） */
   isDisabled?: (item: HTMLElement) => boolean;
-  /** Escape 关闭菜单 */
+  /** Escape / 关闭菜单 */
   onClose: () => void;
   /** Escape 的专用关闭回调（菜单需要区分关闭原因时使用） */
   onEscape?: () => void;
+  /** 打开后是否自动把焦点移入首个可用项（默认 true；非菜单浮层可关闭） */
+  autoFocus?: boolean;
 };
 
 /** 高亮当前键盘选中项 */
@@ -38,23 +43,47 @@ export function bindMenuKeyboard({
   isDisabled,
   onClose,
   onEscape,
+  autoFocus = true,
 }: MenuKeyboardOptions): () => void {
+  /** 打开菜单前的焦点元素：Tab 关闭时归还焦点 */
+  const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   let activeIndex = -1;
 
-  const items = (): HTMLElement[] => Array.from(container.querySelectorAll<HTMLElement>(itemSelector))
-    .filter((item) => item.isConnected && !(isDisabled?.(item) ?? false));
+  const allItems = (): HTMLElement[] => Array.from(container.querySelectorAll<HTMLElement>(itemSelector))
+    .filter((item) => item.isConnected);
+  const items = (): HTMLElement[] => allItems()
+    .filter((item) => !(isDisabled?.(item) ?? false));
 
-  const setActive = (index: number): void => {
+  // 菜单型容器（role=menu）补全 APG 语义：项可聚焦、禁用项可被读屏识别
+  const isMenu = container.getAttribute('role') === 'menu';
+  if (isMenu) {
+    for (const item of allItems()) {
+      if (!item.hasAttribute('role')) item.setAttribute('role', 'menuitem');
+      if (item.tagName !== 'BUTTON' && !item.hasAttribute('tabindex')) item.setAttribute('tabindex', '-1');
+      if (isDisabled?.(item)) item.setAttribute('aria-disabled', 'true');
+    }
+  }
+
+  const setActive = (index: number, focus = false): void => {
     const list = items();
     if (list.length === 0) return;
     const next = Math.max(0, Math.min(list.length - 1, index));
+    for (const item of allItems()) item.classList.remove(MENU_ACTIVE_CLASS);
     list.forEach((item, i) => item.classList.toggle(MENU_ACTIVE_CLASS, i === next));
     activeIndex = next;
     const active = list[next];
-    if (active && typeof active.scrollIntoView === 'function') {
+    if (!active) return;
+    if (focus) active.focus({ preventScroll: true });
+    if (typeof active.scrollIntoView === 'function') {
       active.scrollIntoView({ block: 'nearest' });
     }
   };
+
+  // 打开后焦点移入首个可用项（APG：菜单打开时焦点在第一项）
+  if (autoFocus) {
+    const first = items()[0];
+    if (first) setActive(0, true);
+  }
 
   const handler = (event: KeyboardEvent): void => {
     if (event.defaultPrevented) return;
@@ -65,6 +94,14 @@ export function bindMenuKeyboard({
       event.preventDefault();
       event.stopPropagation();
       (onEscape ?? onClose)();
+      return;
+    }
+
+    if (event.key === 'Tab') {
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+      if (opener && opener.isConnected) opener.focus({ preventScroll: true });
       return;
     }
 
@@ -86,22 +123,27 @@ export function bindMenuKeyboard({
     if (event.key === 'Home' || event.key === 'End') {
       event.preventDefault();
       event.stopPropagation();
-      setActive(event.key === 'Home' ? 0 : list.length - 1);
+      setActive(event.key === 'Home' ? 0 : list.length - 1, true);
       return;
     }
 
     if (isDown || isUp) {
       event.preventDefault();
       event.stopPropagation();
-      if (activeIndex < 0) setActive(isDown ? 0 : list.length - 1);
-      else setActive(activeIndex + (isDown ? 1 : -1));
+      if (activeIndex < 0) setActive(isDown ? 0 : list.length - 1, true);
+      else setActive(activeIndex + (isDown ? 1 : -1), true);
       return;
     }
 
-    if ((event.key === 'Enter' || event.key === ' ') && activeIndex >= 0) {
+    if (event.key === 'Enter' || event.key === ' ') {
+      const focused = target instanceof Element ? target.closest<HTMLElement>(itemSelector) : null;
+      const targetItem = activeIndex >= 0
+        ? list[activeIndex]
+        : (focused && list.includes(focused) ? focused : null);
+      if (!targetItem) return;
       event.preventDefault();
       event.stopPropagation();
-      list[activeIndex]?.click();
+      targetItem.click();
     }
   };
 

@@ -75,7 +75,7 @@ describe('showWorkspaceContextMenu', () => {
     showWorkspaceContextMenu(new MouseEvent('contextmenu'), 'unstaged', 'modified', callbacks);
     const items = Array.from(document.querySelectorAll<HTMLElement>('.gm-ctx-item:not(:disabled)'));
 
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }));
+    // APG：打开后焦点落在首个可用项，↓ 移动到下一项
     expect(items[0]!.classList.contains('gm-menu-active')).toBe(true);
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }));
     expect(items[1]!.classList.contains('gm-menu-active')).toBe(true);

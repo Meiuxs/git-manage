@@ -404,7 +404,8 @@ describe('dropdown-menu', () => {
       const anchor = createAnchor('anchor-escape');
       showDropdownMenu(anchor, createItems(), vi.fn());
 
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      // 普通字符键不激活菜单项也不关闭（Enter/Space 在 APG 语义下会激活当前项）
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true }));
       expect(document.getElementById(MENU_ID)).toBeTruthy();
 
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -420,7 +421,7 @@ describe('dropdown-menu', () => {
       const press = (key: string, init: KeyboardEventInit = {}) =>
         document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, ...init }));
 
-      press('ArrowDown');
+      // APG：打开后焦点自动落在首个可用项
       expect(activeId()).toBe('main');
       press('ArrowDown');
       expect(activeId()).toBe('dev');
@@ -436,6 +437,28 @@ describe('dropdown-menu', () => {
       press('Enter');
       expect(onSelect).toHaveBeenCalledWith('all');
       expect(document.getElementById(MENU_ID)).toBeNull();
+    });
+
+    it('菜单具备 menu 语义、触发器同步 aria-expanded，Tab 关闭并把焦点还给触发器', () => {
+      const anchor = createAnchor('anchor-tab');
+      anchor.tabIndex = 0;
+      document.body.appendChild(anchor);
+      anchor.focus();
+      showDropdownMenu(anchor, createItems(), vi.fn());
+      const menu = getMenu();
+
+      expect(menu.getAttribute('role')).toBe('menu');
+      expect(anchor.getAttribute('aria-haspopup')).toBe('menu');
+      expect(anchor.getAttribute('aria-expanded')).toBe('true');
+      const items = Array.from(menu.querySelectorAll<HTMLElement>('.gm-dropdown-item'));
+      expect(items[0]!.getAttribute('role')).toBe('menuitem');
+      // 打开后真实焦点移入首项
+      expect(document.activeElement).toBe(items[0]);
+
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+      expect(document.getElementById(MENU_ID)).toBeNull();
+      expect(anchor.getAttribute('aria-expanded')).toBe('false');
+      expect(document.activeElement).toBe(anchor);
     });
 
     it('返回的关闭函数应幂等：重复调用不抛错且不重复移除元素', () => {
@@ -466,13 +489,15 @@ describe('dropdown-menu', () => {
 
     it('关闭菜单应清除尚未触发的外部点击延迟注册计时器', () => {
       const anchor = createAnchor('anchor-timer-cleanup');
+      const before = vi.getTimerCount();
       const close = showDropdownMenu(anchor, createItems(), vi.fn());
-      // 打开后应挂着一个待触发的延迟注册计时器
-      expect(vi.getTimerCount()).toBeGreaterThan(0);
+      // 打开后应挂着待触发的延迟注册计时器（焦点移入首项还会让 jsdom 注册一个内部计时器）
+      const opened = vi.getTimerCount();
+      expect(opened).toBeGreaterThan(before);
 
-      // 未冲刷计时器就关闭：必须把它清掉，否则监听会在关闭后仍挂上
+      // 未冲刷计时器就关闭：菜单自身的延迟计时器必须被清掉，仅剩焦点内部计时器
       close();
-      expect(vi.getTimerCount()).toBe(0);
+      expect(vi.getTimerCount()).toBe(opened - 1);
     });
 
     it('延迟注册计时器已触发后关闭菜单不应再调用 clearTimeout', () => {

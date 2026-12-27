@@ -82,6 +82,8 @@ export function toggleLogOption(options: LogDisplayOptions, key: LogOptionKey): 
 let closeHandler: ((ev: MouseEvent) => void) | null = null;
 /** 当前菜单的键盘导航清理函数 */
 let disposeKeyboard: (() => void) | null = null;
+/** 打开设置菜单的触发按钮（关闭时同步 aria-expanded） */
+let settingsTrigger: HTMLElement | null = null;
 
 /** 移除外部点击关闭监听 */
 function removeCloseHandler(): void {
@@ -95,6 +97,8 @@ export function hideSettingsMenu(): void {
   disposeKeyboard?.();
   disposeKeyboard = null;
   removeCloseHandler();
+  if (settingsTrigger?.isConnected) settingsTrigger.setAttribute('aria-expanded', 'false');
+  settingsTrigger = null;
   const existing = document.getElementById('git-settings-menu');
   if (existing) existing.remove();
 }
@@ -168,21 +172,30 @@ export function showSettingsMenu(e: MouseEvent): void {
   menu.id = 'git-settings-menu';
   // 主题/几何样式统一在 __styles__/settings-menu.css 的 .gm-settings-menu 里；
   // 内联只保留运行时定位坐标（指针位置）
-  menu.className = 'gm-settings-menu';
+  menu.className = 'gm-settings-menu gm-menu';
   menu.setAttribute('role', 'menu');
   menu.setAttribute('aria-label', t('settings.title'));
+  // 记录触发按钮并同步展开态（主面板触发的点击事件 target 为按钮本身或其内部节点）
+  const trigger = e.target instanceof Element ? e.target.closest<HTMLElement>('button, [role="button"]') : null;
+  if (trigger) {
+    trigger.setAttribute('aria-haspopup', 'menu');
+    trigger.setAttribute('aria-expanded', 'true');
+    settingsTrigger = trigger;
+  }
   menu.style.left = `${e.clientX}px`;
   menu.style.top = `${e.clientY}px`;
 
   // 标题
   const title = document.createElement('div');
   title.className = 'gm-settings-title';
+  title.setAttribute('role', 'presentation');
   title.textContent = t('settings.title');
   menu.appendChild(title);
 
   // 标题与选项之间的分隔线
   const separator = document.createElement('div');
   separator.className = 'gm-settings-sep';
+  separator.setAttribute('role', 'separator');
   menu.appendChild(separator);
 
   // 平铺渲染：与 IDEA 一致，仅在「列开关」与「显示项」之间加分隔线
@@ -191,6 +204,7 @@ export function showSettingsMenu(e: MouseEvent): void {
     if (index === 3) {
       const midSep = document.createElement('div');
       midSep.className = 'gm-settings-sep';
+      midSep.setAttribute('role', 'separator');
       menu.appendChild(midSep);
     }
     menu.appendChild(createToggleRow({ 'data-key': item.key }, t(item.labelKey)));
@@ -199,6 +213,7 @@ export function showSettingsMenu(e: MouseEvent): void {
   // 图选项：显示项之后单独一组（分隔线隔开），用 data-log-key 与显示设置项区分
   const graphSep = document.createElement('div');
   graphSep.className = 'gm-settings-sep';
+  graphSep.setAttribute('role', 'separator');
   menu.appendChild(graphSep);
   for (const item of LOG_OPTION_ITEMS) {
     menu.appendChild(createToggleRow({ 'data-log-key': item.key }, t(item.labelKey)));
@@ -206,6 +221,7 @@ export function showSettingsMenu(e: MouseEvent): void {
 
   const resetSep = document.createElement('div');
   resetSep.className = 'gm-settings-sep';
+  resetSep.setAttribute('role', 'separator');
   menu.appendChild(resetSep);
   const resetItem = document.createElement('div');
   resetItem.className = 'gm-settings-item gm-settings-item-reset';

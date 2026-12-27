@@ -129,7 +129,7 @@ export function showWorkspaceContextMenu(
   }
 
   const menu = html`
-    <div class="gm-ctx-menu gm-workspace-menu" role="menu" id="gm-workspace-menu"></div>
+    <div class="gm-ctx-menu gm-workspace-menu gm-menu" role="menu" id="gm-workspace-menu"></div>
   `;
   menu.style.left = `${event.clientX}px`;
   menu.style.top = `${event.clientY}px`;
@@ -137,7 +137,7 @@ export function showWorkspaceContextMenu(
   for (const item of items) {
     const button = html`
       <button type="button" class="gm-ctx-item${item.danger ? ' gm-ctx-item-danger' : ''}${item.disabled ? ' gm-ctx-item-disabled' : ''}"
-        role="menuitem" data-action="${item.action}" ${item.disabled ? 'disabled' : ''}>${item.label}</button>
+        role="menuitem" data-action="${item.action}" ${item.disabled ? 'disabled aria-disabled="true"' : ''}>${item.label}</button>
     `;
     if (item.title) button.title = item.title;
     button.addEventListener('click', () => {

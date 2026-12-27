@@ -296,7 +296,7 @@ describe('project-switcher', () => {
     const { trigger, onSelect } = mountSwitcher();
     await openMenu(trigger());
 
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    // APG：打开后焦点落在首项（Repo One），按一次 ↓ 移动到 Other Repo
     let highlighted = document.querySelector('.gm-project-item.gm-menu-active');
     expect(highlighted?.textContent).toContain('Repo One');
 

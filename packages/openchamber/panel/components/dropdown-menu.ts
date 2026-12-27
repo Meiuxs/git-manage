@@ -103,10 +103,16 @@ function closeMenu(instance: DropdownMenuInstance, reason: string): void {
   document.removeEventListener('keydown', instance.onKeydown);
   instance.disposeKeyboard?.();
   instance.disposeKeyboard = null;
+  const anchor = instance.anchor;
+  if (anchor.isConnected) anchor.setAttribute('aria-expanded', 'false');
   instance.menu.remove();
 
   if (current === instance) current = null;
   instance.onClose?.();
+  // APG：选中 / Esc / toggle 关闭后把焦点还给触发元素
+  if ((reason === 'select' || reason === 'escape' || reason === 'toggle') && anchor.isConnected) {
+    anchor.focus({ preventScroll: true });
+  }
   logDropdown('close', { reason });
 }
 
@@ -124,12 +130,14 @@ function createRow(item: DropdownMenuItem): HTMLElement {
   // 分隔线：横线样式（与 settings-menu 一致）
   if (kind === 'separator') {
     row.className = 'gm-dropdown-sep';
+    row.setAttribute('role', 'separator');
     return row;
   }
 
   // 分组标题：弱化样式、默认光标，不参与点击与悬停高亮
   if (kind === 'group') {
     row.className = 'gm-dropdown-row gm-dropdown-group';
+    row.setAttribute('role', 'presentation');
     row.textContent = item.label;
     return row;
   }
@@ -139,6 +147,9 @@ function createRow(item: DropdownMenuItem): HTMLElement {
     ? 'gm-dropdown-row gm-dropdown-item gm-dropdown-item-disabled'
     : 'gm-dropdown-row gm-dropdown-item';
   if (item.danger) row.classList.add('gm-dropdown-item-danger');
+  const isCheckboxItem = item.checked !== undefined;
+  row.setAttribute('role', isCheckboxItem ? 'menuitemcheckbox' : 'menuitem');
+  if (isCheckboxItem) row.setAttribute('aria-checked', item.checked ? 'true' : 'false');
   if (item.disabled) {
     row.dataset.disabled = 'true';
     row.setAttribute('aria-disabled', 'true');
@@ -247,7 +258,11 @@ export function showDropdownMenu(
   menu.id = 'git-dropdown-menu';
   // 主题/几何样式统一在 __styles__/dropdown-menu.css 的 .gm-dropdown-menu 里；
   // 内联只保留运行时定位坐标（left/top 由 computePosition 计算）
-  menu.className = 'gm-dropdown-menu';
+  menu.className = 'gm-dropdown-menu gm-menu';
+  menu.setAttribute('role', 'menu');
+  // 触发器 ARIA：告诉读屏这是弹出菜单，并在打开期间标记展开态
+  anchor.setAttribute('aria-haspopup', 'menu');
+  anchor.setAttribute('aria-expanded', 'true');
 
   /** 按条目列表重绘菜单行（保持打开时刷新勾选态用） */
   const renderRows = (rows: DropdownMenuItem[]): void => {

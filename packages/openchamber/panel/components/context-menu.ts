@@ -485,7 +485,8 @@ export function showContextMenu(
   menu.id = "git-context-menu";
   // 主题/几何样式统一在 __styles__/context-menu.css 的 .gm-ctx-* 类里；
   // 内联只保留运行时定位坐标（指针位置）
-  menu.className = "gm-ctx-menu";
+  menu.className = "gm-ctx-menu gm-menu";
+  menu.setAttribute('role', 'menu');
   menu.style.left = `${e.clientX}px`;
   menu.style.top = `${e.clientY}px`;
 
@@ -645,6 +646,7 @@ export function showContextMenu(
     if ("type" in item && item.type === "separator") {
       const sep = document.createElement("div");
       sep.className = "gm-ctx-sep";
+      sep.setAttribute('role', 'separator');
       menu.appendChild(sep);
       continue;
     }
@@ -657,6 +659,8 @@ export function showContextMenu(
       : menuItem.danger
         ? "gm-ctx-item gm-ctx-item-danger"
         : "gm-ctx-item";
+    el.setAttribute('role', 'menuitem');
+    if (menuItem.disabled) el.setAttribute('aria-disabled', 'true');
     if (menuItem.title) el.title = menuItem.title;
 
     menu.appendChild(el);
@@ -730,7 +734,7 @@ export function showCommitContextMenu(
     items.find(i => !("type" in i) && (i as MenuItem).label === label) as MenuItem | undefined;
 
   const menu = html`
-    <div id="git-context-menu" class="gm-ctx-menu gm-ctx-menu-wide" style="
+    <div id="git-context-menu" class="gm-ctx-menu gm-ctx-menu-wide gm-menu" role="menu" style="
       left: ${e.clientX}px;
       top: ${e.clientY}px;
     "></div>
@@ -740,6 +744,7 @@ export function showCommitContextMenu(
     if ("type" in item && item.type === "separator") {
       const sep = document.createElement("div");
       sep.className = "gm-ctx-sep";
+      sep.setAttribute('role', 'separator');
       menu.appendChild(sep);
       continue;
     }
@@ -752,6 +757,8 @@ export function showCommitContextMenu(
       : menuItem.danger
         ? "gm-ctx-item gm-ctx-item-danger"
         : "gm-ctx-item";
+    el.setAttribute('role', 'menuitem');
+    if (menuItem.disabled) el.setAttribute('aria-disabled', 'true');
     if (menuItem.title) el.title = menuItem.title;
 
     menu.appendChild(el);
@@ -1509,12 +1516,13 @@ export function showTagContextMenu(
 ): void {
   hideContextMenu();
   const menu = html`
-    <div id="git-context-menu" class="gm-ctx-menu" style="left: ${e.clientX}px; top: ${e.clientY}px;"></div>
+    <div id="git-context-menu" class="gm-ctx-menu gm-menu" role="menu" style="left: ${e.clientX}px; top: ${e.clientY}px;"></div>
   `;
   const addItem = (label: string, action: () => void | Promise<void>, danger = false): void => {
     const el = document.createElement('div');
     el.textContent = label;
     el.className = danger ? 'gm-ctx-item gm-ctx-item-danger' : 'gm-ctx-item';
+    el.setAttribute('role', 'menuitem');
     menu.appendChild(el);
     el.addEventListener('click', () => {
       hideContextMenu();

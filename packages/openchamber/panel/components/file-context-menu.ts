@@ -409,7 +409,7 @@ export function showFileContextMenu(
   ];
 
   const menu = html`
-    <div id="git-file-context-menu" class="gm-filectx-menu" style="
+    <div id="git-file-context-menu" class="gm-filectx-menu gm-menu" role="menu" style="
       left: ${e.clientX}px;
       top: ${e.clientY}px;
     "></div>
@@ -419,6 +419,7 @@ export function showFileContextMenu(
     if ('type' in item && item.type === 'separator') {
       const sep = document.createElement('div');
       sep.className = 'gm-filectx-sep';
+      sep.setAttribute('role', 'separator');
       menu.appendChild(sep);
       continue;
     }
@@ -431,6 +432,7 @@ export function showFileContextMenu(
       : menuItem.danger
         ? 'gm-filectx-item gm-filectx-item-danger'
         : 'gm-filectx-item';
+    el.setAttribute('role', 'menuitem');
     if (menuItem.disabled) el.setAttribute('aria-disabled', 'true');
     if (menuItem.title) el.title = menuItem.title;
     menu.appendChild(el);

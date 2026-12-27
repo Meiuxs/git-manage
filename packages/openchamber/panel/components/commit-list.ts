@@ -374,6 +374,8 @@ export function createCommitListPanel(
       container: filterPopover,
       itemSelector: '.gm-filter-popover-row',
       onClose: closeFilterPopover,
+      // 筛选浮层是组合输入面板（非 menu 语义），不自动抢焦点
+      autoFocus: false,
     });
 
     filterPopoverOutside = (ev: MouseEvent): void => {

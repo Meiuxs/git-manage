@@ -752,7 +752,7 @@ export function showProjectMenu(anchor: HTMLElement, options: ProjectMenuOptions
   }
 
   const menu = html`
-    <div id="gm-project-menu" class="gm-project-menu" role="menu" aria-label="${t('project.switch')}" tabindex="-1">
+    <div id="gm-project-menu" class="gm-project-menu gm-menu" role="menu" aria-label="${t('project.switch')}" tabindex="-1">
       <div class="gm-project-menu-head">
         <div class="gm-project-menu-title">${t('project.switch')}</div>
         <div class="gm-project-menu-subtitle">${t('project.gitOnly')}</div>
