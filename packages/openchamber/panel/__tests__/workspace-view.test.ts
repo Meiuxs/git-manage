@@ -1016,7 +1016,7 @@ describe('createWorkspaceView', () => {
       expect(document.querySelector('[data-action="diff-options"]')).toBe(trigger);
     });
     expect(document.getElementById('git-dropdown-menu')).toBe(menu);
-    expect(menu.querySelector('[data-id="ignore"] .gm-dropdown-check')?.textContent).toBe('✓');
+    expect(menu.querySelector('[data-id="ignore"] .gm-dropdown-check svg')).toBeTruthy();
 
     trigger.click();
     expect(document.getElementById('git-dropdown-menu')).toBeNull();
@@ -1036,8 +1036,10 @@ describe('createWorkspaceView', () => {
       expect(document.querySelector('[data-action="next-file"]')).toBeTruthy();
       expect(document.querySelector('.gm-workspace-diff-preview [data-role="file-count"]')?.textContent).toContain('1/3');
     });
-    expect(document.querySelector('.gm-workspace-diff-preview [data-action="prev-file"]')?.textContent).toBe('←');
-    expect(document.querySelector('.gm-workspace-diff-preview [data-action="next-file"]')?.textContent).toBe('→');
+    expect(document.querySelector('.gm-workspace-diff-preview [data-action="prev-file"]')?.textContent).toBe('');
+    expect(document.querySelector('.gm-workspace-diff-preview [data-action="next-file"]')?.textContent).toBe('');
+    expect(document.querySelector('.gm-workspace-diff-preview [data-action="prev-file"] svg')).toBeTruthy();
+    expect(document.querySelector('.gm-workspace-diff-preview [data-action="next-file"] svg')).toBeTruthy();
 
     view.setActive(true);
     (document.querySelector('[data-action="next-file"]') as HTMLButtonElement).click();

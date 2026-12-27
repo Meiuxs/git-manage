@@ -282,12 +282,13 @@
   outline: none;
 }
 
-/* 键盘导航必须可见：鼠标点击不触发 focus-visible，仅键盘操作时显示焦点环 */
+/* 键盘导航必须可见：鼠标点击不触发 focus-visible，仅键盘操作时显示焦点环。
+ * 文本类输入框（text/search/date/textarea 等）不套全局 outline：
+ * 它们的焦点由各自容器或组件规则用描边 + focus ring 表达，避免出现框内方框。 */
 button:focus-visible,
 a:focus-visible,
-input:focus-visible,
-textarea:focus-visible,
-select:focus-visible,
+input[type="checkbox"]:focus-visible,
+input[type="radio"]:focus-visible,
 [role="button"]:focus-visible,
 [role="option"]:focus-visible,
 [role="tab"]:focus-visible,
@@ -439,7 +440,7 @@ select:focus-visible,
   pointer-events: none;
 }
 
-.gm-sidebar-btn[data-sidebar="delete"]:hover {
+.gm-sidebar-btn[data-sidebar="delete"]:not([data-disabled="true"]):hover {
   color: var(--gm-error);
 }
 
@@ -623,6 +624,8 @@ select:focus-visible,
 }
 
 .gm-tree-caret svg {
+  width: 12px;
+  height: 12px;
   transition: transform 120ms ease-out;
 }
 
@@ -736,6 +739,11 @@ select:focus-visible,
   flex-shrink: 0;
 }
 
+.gm-branch-item-star svg {
+  width: 12px;
+  height: 12px;
+}
+
 /* 分支名 */
 .gm-branch-item-name {
   flex: 1;
@@ -754,8 +762,8 @@ select:focus-visible,
 /* 领先/落后徽标：数字在前、箭头在后，加粗 + 等宽数字，让提交差数更醒目 */
 .gm-branch-badge {
   display: inline-flex;
-  align-items: baseline;
-  gap: 1px;
+  align-items: center;
+  gap: 2px;
   margin-left: 6px;
   font-size: var(--gm-text-xs);
   font-weight: 700;
@@ -765,7 +773,13 @@ select:focus-visible,
 }
 
 .gm-branch-badge-arrow {
-  font-size: 1.08em;
+  display: inline-flex;
+  align-items: center;
+}
+
+.gm-branch-badge-arrow svg {
+  width: 11px;
+  height: 11px;
 }
 
 /* 领先（未推送）：成功色 */
@@ -939,9 +953,15 @@ select:focus-visible,
 }
 
 .gm-filter-caret {
-  font-size: 0.72em;
+  display: inline-flex;
+  align-items: center;
   line-height: 1;
   opacity: 0.75;
+}
+
+.gm-filter-caret svg {
+  width: 12px;
+  height: 12px;
 }
 
 /* 下拉按钮里承载当前选中值的文案（分支/用户过滤） */
@@ -1023,13 +1043,26 @@ select:focus-visible,
 
 /* 排序标签清除按钮 */
 .gm-commit-sort-tag-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: var(--gm-small-radius);
+  background: transparent;
   color: var(--gm-muted);
   cursor: pointer;
-  font-size: var(--gm-text-2xs);
-  line-height: 1;
-  transition: color var(--gm-dur-fast) ease-out;
+  transition: color var(--gm-dur-fast) ease-out, background-color var(--gm-dur-fast) ease-out;
 }
-.gm-commit-sort-tag:hover .gm-commit-sort-tag-close {
+.gm-commit-sort-tag-close svg {
+  width: 12px;
+  height: 12px;
+}
+.gm-commit-sort-tag:hover .gm-commit-sort-tag-close,
+.gm-commit-sort-tag-close:hover {
+  background: var(--gm-hover);
   color: var(--gm-fg);
 }
 
@@ -1105,17 +1138,19 @@ select:focus-visible,
   align-items: center;
   justify-content: center;
   margin-left: auto;
-  min-width: 1.286rem;
-  min-height: 1.286rem;
-  padding: 0 4px;
+  width: 1.571rem;
+  height: 1.571rem;
+  padding: 0;
   border: none;
   border-radius: var(--gm-control-radius);
   background: transparent;
   color: var(--gm-muted);
-  font-family: var(--gm-font);
-  font-size: var(--gm-text-sm);
-  line-height: 1;
   cursor: pointer;
+}
+
+.gm-stash-add-btn svg {
+  width: 14px;
+  height: 14px;
 }
 
 .gm-stash-add-btn:hover {
@@ -1160,6 +1195,11 @@ select:focus-visible,
   font-size: var(--gm-text-label);
   line-height: 1;
   cursor: pointer;
+}
+
+.gm-file-diff-source-close svg {
+  width: 12px;
+  height: 12px;
 }
 
 .gm-file-diff-source-close:hover {
@@ -1830,6 +1870,9 @@ body.gm-resizing-v {
 }
 
 .gm-file-diff-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
   height: 24px;
   padding: 0 8px;
@@ -1841,6 +1884,19 @@ body.gm-resizing-v {
   font-size: var(--gm-text-sm);
   cursor: pointer;
   transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+
+/* 纯图标导航按钮：与其余差异工具栏图标按钮同宽 */
+.gm-diff-change-nav .gm-file-diff-wrap,
+.gm-diff-file-nav .gm-file-diff-wrap {
+  width: 24px;
+  padding: 0;
+}
+
+.gm-diff-change-nav .gm-file-diff-wrap svg,
+.gm-diff-file-nav .gm-file-diff-wrap svg {
+  width: 14px;
+  height: 14px;
 }
 .gm-file-diff-wrap:hover {
   background: var(--gm-hover);
@@ -1976,6 +2032,11 @@ body.gm-resizing-v {
 .gm-diff-search-btn:hover {
   background: var(--gm-hover);
   color: var(--gm-fg);
+}
+
+.gm-diff-search-btn svg {
+  width: 14px;
+  height: 14px;
 }
 
 .gm-diff-search-toggle[aria-pressed="true"] {
@@ -2356,9 +2417,12 @@ body.gm-resizing-v {
   border-radius: 999px;
   background: var(--gm-accent-tint);
   color: var(--gm-primary-text);
-  font-family: var(--gm-mono);
-  font-size: var(--gm-text-lg);
   line-height: 1;
+}
+
+.gm-file-diff-empty-mark svg {
+  width: 20px;
+  height: 20px;
 }
 
 .gm-file-diff-empty-hint {
@@ -2527,6 +2591,7 @@ body.gm-resizing-v {
 .gm-compare-icon {
   display: flex;
   align-items: center;
+  color: var(--gm-muted);
 }
 
 /* 分支按钮 */
@@ -2565,10 +2630,25 @@ body.gm-resizing-v {
 
 /* 关闭按钮 */
 .gm-compare-close {
-  cursor: pointer;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: var(--gm-control-radius);
+  background: transparent;
   color: var(--gm-muted);
-  font-size: var(--gm-text-lg);
-  padding: 0 4px;
+  cursor: pointer;
+  transition: background-color var(--gm-dur-fast) ease-out, color var(--gm-dur-fast) ease-out;
+}
+
+.gm-compare-close svg {
+  width: 14px;
+  height: 14px;
 }
 
 /* 主体区域 */
@@ -2767,9 +2847,23 @@ body.gm-resizing-v {
 
 /* 折叠箭头 */
 .gm-compare-caret {
-  color: var(--gm-muted);
-  width: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
   flex-shrink: 0;
+  color: var(--gm-muted);
+}
+
+.gm-compare-caret svg {
+  width: 12px;
+  height: 12px;
+  transition: transform 120ms ease-out;
+}
+
+.gm-compare-file-row[aria-expanded="true"] .gm-compare-caret svg {
+  transform: rotate(90deg);
 }
 
 /* 文件路径 */
@@ -3023,9 +3117,17 @@ body.gm-resizing-v {
 
 /* 勾号槽：固定宽度、不伸缩、成功色 */
 .gm-dropdown-check {
-  width: 12px;
-  flex: 0 0 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  flex: 0 0 14px;
   color: var(--gm-success);
+}
+
+.gm-dropdown-check svg {
+  width: 13px;
+  height: 13px;
 }
 
 /* ============ settings-menu ============ */
@@ -3071,9 +3173,17 @@ body.gm-resizing-v {
 
 /* 勾号槽：固定宽度、不伸缩、成功色 */
 .gm-settings-check {
-  width: 12px;
-  flex: 0 0 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  flex: 0 0 14px;
   color: var(--gm-success);
+}
+
+.gm-settings-check svg {
+  width: 13px;
+  height: 13px;
 }
 
 /* ============ context-menu ============ */
@@ -3910,9 +4020,27 @@ body.gm-resizing-v {
 .gm-dialog-toggle {
   width: 12px;
   flex: none;
-  display: inline-block;
-  text-align: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--gm-muted);
   user-select: none;
+}
+
+.gm-dialog-toggle svg {
+  width: 12px;
+  height: 12px;
+  transition: transform 120ms ease-out;
+}
+
+.gm-dialog-toggle-open svg {
+  transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gm-dialog-toggle svg {
+    transition: none;
+  }
 }
 
 /* 列表空态 */
@@ -4560,8 +4688,8 @@ body.gm-resizing-v {
 }
 
 .gm-worktree-branch-icon svg {
-  width: 12px;
-  height: 12px;
+  width: 13px;
+  height: 13px;
 }
 
 .gm-worktree-branch {
@@ -4578,9 +4706,22 @@ body.gm-resizing-v {
 }
 
 .gm-worktree-tag-lock {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   color: var(--gm-warning-text);
   font-size: var(--gm-text-2xs);
   flex-shrink: 0;
+}
+
+.gm-worktree-tag-lock-icon {
+  display: inline-flex;
+  align-items: center;
+}
+
+.gm-worktree-tag-lock-icon svg {
+  width: 11px;
+  height: 11px;
 }
 
 .gm-worktree-empty,
@@ -4734,8 +4875,8 @@ body.gm-resizing-v {
 }
 
 .gm-status-branch-icon svg {
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
 }
 
 .gm-status-branch-name {
@@ -4892,12 +5033,14 @@ body.gm-resizing-v {
 }
 
 .gm-status-btn svg {
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
 }
 
 .gm-status-btn--icon {
-  padding: 0 5px;
+  justify-content: center;
+  width: 1.714rem;
+  padding: 0;
 }
 
 /* 命令面板入口：宽屏显示文字便于发现，常见宽度收敛为图标以免挤压同步动作 */
@@ -5034,8 +5177,14 @@ body.gm-resizing-v {
 
 .gm-project-chevron {
   display: inline-flex;
+  align-items: center;
   flex: 0 0 auto;
   color: var(--gm-muted);
+}
+
+.gm-project-chevron svg {
+  width: 12px;
+  height: 12px;
 }
 
 /* 覆盖态：次要行放返回动作与已切换标签，主触发器的项目名独占整行 */
@@ -5078,7 +5227,13 @@ body.gm-resizing-v {
 
 .gm-project-return-icon {
   display: inline-flex;
+  align-items: center;
   flex: 0 0 auto;
+}
+
+.gm-project-return-icon svg {
+  width: 13px;
+  height: 13px;
 }
 
 .gm-project-return-label {
@@ -5254,11 +5409,16 @@ body.gm-resizing-v {
 }
 
 .gm-project-item-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: 0 0 14px;
-  text-align: center;
-  font-size: var(--gm-text-xs);
-  font-weight: 700;
   color: var(--gm-primary-text);
+}
+
+.gm-project-item-check svg {
+  width: 14px;
+  height: 14px;
 }
 
 .gm-project-section-empty {
@@ -5936,19 +6096,27 @@ body.gm-resizing-v {
 }
 
 .gm-file-diff-expand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
   width: 24px;
   height: 24px;
   padding: 0;
   border: none;
+  font-size: var(--gm-text-sm);
   border-radius: var(--gm-control-radius);
   background: transparent;
   color: var(--gm-muted);
   font-family: var(--gm-font);
-  font-size: var(--gm-text-sm);
   line-height: 1;
   cursor: pointer;
   transition: background-color var(--gm-dur-fast) ease-out, color var(--gm-dur-fast) ease-out;
+}
+
+.gm-file-diff-expand svg {
+  width: 14px;
+  height: 14px;
 }
 
 .gm-file-diff-expand:hover {
@@ -6029,7 +6197,15 @@ body.gm-resizing-v {
   width: 14px;
   height: 14px;
   margin-right: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: var(--gm-muted);
+}
+
+.gm-file-tree-icon svg {
+  width: 14px;
+  height: 14px;
 }
 
 .gm-file-tree-caret svg {
@@ -6119,6 +6295,9 @@ body.gm-resizing-v {
 }
 
 .gm-filediff-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
   width: 26px;
   height: 26px;
@@ -6128,9 +6307,14 @@ body.gm-resizing-v {
   background: transparent;
   color: var(--gm-muted);
   font-family: var(--gm-font);
-  font-size: var(--gm-text-lg);
   line-height: 1;
   cursor: pointer;
+  transition: background-color var(--gm-dur-fast) ease-out, color var(--gm-dur-fast) ease-out;
+}
+
+.gm-filediff-close svg {
+  width: 14px;
+  height: 14px;
 }
 
 .gm-filediff-close:hover {
@@ -7134,48 +7318,44 @@ body.gm-resizing-h {
 }
 
 .gm-workspace-file-action {
-  margin-left: 6px;
-  height: 20px;
-  padding: 0 6px;
-  background: var(--gm-surface-2);
-  border: 0;
-  border-radius: var(--gm-small-radius);
-  box-shadow: var(--gm-edge);
-  color: var(--gm-muted);
-  font-family: var(--gm-mono);
-  font-size: var(--gm-text-2xs);
-  font-weight: 600;
-  line-height: 1;
-  cursor: pointer;
-  visibility: hidden;
-  transition: background-color var(--gm-dur-fast) ease-out, color var(--gm-dur-fast) ease-out;
-}
-
-.gm-workspace-file-action:hover:not(:disabled) {
-  background: var(--gm-hover);
-  color: var(--gm-fg);
-}
-
-.gm-workspace-file-discard {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  margin-left: 4px;
-  padding: 0 4px;
-  font-family: var(--gm-font);
+  flex-shrink: 0;
+  margin-left: 2px;
+  width: 1.571rem;
+  height: 1.571rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--gm-small-radius);
+  background: transparent;
+  color: var(--gm-muted);
+  cursor: pointer;
+  opacity: 0.65;
+  visibility: hidden;
+  transition: background-color var(--gm-dur-fast) ease-out, color var(--gm-dur-fast) ease-out,
+    opacity var(--gm-dur-fast) ease-out;
 }
 
-.gm-workspace-file-discard svg {
-  width: 12px;
-  height: 12px;
+.gm-workspace-file-action svg {
+  width: 14px;
+  height: 14px;
 }
 
-.gm-workspace-file-discard:hover:not(:disabled) {
+.gm-workspace-file-action:hover:not(:disabled),
+.gm-workspace-file-action:focus-visible:not(:disabled) {
+  background: var(--gm-hover);
+  color: var(--gm-fg);
+  opacity: 1;
+}
+
+.gm-workspace-file-discard:hover:not(:disabled),
+.gm-workspace-file-discard:focus-visible:not(:disabled) {
   color: var(--gm-error-text);
 }
 
 .gm-workspace-file-action:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: default;
 }
 
@@ -8079,8 +8259,8 @@ body.gm-resizing-h {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1.429rem;
-  height: 1.429rem;
+  width: 1.571rem;
+  height: 1.571rem;
   padding: 0;
   border: none;
   border-radius: var(--gm-small-radius);
@@ -8092,8 +8272,8 @@ body.gm-resizing-h {
 }
 
 .gm-branch-row-btn svg {
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
 }
 
 .gm-branch-row-btn:hover {
@@ -8204,6 +8384,7 @@ body.gm-resizing-h {
 }
 
 .gm-workspace-file .gm-workspace-row-menu-btn {
+  margin-left: 2px;
   visibility: visible;
   opacity: 0.45;
 }
@@ -8284,8 +8465,15 @@ body.gm-resizing-h {
 }
 
 .gm-commit-filter-chip-close {
+  display: inline-flex;
+  align-items: center;
   flex-shrink: 0;
   line-height: 1;
+}
+
+.gm-commit-filter-chip-close svg {
+  width: 12px;
+  height: 12px;
 }
 
 /* 多选提交上下文操作条 */
@@ -8473,22 +8661,10 @@ body.gm-resizing-h {
   display: none;
 }
 
-/* 比较视图关闭按钮（原生 button 重置为图标按钮） */
-.gm-compare-close {
-  appearance: none;
-  border: none;
-  background: transparent;
-  line-height: 1;
-}
-
+/* 比较视图关闭按钮：尺寸与交互态在 .gm-compare-close 主规则中定义 */
 .gm-compare-close:hover {
+  background: var(--gm-hover);
   color: var(--gm-fg);
-}
-
-.gm-compare-close:focus-visible {
-  outline: 2px solid var(--gm-focus);
-  outline-offset: 2px;
-  border-radius: var(--gm-small-radius);
 }
 
 /* 触控设备：保持视觉紧凑的同时扩大交互热区 */
@@ -8510,7 +8686,8 @@ body.gm-resizing-h {
   }
 
   .gm-workspace-file-action {
-    min-height: 26px;
+    min-width: 28px;
+    min-height: 28px;
   }
 
   .gm-file-diff-expand--labeled {

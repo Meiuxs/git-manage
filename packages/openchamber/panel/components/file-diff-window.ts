@@ -237,11 +237,11 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
               title="${t('file.flatView')}">${t('file.flatView')}</button>
           </span>
           <button type="button" class="gm-filediff-close gm-filediff-maximize" data-action="toggle-maximize"
-            aria-pressed="false" title="${t('file.maximize')}" aria-label="${t('file.maximize')}">⤢</button>
+            aria-pressed="false" title="${t('file.maximize')}" aria-label="${t('file.maximize')}">${getIcon('expandWindow')}</button>
           <button type="button" class="gm-filediff-close" data-action="shortcuts"
-            title="${t('shortcuts.title')}" aria-label="${t('shortcuts.title')}">?</button>
+            title="${t('shortcuts.title')}" aria-label="${t('shortcuts.title')}">${getIcon('help')}</button>
           <button type="button" class="gm-filediff-close" data-action="close"
-            aria-label="${t('sidebar.close')}" title="${t('sidebar.close')}">×</button>
+            aria-label="${t('sidebar.close')}" title="${t('sidebar.close')}">${getIcon('close')}</button>
         </div>
         <div class="gm-filediff-body">
           <div class="gm-filediff-side">
@@ -374,7 +374,7 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
       maximizeBtn.setAttribute('aria-pressed', maximized ? 'true' : 'false');
       maximizeBtn.title = label;
       maximizeBtn.setAttribute('aria-label', label);
-      maximizeBtn.textContent = maximized ? '⤡' : '⤢';
+      maximizeBtn.innerHTML = getIcon(maximized ? 'restoreWindow' : 'expandWindow').value;
     }
   }
 

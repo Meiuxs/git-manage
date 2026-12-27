@@ -159,6 +159,9 @@ describe('file-diff', () => {
       expect(getTitleCount(container)).toBe('0');
       expect(getListContainer(container).textContent).toContain('暂无变更文件');
       expect(getPreviewContainer(container).textContent).toContain('选择文件查看差异');
+      // 空态标记渲染 SVG 图标本身，而不是被模板字符串转义后的对象文本
+      expect(getPreviewContainer(container).textContent).not.toContain('[object Object]');
+      expect(getPreviewContainer(container).querySelector('.gm-file-diff-empty-mark svg')).not.toBeNull();
       expect(getListContainer(container).querySelectorAll('[data-path]').length).toBe(0);
     });
 
@@ -370,7 +373,7 @@ describe('file-diff', () => {
       menu.querySelector('[data-id="ignore"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
       expect(document.getElementById('git-dropdown-menu')).toBe(menu);
       expect(getState().diffIgnoreWhitespace).toBe(true);
-      expect(menu.querySelector('[data-id="ignore"] .gm-dropdown-check')?.textContent).toBe('✓');
+      expect(menu.querySelector('[data-id="ignore"] .gm-dropdown-check svg')).toBeTruthy();
 
       // 触发按钮仍是同一个节点（标题栏未重建），关闭后 aria-expanded 复位
       expect(preview.querySelector('[data-action="diff-options"]')).toBe(trigger);
@@ -1169,8 +1172,10 @@ describe('file-diff 自动扁平、完整上下文与查找/符号', () => {
     expect(fileNav.hidden).toBe(false);
     const changePrev = changeNav.querySelector('[data-action="prev-change"]') as HTMLButtonElement;
     const changeNext = changeNav.querySelector('[data-action="next-change"]') as HTMLButtonElement;
-    expect(changePrev.textContent).toBe('↑');
-    expect(changeNext.textContent).toBe('↓');
+    expect(changePrev.textContent).toBe('');
+    expect(changeNext.textContent).toBe('');
+    expect(changePrev.querySelector('svg')).toBeTruthy();
+    expect(changeNext.querySelector('svg')).toBeTruthy();
     expect(changeNav.querySelector('[data-role="change-count"]')).toBeNull();
     const fileCount = () => fileNav.querySelector('[data-role="file-count"]')?.textContent ?? '';
     const pathText = () => preview.querySelector('.gm-file-diff-preview-path')?.textContent ?? '';

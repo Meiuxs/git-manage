@@ -337,6 +337,28 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
     expect(css).toMatch(/\.gm-compare-detail:focus-visible,\s*\.gm-compare-file-content:focus-visible\s*\{[^}]*outline:\s*2px solid [^;]*var\(--gm-focus\)/);
   });
 
+  it('图标与图标按钮：统一尺寸、旋转与线性图标容器规范', () => {
+    expect(css).toMatch(/\.gm-workspace-file-action\s*\{[^}]*width:\s*1\.571rem[^}]*height:\s*1\.571rem/);
+    expect(css).toMatch(/\.gm-workspace-file-action svg\s*\{[^}]*width:\s*14px[^}]*height:\s*14px/);
+    expect(css).toMatch(/\.gm-commit-sort-tag-close\s*\{[^}]*width:\s*16px[^}]*height:\s*16px/);
+    expect(css).toMatch(/\.gm-branch-row-btn\s*\{[^}]*width:\s*1\.571rem[^}]*height:\s*1\.571rem/);
+    expect(css).toMatch(/\.gm-compare-close\s*\{[^}]*width:\s*26px[^}]*height:\s*26px/);
+    expect(css).toMatch(/\.gm-diff-change-nav \.gm-file-diff-wrap,\s*\.gm-diff-file-nav \.gm-file-diff-wrap\s*\{[^}]*width:\s*24px[^}]*padding:\s*0/);
+    expect(css).toMatch(/\.gm-dialog-toggle\s*\{[^}]*display:\s*inline-flex/);
+    expect(css).toMatch(/\.gm-dialog-toggle-open svg\s*\{[^}]*transform:\s*rotate\(90deg\)/);
+    expect(css).toMatch(/\.gm-file-tree-caret-open svg\s*\{[^}]*transform:\s*rotate\(90deg\)/);
+    expect(css).toMatch(/\.gm-compare-file-row\[aria-expanded="true"\]\s+\.gm-compare-caret svg\s*\{[^}]*transform:\s*rotate\(90deg\)/);
+  });
+
+  it('文本输入框不使用全局 outline 焦点框，由组件焦点规则表达', () => {
+    const focusBlock = css.slice(css.indexOf('button:focus-visible'), css.indexOf('::selection'));
+    expect(focusBlock).not.toContain('input:focus-visible');
+    expect(focusBlock).not.toContain('textarea:focus-visible');
+    expect(focusBlock).not.toContain('select:focus-visible');
+    expect(focusBlock).toContain('input[type="checkbox"]:focus-visible');
+    expect(focusBlock).toContain('input[type="radio"]:focus-visible');
+  });
+
   it('命令面板：顶部对齐、语义选中态、隐藏态与窄宽收敛', () => {
     expect(css).toMatch(/\.gm-command-overlay\s*\{[^}]*align-items:\s*flex-start/);
     expect(css).toMatch(/\.gm-command-panel\s*\{[\s\S]*?width:\s*min\(620px,\s*calc\(100vw - 24px\)\)/);

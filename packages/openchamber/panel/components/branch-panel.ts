@@ -917,7 +917,7 @@ export function createBranchPanel(
     `;
     const mergeBtn = html`
       <button type="button" class="gm-branch-row-btn" data-branch-action="merge"
-        title="${t('branch.merge')}" aria-label="${t('branch.merge')}">${getIcon('pull')}</button>
+        title="${t('branch.merge')}" aria-label="${t('branch.merge')}">${getIcon('merge')}</button>
     `;
     const menuBtn = html`
       <button type="button" class="gm-branch-row-btn" data-branch-action="menu"
@@ -947,10 +947,10 @@ export function createBranchPanel(
         <span class="${nameClass}">${displayName}</span>
         ${isFavorite ? raw(`<span class="gm-branch-item-star" title="${t('branch.unfavorite')}">${getIcon('favorite').value}</span>`) : ''}
         ${branch.hasUnpushed && branch.unpushedCount
-          ? html`<span class="gm-branch-badge gm-branch-badge-ahead"><span class="gm-branch-badge-count">${branch.unpushedCount}</span><span class="gm-branch-badge-arrow" aria-hidden="true">↑</span></span>`
+          ? html`<span class="gm-branch-badge gm-branch-badge-ahead"><span class="gm-branch-badge-count">${branch.unpushedCount}</span><span class="gm-branch-badge-arrow" aria-hidden="true">${getIcon('arrowUp')}</span></span>`
           : ''}
         ${branch.hasUnpulled && branch.unpulledCount
-          ? html`<span class="gm-branch-badge gm-branch-badge-behind"><span class="gm-branch-badge-count">${branch.unpulledCount}</span><span class="gm-branch-badge-arrow" aria-hidden="true">↓</span></span>`
+          ? html`<span class="gm-branch-badge gm-branch-badge-behind"><span class="gm-branch-badge-count">${branch.unpulledCount}</span><span class="gm-branch-badge-arrow" aria-hidden="true">${getIcon('arrowDown')}</span></span>`
           : ''}
         <span class="gm-branch-row-actions">${actionButtons}</span>
       </div>

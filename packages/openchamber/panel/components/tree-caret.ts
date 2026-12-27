@@ -6,18 +6,16 @@
  */
 
 import { raw, type RawHtml } from '../html';
+import { getIcon } from '../icons';
 
 /**
- * 生成折叠箭头 HTML
+ * 生成折叠箭头 HTML（复用统一图标集，避免与其余 chevron 线宽/端点漂移）
  * @param expanded 分组是否展开
  * @returns 已标记为可信的箭头片段
  */
 export function treeCaret(expanded: boolean): RawHtml {
   return raw(
     `<span class="gm-tree-caret${expanded ? ' gm-tree-caret-open' : ''}" aria-hidden="true">`
-    + '<svg viewBox="0 0 16 16" width="12" height="12" focusable="false">'
-    + '<path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" '
-    + 'stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path>'
-    + '</svg></span>',
+    + `${getIcon('chevronRight').value}</span>`,
   );
 }

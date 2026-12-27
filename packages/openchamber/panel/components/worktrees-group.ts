@@ -253,7 +253,9 @@ export function createWorktreesGroup(
             <div class="gm-worktree-line gm-worktree-line-name">
               <span class="gm-worktree-name">${worktreeName(item)}</span>
               ${item.isMain ? html`<span class="gm-worktree-tag-main">${t('worktree.main')}</span>` : ''}
-              ${item.locked ? html`<span class="gm-worktree-tag-lock">🔒 ${item.locked}</span>` : ''}
+              ${item.locked
+                ? html`<span class="gm-worktree-tag-lock"><span class="gm-worktree-tag-lock-icon" aria-hidden="true">${getIcon('lock')}</span><span>${item.locked}</span></span>`
+                : ''}
             </div>
             <div class="gm-worktree-line gm-worktree-line-branch">
               <span class="gm-worktree-branch-icon" aria-hidden="true">${getIcon('branchIcon')}</span>

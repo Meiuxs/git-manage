@@ -313,11 +313,13 @@ describe('dropdown-menu', () => {
       const menu = getMenu();
       const checked = getRow(menu, 'a').querySelector<HTMLElement>('.git-dropdown-check');
       expect(checked).toBeTruthy();
-      expect(checked!.textContent).toBe('✓');
+      expect(checked!.textContent).toBe('');
+      expect(checked!.querySelector('svg')).toBeTruthy();
 
       const unchecked = getRow(menu, 'b').querySelector<HTMLElement>('.git-dropdown-check');
       expect(unchecked).toBeTruthy();
       expect(unchecked!.textContent).toBe('');
+      expect(unchecked!.querySelector('svg')).toBeNull();
     });
 
     it('keepOpen 时选中后菜单保持打开，并用 getItems 原地刷新勾选态', () => {
@@ -337,14 +339,14 @@ describe('dropdown-menu', () => {
       getRow(getMenu(), 'wrap').click();
       expect(onSelect).toHaveBeenCalledWith('wrap');
       expect(document.getElementById(MENU_ID)).toBeTruthy();
-      expect(getRow(getMenu(), 'wrap').querySelector('.git-dropdown-check')?.textContent).toBe('');
+      expect(getRow(getMenu(), 'wrap').querySelector('.git-dropdown-check svg')).toBeNull();
 
       getRow(getMenu(), 'ignore').click();
       expect(onSelect).toHaveBeenLastCalledWith('ignore');
       expect(document.getElementById(MENU_ID)).toBeTruthy();
 
       getRow(getMenu(), 'wrap').click();
-      expect(getRow(getMenu(), 'wrap').querySelector('.git-dropdown-check')?.textContent).toBe('✓');
+      expect(getRow(getMenu(), 'wrap').querySelector('.git-dropdown-check svg')).toBeTruthy();
     });
 
     it('缺少 data-id 的可选项被点击时应回调空字符串 id（防御性回退）', () => {

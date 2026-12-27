@@ -612,7 +612,7 @@ async function render(): Promise<void> {
             ${getIcon('search')}<span>${t('command.open')}</span>
           </button>
           <button type="button" class="gm-status-btn gm-status-btn--icon" data-action="status-shortcuts"
-            title="${t('shortcuts.title')}" aria-label="${t('shortcuts.title')}">?</button>
+            title="${t('shortcuts.title')}" aria-label="${t('shortcuts.title')}">${getIcon('help')}</button>
         </span>
       </div>
     `;

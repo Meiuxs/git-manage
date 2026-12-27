@@ -41,7 +41,8 @@ export function selectDiffOption(
 /** 打开菜单读取某选项的勾选态，随后关闭菜单 */
 export function diffOptionChecked(scope: ParentNode, id: string): boolean {
   const { trigger, menu } = openMenu(scope);
-  const checked = menuItem(menu, id).querySelector('.gm-dropdown-check')?.textContent === '✓';
+  const check = menuItem(menu, id).querySelector('.gm-dropdown-check');
+  const checked = !!check && check.querySelector('svg') !== null && check.textContent === '';
   if (document.getElementById('git-dropdown-menu')) trigger.click();
   expect(document.getElementById('git-dropdown-menu')).toBeNull();
   return checked;

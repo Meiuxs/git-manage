@@ -981,14 +981,18 @@ describe('branch-panel', () => {
     });
     createPanel();
 
-    // 数字在前、箭头在后，与参考树的「444↑ 29↓」一致
-    expect(branchItem('main').textContent).toContain('3↑');
-    expect(branchItem('main').textContent).toContain('2↓');
-    expect(branchItem('clean').textContent).not.toContain('↑');
-    expect(branchItem('clean').textContent).not.toContain('↓');
+    // 数字在前、箭头在后：箭头使用统一 SVG 图标且不进入可访问名称
+    const ahead = branchItem('main').querySelector('.gm-branch-badge-ahead') as HTMLElement;
+    const behind = branchItem('main').querySelector('.gm-branch-badge-behind') as HTMLElement;
+    expect(ahead.querySelector('.gm-branch-badge-count')?.textContent).toBe('3');
+    expect(ahead.querySelector('.gm-branch-badge-arrow svg')).toBeTruthy();
+    expect(ahead.querySelector('.gm-branch-badge-arrow')?.getAttribute('aria-hidden')).toBe('true');
+    expect(behind.querySelector('.gm-branch-badge-count')?.textContent).toBe('2');
+    expect(behind.querySelector('.gm-branch-badge-arrow svg')).toBeTruthy();
+    expect(behind.querySelector('.gm-branch-badge-arrow')?.getAttribute('aria-hidden')).toBe('true');
+    expect(branchItem('clean').querySelector('.gm-branch-badge')).toBeNull();
     // hasUnpushed/hasUnpulled 为 false 时，即使计数存在也不显示徽标
-    expect(branchItem('inconsistent').textContent).not.toContain('↑');
-    expect(branchItem('inconsistent').textContent).not.toContain('↓');
+    expect(branchItem('inconsistent').querySelector('.gm-branch-badge')).toBeNull();
   });
 
   it('expandAll 应展开全部分组（本地/远程/文件夹）', () => {

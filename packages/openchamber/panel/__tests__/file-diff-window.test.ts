@@ -142,8 +142,10 @@ describe('file-diff-window', () => {
 
     expect(overlay.querySelector('[data-action="prev-file"]')).toBeTruthy();
     expect(overlay.querySelector('[data-action="next-file"]')).toBeTruthy();
-    expect(overlay.querySelector('[data-action="prev-file"]')?.textContent).toBe('←');
-    expect(overlay.querySelector('[data-action="next-file"]')?.textContent).toBe('→');
+    expect(overlay.querySelector('[data-action="prev-file"]')?.textContent).toBe('');
+    expect(overlay.querySelector('[data-action="next-file"]')?.textContent).toBe('');
+    expect(overlay.querySelector('[data-action="prev-file"] svg')).toBeTruthy();
+    expect(overlay.querySelector('[data-action="next-file"] svg')).toBeTruthy();
     expect(path()).toBe('src/app.ts');
     expect(fileCount()).toContain('1/3');
 
@@ -197,8 +199,10 @@ describe('file-diff-window', () => {
     expect(nav.hidden).toBe(false);
     expect(fileNav).not.toBeNull();
     expect(nav.querySelector('[data-role="change-count"]')).toBeNull();
-    expect(nav.querySelector('[data-action="prev-change"]')?.textContent).toBe('↑');
-    expect(nav.querySelector('[data-action="next-change"]')?.textContent).toBe('↓');
+    expect(nav.querySelector('[data-action="prev-change"]')?.textContent).toBe('');
+    expect(nav.querySelector('[data-action="next-change"]')?.textContent).toBe('');
+    expect(nav.querySelector('[data-action="prev-change"] svg')).toBeTruthy();
+    expect(nav.querySelector('[data-action="next-change"] svg')).toBeTruthy();
     const path = () => overlay.querySelector('[data-role="preview-path"]')?.textContent;
     const fileCount = () => fileNav.querySelector('[data-role="file-count"]')?.textContent ?? '';
     expect(fileCount()).toContain('1/2');
@@ -364,19 +368,19 @@ describe('file-diff-window', () => {
     menu.querySelector('[data-id="wrap"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     expect(document.getElementById('git-dropdown-menu')).toBe(menu);
     expect(getState().diffWrapLines).toBe(false);
-    expect(menu.querySelector('[data-id="wrap"] .gm-dropdown-check')?.textContent).toBe('');
+    expect(menu.querySelector('[data-id="wrap"] .gm-dropdown-check svg')).toBeNull();
     expect(overlay.querySelector('[data-role="content"]')?.classList.contains('gm-wrap-lines')).toBe(false);
 
     menu.querySelector('[data-id="ignore"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     expect(document.getElementById('git-dropdown-menu')).toBe(menu);
     expect(getState().diffIgnoreWhitespace).toBe(true);
-    expect(menu.querySelector('[data-id="ignore"] .gm-dropdown-check')?.textContent).toBe('✓');
+    expect(menu.querySelector('[data-id="ignore"] .gm-dropdown-check svg')).toBeTruthy();
 
     menu.querySelector('[data-id="layout-unified"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     expect(document.getElementById('git-dropdown-menu')).toBe(menu);
     expect(overlay.querySelector('[data-role="content"]')?.classList.contains('gm-split-diff')).toBe(false);
-    expect(menu.querySelector('[data-id="layout-unified"] .gm-dropdown-check')?.textContent).toBe('✓');
-    expect(menu.querySelector('[data-id="layout-split"] .gm-dropdown-check')?.textContent).toBe('');
+    expect(menu.querySelector('[data-id="layout-unified"] .gm-dropdown-check svg')).toBeTruthy();
+    expect(menu.querySelector('[data-id="layout-split"] .gm-dropdown-check svg')).toBeNull();
 
     trigger.click();
     expect(document.getElementById('git-dropdown-menu')).toBeNull();

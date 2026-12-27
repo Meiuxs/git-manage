@@ -550,8 +550,10 @@ describe('createWorkspaceDiffPreview', () => {
     for (const action of ['copy-path', 'edit-source', 'prev-file', 'next-file', 'diff-options']) {
       expect(actions.querySelector(`[data-action="${action}"]`)).not.toBeNull();
     }
-    expect(actions.querySelector('[data-action="prev-file"]')?.textContent).toBe('←');
-    expect(actions.querySelector('[data-action="next-file"]')?.textContent).toBe('→');
+    expect(actions.querySelector('[data-action="prev-file"]')?.textContent).toBe('');
+    expect(actions.querySelector('[data-action="next-file"]')?.textContent).toBe('');
+    expect(actions.querySelector('[data-action="prev-file"] svg')).toBeTruthy();
+    expect(actions.querySelector('[data-action="next-file"] svg')).toBeTruthy();
     expect(actions.querySelector('[data-role="file-count"]')?.textContent).toContain('1/2');
     const section = title.querySelector('.gm-workspace-diff-section') as HTMLElement;
     expect(section).not.toBeNull();
@@ -675,8 +677,10 @@ describe('workspace-diff-preview 完整上下文、查找与符号', () => {
     expect(nav.hidden).toBe(false);
     expect(fileNav).not.toBeNull();
     expect(nav.querySelector('[data-role="change-count"]')).toBeNull();
-    expect(nav.querySelector('[data-action="prev-change"]')?.textContent).toBe('↑');
-    expect(nav.querySelector('[data-action="next-change"]')?.textContent).toBe('↓');
+    expect(nav.querySelector('[data-action="prev-change"]')?.textContent).toBe('');
+    expect(nav.querySelector('[data-action="next-change"]')?.textContent).toBe('');
+    expect(nav.querySelector('[data-action="prev-change"] svg')).toBeTruthy();
+    expect(nav.querySelector('[data-action="next-change"] svg')).toBeTruthy();
     const fileCount = () => fileNav.querySelector('[data-role="file-count"]')?.textContent ?? '';
     expect(fileCount()).toContain('1/2');
 

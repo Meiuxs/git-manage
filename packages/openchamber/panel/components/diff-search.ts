@@ -187,11 +187,11 @@ export function createDiffSearchController(options: DiffSearchControllerOptions)
         aria-label="${t('file.searchRegex')}">.*</button>
       <span class="gm-diff-search-count" data-role="search-count" aria-live="polite">0/0</span>
       <button type="button" class="gm-diff-search-btn" data-role="search-prev"
-        title="${t('file.searchPrev')}" aria-label="${t('file.searchPrev')}">↑</button>
+        title="${t('file.searchPrev')}" aria-label="${t('file.searchPrev')}">${getIcon('arrowUp')}</button>
       <button type="button" class="gm-diff-search-btn" data-role="search-next"
-        title="${t('file.searchNext')}" aria-label="${t('file.searchNext')}">↓</button>
+        title="${t('file.searchNext')}" aria-label="${t('file.searchNext')}">${getIcon('arrowDown')}</button>
       <button type="button" class="gm-diff-search-btn" data-role="search-close"
-        title="${t('file.searchClose')}" aria-label="${t('file.searchClose')}">×</button>
+        title="${t('file.searchClose')}" aria-label="${t('file.searchClose')}">${getIcon('close')}</button>
     </div>
   `;
   const input = element.querySelector<HTMLInputElement>('[data-role="search-input"]')!;

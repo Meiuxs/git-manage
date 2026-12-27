@@ -1231,10 +1231,16 @@ describe('dialogs', () => {
       expect(rowByPath('docs/readme.md').dataset.depth).toBe('1');
       expect(rowByPath('src/util').dataset.depth).toBe('1');
 
-      // 展开箭头：有子项的目录按展开态显示 ▾/▸，文件无箭头
-      expect(rowByPath('docs').querySelector('.pathtree-toggle')!.textContent).toBe('▾');
-      expect(rowByPath('src/util').querySelector('.pathtree-toggle')!.textContent).toBe('▸');
+      // 展开箭头：有子项的目录渲染统一 SVG 箭头并用旋转表达展开态，文件无箭头
+      const docsToggle = rowByPath('docs').querySelector('.pathtree-toggle') as HTMLElement;
+      const utilToggle = rowByPath('src/util').querySelector('.pathtree-toggle') as HTMLElement;
+      expect(docsToggle.querySelector('svg')).toBeTruthy();
+      expect(docsToggle.classList.contains('gm-dialog-toggle-open')).toBe(true);
+      expect(docsToggle.getAttribute('aria-hidden')).toBe('true');
+      expect(utilToggle.querySelector('svg')).toBeTruthy();
+      expect(utilToggle.classList.contains('gm-dialog-toggle-open')).toBe(false);
       expect(rowByPath('package.json').querySelector('.pathtree-toggle')!.textContent).toBe('');
+      expect(rowByPath('package.json').querySelector('.pathtree-toggle svg')).toBeNull();
 
       // 按钮文案渲染 filter.ok / filter.clear / filter.cancel（zh-CN）
       expect(kitBtn('pathtree-ok').textContent).toBe('确定');
@@ -1262,7 +1268,7 @@ describe('dialogs', () => {
       toggleExpand('src/util');
       expect(rowPaths()).toContain('src/util/format.ts');
       expect(rowPaths()).toContain('src/util/time.ts');
-      expect(rowByPath('src/util').querySelector('.pathtree-toggle')!.textContent).toBe('▾');
+      expect(rowByPath('src/util').querySelector('.pathtree-toggle')!.classList.contains('gm-dialog-toggle-open')).toBe(true);
 
       // 折叠 src → 其子树不渲染，src 行与根层文件仍在
       toggleExpand('src');
@@ -1271,7 +1277,7 @@ describe('dialogs', () => {
       // 再次展开恢复（util 此前已展开，箭头保持 ▾）
       toggleExpand('src');
       expect(rowPaths()).toContain('src/util');
-      expect(rowByPath('src/util').querySelector('.pathtree-toggle')!.textContent).toBe('▾');
+      expect(rowByPath('src/util').querySelector('.pathtree-toggle')!.classList.contains('gm-dialog-toggle-open')).toBe(true);
     });
 
     it('点文件应勾选并随确定回调；再次点击取消勾选', async () => {
@@ -1521,7 +1527,7 @@ describe('dialogs', () => {
       await waitForTree();
 
       expect(rowPaths()).toEqual(['src', 'src/index.ts']);
-      expect(rowByPath('src').querySelector('.pathtree-toggle')!.textContent).toBe('▾');
+      expect(rowByPath('src').querySelector('.pathtree-toggle')!.classList.contains('gm-dialog-toggle-open')).toBe(true);
       expect(rowByPath('src').dataset.depth).toBe('0');
       expect(rowByPath('src/index.ts').dataset.depth).toBe('1');
     });

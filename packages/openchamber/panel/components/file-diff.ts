@@ -345,7 +345,7 @@ export function createFileDiffPanel(
       optionsControl.dispose();
       previewContainer.innerHTML = `
         <div class="gm-file-diff-empty">
-          <span class="gm-file-diff-empty-mark" aria-hidden="true">±</span>
+          <span class="gm-file-diff-empty-mark" aria-hidden="true">${getIcon('changes').value}</span>
           <span>${t('file.selectDiff')}</span>
           <span class="gm-file-diff-empty-hint">${t('file.selectDiffHint')}</span>
         </div>`;
@@ -386,7 +386,7 @@ export function createFileDiffPanel(
             : ''}
           ${optionsControl.element}
           <button type="button" class="gm-file-diff-expand gm-file-diff-expand--labeled" data-action="expand"
-            aria-label="${t('file.expand')}" title="${t('file.expand')}">⤢<span class="gm-file-diff-expand-label">${t('file.expand')}</span></button>
+            aria-label="${t('file.expand')}" title="${t('file.expand')}">${getIcon('expandWindow')}<span class="gm-file-diff-expand-label">${t('file.expand')}</span></button>
         </span>
       </div>
     `;
@@ -590,7 +590,7 @@ export function createFileDiffPanel(
             <span class="gm-file-diff-source">
               <span class="gm-file-diff-source-text">${t('commit.compareLocal')} · ${state.diffsSource.hash.slice(0, 7)}</span>
               <button type="button" class="gm-file-diff-source-close" data-action="clear-diffs-source"
-                title="${t('filter.clear')}" aria-label="${t('filter.clear')}">×</button>
+                title="${t('filter.clear')}" aria-label="${t('filter.clear')}">${getIcon('close')}</button>
             </span>
           `
           : ''}
@@ -606,7 +606,7 @@ export function createFileDiffPanel(
             aria-pressed="${listView === 'flat' ? 'true' : 'false'}"
             title="${t('file.flatView')}">${t('file.flatView')}</button>
           <button type="button" class="gm-file-diff-expand" data-action="expand-window"
-            aria-label="${t('file.expand')}" title="${t('file.expand')}">⤢</button>
+            aria-label="${t('file.expand')}" title="${t('file.expand')}">${getIcon('expandWindow')}</button>
         </span>
       </div>
     `;

@@ -161,7 +161,12 @@ describe('worktrees-group', () => {
     create(service);
     await flush();
 
-    expect(container.textContent).toContain('🔒 正在使用');
+    const lock = container.querySelector('.gm-worktree-tag-lock') as HTMLElement;
+    expect(lock).toBeTruthy();
+    expect(lock.querySelector('.gm-worktree-tag-lock-icon svg')).toBeTruthy();
+    expect(lock.querySelector('.gm-worktree-tag-lock-icon')?.getAttribute('aria-hidden')).toBe('true');
+    expect(lock.textContent).toContain('正在使用');
+    expect(container.textContent).not.toContain('🔒');
   });
 
   it('没有 worktree 时应显示空态与新建入口', async () => {

@@ -126,8 +126,10 @@ describe('diff-changes 文件内导航按钮', () => {
     expect(next.getAttribute('aria-label')).toBe('Next change');
     expect(prev.title).toBe('Previous change (Shift+F7)');
     expect(next.title).toBe('Next change (F7)');
-    expect(prev.textContent).toBe('↑');
-    expect(next.textContent).toBe('↓');
+    expect(prev.textContent).toBe('');
+    expect(next.textContent).toBe('');
+    expect(prev.querySelector('svg')).toBeTruthy();
+    expect(next.querySelector('svg')).toBeTruthy();
     expect(prev.classList.contains('gm-file-diff-wrap')).toBe(true);
     expect(next.classList.contains('gm-file-diff-wrap')).toBe(true);
     expect(prev.disabled).toBe(false);

@@ -289,7 +289,7 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
     const stats = state.emptyStats;
     const empty = html`
       <div class="gm-file-diff-empty gm-workspace-diff-empty">
-        <span class="gm-file-diff-empty-mark" aria-hidden="true">±</span>
+        <span class="gm-file-diff-empty-mark" aria-hidden="true">${getIcon('changes')}</span>
         <span>${t('workspace.selectFile')}</span>
         ${stats
           ? html`
@@ -400,7 +400,7 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
     if (state.onExpand) {
       const expandButton = html`
         <button type="button" class="gm-file-diff-expand gm-file-diff-expand--labeled" data-action="expand"
-          title="${t('file.expand')}" aria-label="${t('file.expand')}">⤢<span class="gm-file-diff-expand-label">${t('file.expand')}</span></button>
+          title="${t('file.expand')}" aria-label="${t('file.expand')}">${getIcon('expandWindow')}<span class="gm-file-diff-expand-label">${t('file.expand')}</span></button>
       `;
       expandButton.addEventListener('click', () => state.onExpand?.());
       actions.appendChild(expandButton);

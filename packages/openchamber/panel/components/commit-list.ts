@@ -594,15 +594,15 @@ export function createCommitListPanel(
           <button data-action="btn-case" class="gm-commit-filter-btn gm-commit-filter-btn-bold gm-commit-filter-toggle" title="${t('filter.case')}" aria-pressed="false">Cc</button>
         </div>
         <!-- 分支/用户/日期/路径收进「筛选」浮层，工具栏只保留一个入口 -->
-        <button data-action="btn-filters" class="gm-commit-filter-btn gm-commit-filter-btn-menu"
-          title="${t('filter.title')}" aria-haspopup="dialog" aria-expanded="false">${t('filter.title')}<span class="gm-filter-count" data-role="filter-count" hidden></span><span class="gm-filter-caret" aria-hidden="true">▾</span></button>
+        <button type="button" data-action="btn-filters" class="gm-commit-filter-btn gm-commit-filter-btn-menu"
+          title="${t('filter.title')}" aria-haspopup="dialog" aria-expanded="false">${t('filter.title')}<span class="gm-filter-count" data-role="filter-count" hidden></span><span class="gm-filter-caret" aria-hidden="true">${getIcon('chevronDown')}</span></button>
         <div class="gm-commit-toolbar-spacer"></div>
         <!-- 右侧角：刷新 / Cherry-pick / 视图选项 / 搜索（自绘图标按钮） -->
         <div class="gm-commit-toolbar-actions">
-          <button data-action="btn-refresh" class="gm-commit-toolbar-btn" title="${t('sidebar.refresh')}">${getIcon('refresh')}</button>
-          <button data-action="btn-cherry-pick" class="gm-commit-toolbar-btn" title="${t('commit.cherryPick')}">${getIcon('cherryPick')}</button>
-          <button data-action="btn-settings" class="gm-commit-toolbar-btn" title="${t('settings.title')}">${getIcon('gearSettings')}</button>
-          <button data-action="btn-goto" class="gm-commit-toolbar-btn" title="${t('goto.title')}">${getIcon('search')}</button>
+          <button type="button" data-action="btn-refresh" class="gm-commit-toolbar-btn" title="${t('sidebar.refresh')}" aria-label="${t('sidebar.refresh')}">${getIcon('refresh')}</button>
+          <button type="button" data-action="btn-cherry-pick" class="gm-commit-toolbar-btn" title="${t('commit.cherryPick')}" aria-label="${t('commit.cherryPick')}">${getIcon('cherryPick')}</button>
+          <button type="button" data-action="btn-settings" class="gm-commit-toolbar-btn" title="${t('settings.title')}" aria-label="${t('settings.title')}">${getIcon('gearSettings')}</button>
+          <button type="button" data-action="btn-goto" class="gm-commit-toolbar-btn" title="${t('goto.title')}" aria-label="${t('goto.title')}">${getIcon('search')}</button>
         </div>
       </div>
     `;
@@ -1146,7 +1146,8 @@ export function createCommitListPanel(
       ? html`
         <span class="gm-commit-sort-tag">
           <span class="gm-commit-sort-tag-text">${t(sortLabelKey[state.sortMode])}</span>
-          <span data-action="btn-clear-sort" class="gm-commit-sort-tag-close">×</span>
+          <button type="button" data-action="btn-clear-sort" class="gm-commit-sort-tag-close"
+            title="${t('filter.clear')}" aria-label="${t('filter.clear')}">${getIcon('close')}</button>
         </span>
       `
       : '';
@@ -1171,7 +1172,7 @@ export function createCommitListPanel(
       <button type="button" class="gm-commit-filter-chip" data-action="${chip.action}"
         title="${t('filter.clear')}" aria-label="${`${chip.label} — ${t('filter.clear')}`}">
         <span class="gm-commit-filter-chip-text">${chip.label}</span>
-        <span class="gm-commit-filter-chip-close" aria-hidden="true">×</span>
+        <span class="gm-commit-filter-chip-close" aria-hidden="true">${getIcon('close')}</span>
       </button>
     `);
 

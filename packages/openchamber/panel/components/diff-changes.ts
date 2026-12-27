@@ -14,6 +14,7 @@
  */
 
 import { html } from '../html';
+import { getIcon } from '../icons';
 import { t } from '../i18n';
 import type { DiffLine } from '../state';
 
@@ -153,9 +154,9 @@ export function createDiffChangeNav(options: DiffChangeNavOptions): DiffChangeNa
   const element = html`
     <span class="gm-diff-change-nav" role="group" aria-label="${t('file.changeNavigation')}" hidden>
       <button type="button" class="gm-file-diff-wrap" data-action="prev-change"
-        title="${t('file.prevChange')} (Shift+F7)" aria-label="${t('file.prevChange')}">↑</button>
+        title="${t('file.prevChange')} (Shift+F7)" aria-label="${t('file.prevChange')}">${getIcon('arrowUp')}</button>
       <button type="button" class="gm-file-diff-wrap" data-action="next-change"
-        title="${t('file.nextChange')} (F7)" aria-label="${t('file.nextChange')}">↓</button>
+        title="${t('file.nextChange')} (F7)" aria-label="${t('file.nextChange')}">${getIcon('arrowDown')}</button>
     </span>
   `;
   const prevBtn = element.querySelector<HTMLButtonElement>('[data-action="prev-change"]')!;

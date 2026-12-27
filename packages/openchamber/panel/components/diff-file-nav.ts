@@ -9,6 +9,7 @@
  */
 
 import { html } from '../html';
+import { getIcon } from '../icons';
 import { t } from '../i18n';
 
 /** 文件级导航控件句柄 */
@@ -40,10 +41,10 @@ export function createDiffFileNav(options: DiffFileNavOptions): DiffFileNavHandl
   const element = html`
     <span class="gm-diff-file-nav" role="group" aria-label="${t('file.fileNavigation')}" hidden>
       <button type="button" class="gm-file-diff-wrap" data-action="prev-file"
-        title="${t('file.prevFile')}" aria-label="${t('file.prevFile')}">←</button>
+        title="${t('file.prevFile')}" aria-label="${t('file.prevFile')}">${getIcon('arrowLeft')}</button>
       <span class="gm-diff-file-count" data-role="file-count" aria-live="polite">0/0</span>
       <button type="button" class="gm-file-diff-wrap" data-action="next-file"
-        title="${t('file.nextFile')}" aria-label="${t('file.nextFile')}">→</button>
+        title="${t('file.nextFile')}" aria-label="${t('file.nextFile')}">${getIcon('arrowRight')}</button>
     </span>
   `;
   const prevBtn = element.querySelector<HTMLButtonElement>('[data-action="prev-file"]')!;

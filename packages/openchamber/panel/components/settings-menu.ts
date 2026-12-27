@@ -9,6 +9,7 @@
 import { getState, setState, PanelState, createInitialState, LogDisplayOptions } from '../state';
 import { defaultLogOptions } from '../state';
 import { t } from '../i18n';
+import { getIcon } from '../icons';
 import { bindMenuKeyboard } from './menu-keyboard';
 
 /** displaySettings 可切换的字段键 */
@@ -128,7 +129,10 @@ function syncChecks(menu: HTMLElement): void {
 function setChecked(row: HTMLElement | null, checked: boolean): void {
   if (!row) return;
   const check = row.querySelector<HTMLElement>('.git-settings-check');
-  if (check) check.textContent = checked ? '✓' : '';
+  if (check) {
+    check.setAttribute('aria-hidden', 'true');
+    check.innerHTML = checked ? getIcon('check').value : '';
+  }
   row.setAttribute('aria-checked', checked ? 'true' : 'false');
 }
 

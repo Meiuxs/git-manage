@@ -100,7 +100,7 @@ export function createStashGroup(
         ${treeCaret(true)}<span class="gm-worktree-title">${t('stash.title')}</span>
         <span data-stash-count class="gm-branch-group-count"></span>
         <button type="button" class="gm-stash-add-btn" data-action="stash-create"
-          title="${t('stash.create')}" aria-label="${t('stash.create')}" tabindex="-1">+</button>
+          title="${t('stash.create')}" aria-label="${t('stash.create')}" tabindex="-1">${getIcon('plus')}</button>
       </div>
       <div data-stash-list id="${listId}" class="gm-worktree-list" role="group"></div>
     </div>

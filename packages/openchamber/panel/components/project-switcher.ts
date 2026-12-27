@@ -427,7 +427,7 @@ function createProjectRow(
   const check = document.createElement('span');
   check.className = 'gm-project-item-check';
   check.setAttribute('aria-hidden', 'true');
-  check.textContent = active ? '✓' : '';
+  check.innerHTML = active ? getIcon('check').value : '';
 
   row.append(icon, text, check);
   row.addEventListener('click', (event) => {

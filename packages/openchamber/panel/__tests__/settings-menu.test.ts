@@ -38,14 +38,14 @@ function getItem(key: string): HTMLElement {
 }
 
 /**
- * 读取开关项的勾号文本
+ * 读取开关项是否显示勾选图标
  * @param key displaySettings 字段键
- * @returns 勾号文本（选中为 ✓，未选中为空串）
+ * @returns 选中时 true（含 SVG 且无字符文本），未选中时 false
  */
-function getCheck(key: string): string {
+function getCheck(key: string): boolean {
   const check = getItem(key).querySelector<HTMLElement>('.git-settings-check');
   expect(check).toBeTruthy();
-  return check!.textContent ?? '';
+  return check!.querySelector('svg') !== null && check!.textContent === '';
 }
 
 describe('settings-menu', () => {
@@ -79,13 +79,20 @@ describe('settings-menu', () => {
       // 平铺列表：前 3 项为列开关，其后为显示项；顺序对齐 IDEA
       const items = Array.from(menu.querySelectorAll('[data-key]'));
       expect(items.map(el => el.textContent)).toEqual([
-        '✓显示作者列',
-        '✓显示日期列',
-        '✓显示哈希列',
-        '✓标签名称',
+        '显示作者列',
+        '显示日期列',
+        '显示哈希列',
+        '标签名称',
         '紧凑引用视图',
         '提交时间戳',
         '引用显示在左侧',
+      ]);
+      // 默认开启的列与标签开关显示 SVG 勾选标记
+      expect(items.slice(0, 4).map(el => el.querySelector('.git-settings-check svg') !== null)).toEqual([
+        true, true, true, true,
+      ]);
+      expect(items.slice(4).map(el => el.querySelector('.git-settings-check svg') !== null)).toEqual([
+        false, false, false,
       ]);
     });
 
@@ -145,19 +152,19 @@ describe('settings-menu', () => {
       // 关闭 showAuthor
       getItem('showAuthor').click();
       expect(getState().displaySettings.showAuthor).toBe(false);
-      expect(getCheck('showAuthor')).toBe('');
+      expect(getCheck('showAuthor')).toBe(false);
       expect(document.getElementById('git-settings-menu')).toBeTruthy();
 
       // 菜单保持打开，可再次切换回来
       getItem('showAuthor').click();
       expect(getState().displaySettings.showAuthor).toBe(true);
-      expect(getCheck('showAuthor')).toBe('✓');
+      expect(getCheck('showAuthor')).toBe(true);
 
       // 切换另一项不影响其余项
       getItem('showHash').click();
       expect(getState().displaySettings.showHash).toBe(false);
       expect(getState().displaySettings.showDate).toBe(true);
-      expect(getCheck('showHash')).toBe('');
+      expect(getCheck('showHash')).toBe(false);
       expect(document.getElementById('git-settings-menu')).toBeTruthy();
     });
 
@@ -190,7 +197,7 @@ describe('settings-menu', () => {
       getItem('showAuthor').click();
       setState(s => { s.sortMode = 'author-asc'; });
       expect(getState().displaySettings.showAuthor).toBe(false);
-      expect(getCheck('showAuthor')).toBe('');
+      expect(getCheck('showAuthor')).toBe(false);
 
       const reset = getMenu().querySelector<HTMLElement>('[data-action="reset-defaults"]') as HTMLElement;
       expect(reset).toBeTruthy();
@@ -198,7 +205,7 @@ describe('settings-menu', () => {
 
       expect(getState().displaySettings.showAuthor).toBe(true);
       expect(getState().sortMode).toBe('default');
-      expect(getCheck('showAuthor')).toBe('✓');
+      expect(getCheck('showAuthor')).toBe(true);
     });
 
     it('菜单缺少开关项时同步勾号不应抛错', () => {
@@ -304,7 +311,7 @@ describe('settings-menu', () => {
 
       // 状态保持不变、勾号仍为选中、菜单不因该点击关闭
       expect(getState().displaySettings.showAuthor).toBe(true);
-      expect(getCheck('showAuthor')).toBe('✓');
+      expect(getCheck('showAuthor')).toBe(true);
       expect(document.getElementById('git-settings-menu')).toBeTruthy();
     });
   });
@@ -400,7 +407,10 @@ describe('settings-menu', () => {
       expect(getState().logOptions).not.toBe(before);
       expect(getState().logOptions).toEqual({ order: 'date', firstParent: false, noMerges: true });
       expect(getLogItem('noMerges').getAttribute('aria-checked')).toBe('true');
-      expect(getLogItem('noMerges').querySelector('.git-settings-check')?.textContent).toBe('✓');
+      const logCheck = getLogItem('noMerges').querySelector('.git-settings-check') as HTMLElement;
+      expect(logCheck.querySelector('svg')).toBeTruthy();
+      expect(logCheck.textContent).toBe('');
+      expect(logCheck.getAttribute('aria-hidden')).toBe('true');
       expect(document.getElementById('git-settings-menu')).toBeTruthy();
 
       // 再点一次恢复

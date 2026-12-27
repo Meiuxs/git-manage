@@ -76,7 +76,7 @@ export function showTextDialog(options: TextDialogOptions): void {
             : ''}
           <button type="button" class="gm-file-diff-wrap" data-action="copy">${t('file.copy')}</button>
           <button type="button" class="gm-filediff-close" data-action="close"
-            aria-label="${t('sidebar.close')}" title="${t('sidebar.close')}">×</button>
+            aria-label="${t('sidebar.close')}" title="${t('sidebar.close')}">${getIcon('close')}</button>
         </div>
         ${options.truncated ? html`<div class="gm-textview-notice">${t('file.contentTruncated')}</div>` : ''}
         ${options.note ? html`<div class="gm-textview-notice">${options.note}</div>` : ''}
@@ -267,7 +267,7 @@ export function showFileHistoryDialog(options: FileHistoryDialogOptions): void {
           <span class="gm-textview-spacer"></span>
           <span class="gm-history-count">${t('file.historyCount', { n: options.commits.length })}</span>
           <button type="button" class="gm-filediff-close" data-action="close"
-            aria-label="${t('sidebar.close')}" title="${t('sidebar.close')}">×</button>
+            aria-label="${t('sidebar.close')}" title="${t('sidebar.close')}">${getIcon('close')}</button>
         </div>
         <div class="gm-history-list" role="list"></div>
       </div>

@@ -267,7 +267,8 @@ describe('createWorkspaceFileList', () => {
       onDiscard: () => {},
     });
     expect(container.querySelector('[data-action="discard"]')).toBeNull();
-    expect(container.querySelector('[data-action="toggle"]')?.textContent).toBe('−');
+    expect(container.querySelector('[data-action="toggle"]')?.textContent).toBe('');
+    expect(container.querySelector('[data-action="toggle"] svg')).toBeTruthy();
   });
 
   it('listbox 设置 aria-activedescendant，Space/Delete/Enter 快捷键操作当前行', () => {

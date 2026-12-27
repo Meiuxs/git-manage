@@ -248,9 +248,9 @@ export function createWorkspaceFileList(
               tabindex="-1" title="${discardLabel}" aria-label="${discardLabel}"
               ${options.busy ? 'disabled' : ''}>${getIcon('delete')}</button>`
           : ''}
-        <button type="button" class="gm-workspace-file-action" data-action="toggle"
+        <button type="button" class="gm-workspace-file-action gm-workspace-file-toggle" data-action="toggle"
           tabindex="-1" title="${label}" aria-label="${label}"
-          ${options.busy ? 'disabled' : ''}>${options.section === 'staged' ? '−' : '+'}</button>
+          ${options.busy ? 'disabled' : ''}>${getIcon(options.section === 'staged' ? 'minus' : 'plus')}</button>
         <button type="button" class="gm-row-menu-btn gm-workspace-row-menu-btn" data-action="row-menu"
           title="${t('common.actions')}" aria-label="${t('common.actions')}" tabindex="-1">${getIcon('more')}</button>
       </div>

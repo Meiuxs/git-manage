@@ -31,6 +31,7 @@ import { classifyCreateBranchError, errorText, formatOperationError, showOperati
 import { host } from '../host';
 import { saveFavorites } from '../favorites';
 import { isTopmostOverlay } from './overlay-stack';
+import { getIcon } from '../icons';
 
 /**
  * 对话框内 Kit 控件句柄收集器
@@ -1559,7 +1560,9 @@ export function showPathTreeDialog(
 
     const toggle = document.createElement('span');
     toggle.className = 'pathtree-toggle gm-dialog-toggle';
-    toggle.textContent = expandable ? (isExpanded ? '▾' : '▸') : '';
+    toggle.setAttribute('aria-hidden', 'true');
+    if (expandable && isExpanded) toggle.classList.add('gm-dialog-toggle-open');
+    toggle.innerHTML = expandable ? getIcon('chevronRight').value : '';
     row.appendChild(toggle);
 
     const checkbox = document.createElement('input');
@@ -1573,8 +1576,8 @@ export function showPathTreeDialog(
     row.appendChild(label);
 
     row.addEventListener('click', (e) => {
-      const target = e.target as HTMLElement;
-      if (target.classList.contains('pathtree-toggle')) {
+      const target = e.target as Element;
+      if (target.closest('.pathtree-toggle')) {
         if (!expandable) return;
         if (expanded.has(node.path)) expanded.delete(node.path);
         else expanded.add(node.path);

@@ -11,6 +11,7 @@
  */
 
 import { bindMenuKeyboard } from './menu-keyboard';
+import { getIcon } from '../icons';
 
 /** 下拉菜单条目 */
 export interface DropdownMenuItem {
@@ -158,7 +159,8 @@ function createRow(item: DropdownMenuItem): HTMLElement {
 
   const check = document.createElement('span');
   check.className = 'git-dropdown-check gm-dropdown-check';
-  check.textContent = item.checked ? '✓' : '';
+  check.setAttribute('aria-hidden', 'true');
+  check.innerHTML = item.checked ? getIcon('check').value : '';
 
   // textContent 赋值保证 label 中的 HTML 字符不被解析（防注入）
   const label = document.createElement('span');

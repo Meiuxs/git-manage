@@ -29,6 +29,19 @@ describe('icons', () => {
         'remoteBranch',
         'tag',
         'loading',
+        'merge',
+        'plus',
+        'minus',
+        'check',
+        'lock',
+        'help',
+        'arrowUp',
+        'arrowDown',
+        'arrowLeft',
+        'arrowRight',
+        'chevronRight',
+        'expandWindow',
+        'restoreWindow',
       ];
 
       for (const icon of requiredIcons) {
@@ -39,9 +52,21 @@ describe('icons', () => {
     });
 
     it('每个图标都应该有有效的 SVG', () => {
-      for (const [, icon] of Object.entries(ICONS)) {
-        expect(icon.svg).toContain('xmlns="http://www.w3.org/2000/svg"');
-        expect(icon.svg).toContain('viewBox=');
+      for (const [name, icon] of Object.entries(ICONS)) {
+        expect(icon.svg, `${name} 缺少 xmlns`).toContain('xmlns="http://www.w3.org/2000/svg"');
+        expect(icon.svg, `${name} 缺少 viewBox`).toContain('viewBox=');
+        expect(icon.svg, `${name} 应使用统一 16×16 网格`).toContain('viewBox="0 0 16 16"');
+      }
+    });
+
+    it('所有图标统一为 16 网格 / 1.5 描边 / 圆头圆角 / 装饰性隐藏', () => {
+      for (const [name, icon] of Object.entries(ICONS)) {
+        expect(icon.svg, `${name} 应声明 aria-hidden`).toContain('aria-hidden="true"');
+        expect(icon.svg, `${name} 应禁止聚焦`).toContain('focusable="false"');
+        expect(icon.svg, `${name} 应继承 currentColor`).toContain('stroke="currentColor"');
+        expect(icon.svg, `${name} 描边宽度应统一为 1.5`).toContain('stroke-width="1.5"');
+        expect(icon.svg, `${name} 应使用圆头端点`).toContain('stroke-linecap="round"');
+        expect(icon.svg, `${name} 应使用圆角连接`).toContain('stroke-linejoin="round"');
       }
     });
 
@@ -52,14 +77,27 @@ describe('icons', () => {
       }
     });
 
-    it('branchIcon 使用 IDEA Vcs.BranchNode 分叉节点字形（单条填充路径，随主题色）', () => {
+    it('图标内不残留字符/emoji 占位（由矢量路径独立表达）', () => {
+      for (const [name, icon] of Object.entries(ICONS)) {
+        expect(icon.svg, `${name} 不应包含字符图标`).not.toMatch(/[✓×⤢⤡🔒±↑↓←→▸▾]/);
+      }
+    });
+
+    it('branchIcon 使用统一分支线稿（主干 + 分叉节点，随主题色）', () => {
       const svg = ICONS['branchIcon'].svg;
       expect(svg).toContain('viewBox="0 0 16 16"');
-      expect(svg).toContain('M12.1232 2.67714');
-      expect(svg).toContain('fill="currentColor"');
-      expect(svg).not.toContain('<circle');
-      expect(svg).not.toContain('stroke=');
-      expect(svg.match(/<path/g)).toHaveLength(1);
+      expect(svg).toContain('stroke="currentColor"');
+      expect(svg).toContain('stroke-width="1.5"');
+      expect(svg.match(/<circle/g)).toHaveLength(3);
+      expect(svg).toContain('M11.5 6.25c0 2.6-2 3.9-5.25 3.9H4.5');
+    });
+
+    it('收藏星使用同一几何路径区分实心/描边状态', () => {
+      const solid = ICONS.favorite.svg;
+      const outline = ICONS.favoriteOutline.svg;
+      expect(solid).toContain('fill="currentColor"');
+      expect(outline).toContain('fill="none"');
+      expect(outline).toContain('d="M8 2.1');
     });
   });
 

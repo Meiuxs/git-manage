@@ -1304,7 +1304,8 @@ describe('commit-list', () => {
     setState(s => { s.sortMode = 'date-asc'; });
     const clearSort = container.querySelector('[data-action="btn-clear-sort"]') as HTMLElement;
     expect(clearSort).toBeTruthy();
-    expect(clearSort.textContent).toBe('×');
+    expect(clearSort.textContent).toBe('');
+    expect(clearSort.querySelector('svg')).toBeTruthy();
     expect(clearSort.parentElement?.textContent).toContain('排序: 日期升序');
     expect(rowOrder()).toEqual(['h4', 'h3', 'h2', 'h1']);
 
@@ -1891,9 +1892,12 @@ describe('commit-list', () => {
   const dropdownRow = (id: string) =>
     dropdownMenu()?.querySelector(`[data-id="${id}"]`) as HTMLElement | null;
 
-  /** 读取下拉行的选中标记文本（无标记返回空串，行不存在返回 null） */
-  const dropdownChecked = (id: string) =>
-    dropdownRow(id)?.querySelector('.git-dropdown-check')?.textContent ?? null;
+  /** 读取下拉行的选中标记（有 SVG 勾返回 '✓'，无勾或行不存在返回空串/null） */
+  const dropdownChecked = (id: string) => {
+    const check = dropdownRow(id)?.querySelector('.git-dropdown-check');
+    if (!check) return null;
+    return check.querySelector('svg') && check.textContent === '' ? '✓' : '';
+  };
 
   /** 按 data-action 取工具栏按钮（自绘过滤按钮：正则/大小写/日期/路径） */
   const toolbarBtn = (action: string) =>
@@ -2485,8 +2489,9 @@ describe('commit-list', () => {
     toolbarBtn('btn-filter-path').click();
 
     expect(pathEntryIds()).toEqual(['p:src/', 'p:docs/']);
-    expect(dropdownRow('p:src/')!.querySelector('.git-dropdown-check')!.textContent).toBe('✓');
-    expect(dropdownRow('p:docs/')!.querySelector('.git-dropdown-check')!.textContent).toBe('✓');
+    expect(dropdownRow('p:src/')!.querySelector('.git-dropdown-check svg')).toBeTruthy();
+    expect(dropdownRow('p:docs/')!.querySelector('.git-dropdown-check svg')).toBeTruthy();
+    expect(dropdownRow('p:src/')!.querySelector('.git-dropdown-check')!.textContent).toBe('');
     expect(dropdownChecked('all')).toBe(''); // 有过滤时全部不勾选
 
     // Escape 关闭，避免菜单跨用例残留

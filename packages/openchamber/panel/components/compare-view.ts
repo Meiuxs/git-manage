@@ -239,7 +239,7 @@ export function showCompareBranchesView(
           <span id="compare-options-host"></span>
           ${layoutToggle.element}
           <button type="button" id="compare-close" title="${t('sidebar.close')}"
-            aria-label="${t('sidebar.close')}" class="gm-compare-close">×</button>
+            aria-label="${t('sidebar.close')}" class="gm-compare-close">${getIcon('close')}</button>
         </div>
 
         <div class="gm-compare-body">
@@ -616,7 +616,8 @@ export function showCompareBranchesView(
 
       const caret = document.createElement('span');
       caret.className = 'gm-compare-caret';
-      caret.textContent = expandedPath === diff.path ? '▾' : '▸';
+      caret.setAttribute('aria-hidden', 'true');
+      caret.innerHTML = getIcon('chevronRight').value;
       row.appendChild(caret);
 
       const statusLabel = getStatusLabel(diff);
@@ -672,13 +673,10 @@ export function showCompareBranchesView(
             if (el === row) return;
             el.classList.remove('gm-compare-row-selected');
             el.setAttribute('aria-expanded', 'false');
-            const otherCaret = el.querySelector('.gm-compare-caret');
-            if (otherCaret) otherCaret.textContent = '▸';
           });
         }
 
         expandedPath = willExpand ? diff.path : null;
-        caret.textContent = willExpand ? '▾' : '▸';
         row.classList.toggle('gm-compare-row-selected', willExpand);
         row.setAttribute('aria-expanded', willExpand ? 'true' : 'false');
         content.classList.toggle('gm-compare-file-content-active', willExpand);

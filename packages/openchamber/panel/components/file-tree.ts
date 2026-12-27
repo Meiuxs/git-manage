@@ -6,6 +6,7 @@
  */
 
 import { html } from '../html';
+import { getIcon } from '../icons';
 import type { DiffViewMode, FileDiff } from '../state';
 import { getStatusClass, getStatusLabel } from './file-status';
 
@@ -322,14 +323,8 @@ export function createFileTreeRow(
       aria-expanded="${collapsed ? 'false' : 'true'}"
       style="padding-left: ${6 + depth * 16}px"
     >
-      <span class="gm-file-tree-caret${collapsed ? '' : ' gm-file-tree-caret-open'}" aria-hidden="true">
-        <svg viewBox="0 0 16 16" width="12" height="12" focusable="false">
-          <path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path>
-        </svg>
-      </span>
-      <svg class="gm-file-tree-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
-        <path d="M1.5 4.5a1 1 0 0 1 1-1h3l1.5 2h6.5a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"></path>
-      </svg>
+      <span class="gm-file-tree-caret${collapsed ? '' : ' gm-file-tree-caret-open'}" aria-hidden="true">${getIcon('chevronRight')}</span>
+      <span class="gm-file-tree-icon" aria-hidden="true">${getIcon('folder')}</span>
       <span class="gm-file-tree-name">${label}</span>
       <span class="gm-file-tree-stats" aria-hidden="true">
         ${row.node.additions > 0 ? html`<span class="gm-file-diff-additions">+${row.node.additions}</span>` : ''}

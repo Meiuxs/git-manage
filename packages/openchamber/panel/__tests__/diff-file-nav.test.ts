@@ -24,8 +24,10 @@ describe('diff-file-nav 文件级步进器', () => {
     expect(nav.element.hidden).toBe(false);
     expect(nav.element.getAttribute('role')).toBe('group');
     expect(nav.element.getAttribute('aria-label')).toBe('File navigation');
-    expect(prev.textContent).toBe('←');
-    expect(next.textContent).toBe('→');
+    expect(prev.textContent).toBe('');
+    expect(next.textContent).toBe('');
+    expect(prev.querySelector('svg')).toBeTruthy();
+    expect(next.querySelector('svg')).toBeTruthy();
     expect(prev.title).toBe('Previous file');
     expect(next.title).toBe('Next file');
     expect(prev.classList.contains('gm-file-diff-wrap')).toBe(true);

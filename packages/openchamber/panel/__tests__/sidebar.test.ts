@@ -293,7 +293,7 @@ describe('sidebar', () => {
     // 危险动作「删除分支」使用独立分组（CSS 以 data-sidebar="delete" 添加分隔线与悬停错误色）
     const css = readFileSync(resolve(process.cwd(), 'packages/openchamber/panel/styles.css'), 'utf8');
     expect(css).toContain('.gm-sidebar-btn[data-sidebar="delete"],');
-    expect(css).toMatch(/\.gm-sidebar-btn\[data-sidebar="delete"\]:hover\s*\{[^}]*color:\s*var\(--gm-error\)/s);
+    expect(css).toMatch(/\.gm-sidebar-btn\[data-sidebar="delete"\]:not\(\[data-disabled="true"\]\):hover\s*\{[^}]*color:\s*var\(--gm-error\)/s);
   });
 
   it('创建时应该清空容器旧内容且不残留任何文本节点', () => {
