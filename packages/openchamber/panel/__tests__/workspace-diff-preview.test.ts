@@ -513,6 +513,16 @@ describe('createWorkspaceDiffPreview', () => {
     expect(container.querySelector('[data-action="edit-source"]')).toBeNull();
   });
 
+  it('提供放大回调时标题操作区渲染放大按钮并触发回调', () => {
+    const onExpand = vi.fn();
+    const { container } = setup({ ...sampleUpdate, onExpand });
+    const expand = container.querySelector('[data-action="expand"]') as HTMLElement;
+    expect(expand).not.toBeNull();
+    expect(expand.getAttribute('title')).toBe('Expand diff');
+    expand.click();
+    expect(onExpand).toHaveBeenCalledTimes(1);
+  });
+
   it('未提供编辑回调时不渲染编辑按钮', () => {
     const { container } = setup({
       ...sampleUpdate,

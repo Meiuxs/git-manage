@@ -11,7 +11,7 @@ import { html } from '../html';
 import { getIcon } from '../icons';
 import { t } from '../i18n';
 import type { FileDiff, WorkspaceFileEntry, WorkspaceSection } from '../state';
-import { buildFileTree, type FileTreeNode, type FileTreeDir } from './file-tree';
+import { buildFileTree, compactDir, type FileTreeNode } from './file-tree';
 import { getStatusClass, getStatusLabel } from './file-status';
 import { treeCaret } from './tree-caret';
 
@@ -64,21 +64,6 @@ function toDiffLike(entry: WorkspaceFileEntry): FileDiff {
     deletions: entry.deletions ?? 0,
     lines: [],
   };
-}
-
-/**
- * 合并只有单个子目录的连续路径（类似 VS Code 紧凑文件夹）
- * @param node 目录节点
- * @returns 尾部目录（折叠状态与子节点归属）与合并后的显示名
- */
-function compactDir(node: FileTreeDir): { tail: FileTreeDir; label: string } {
-  let tail = node;
-  const parts = [node.name];
-  while (tail.children.length === 1 && tail.children[0]!.kind === 'dir') {
-    tail = tail.children[0]!;
-    parts.push(tail.name);
-  }
-  return { tail, label: parts.join('/') };
 }
 
 /**

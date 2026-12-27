@@ -35,6 +35,22 @@ export type FileTreeNode = FileTreeDir | FileTreeFile;
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
 /**
+ * 合并只有单个子目录的连续路径（类似 VS Code 紧凑文件夹）
+ * 避免包名很深时每一层目录都占一行，长路径只需要一行就能折叠/展开
+ * @param node - 起始目录节点
+ * @returns 末尾目录节点与合并后的显示路径
+ */
+export function compactDir(node: FileTreeDir): { tail: FileTreeDir; label: string } {
+  let tail = node;
+  const parts = [node.name];
+  while (tail.children.length === 1 && tail.children[0]!.kind === 'dir') {
+    tail = tail.children[0]!;
+    parts.push(tail.name);
+  }
+  return { tail, label: parts.join('/') };
+}
+
+/**
  * 把文件差异列表构建成目录树
  * @param diffs - 扁平的文件差异列表
  * @returns 根层节点
@@ -126,8 +142,10 @@ function countFiles(nodes: FileTreeNode[]): number {
 
 /** 目录树渲染回调 */
 export interface FileTreeRenderOptions {
-  /** 当前选中文件路径 */
+  /** 当前选中文件路径（旧接口：无 selectedKey 时使用） */
   selectedPath?: string | null;
+  /** 当前选中项的唯一标识（优先于 selectedPath，用于同名文件分属两侧） */
+  selectedKey?: string | null;
   /** 已折叠的目录路径（默认全部展开） */
   collapsedDirs: Set<string>;
   /** 点击目录时切换折叠 */
@@ -176,18 +194,22 @@ function renderNode(
   if (node.kind === 'file') {
     const statusLabel = getStatusLabel(node.diff);
     const statusClass = getStatusClass(statusLabel);
-    const selected = options.selectedPath === node.path;
+    const key = node.diff.id ?? node.path;
+    const selected = options.selectedKey !== undefined
+      ? options.selectedKey === key
+      : options.selectedPath === node.path;
     const row = html`
       <div
         class="gm-file-diff-item gm-file-tree-file${options.fileClass ? ` ${options.fileClass}` : ''}${selected ? ' gm-file-diff-item-selected' : ''}"
         data-path="${node.path}"
+        data-key="${key}"
         title="${node.diff.oldPath ? `${node.diff.oldPath} → ${node.path}` : node.path}"
         role="treeitem"
         aria-selected="${selected ? 'true' : 'false'}"
         style="padding-left: ${6 + depth * 16}px"
       >
         <span class="gm-file-diff-status ${statusClass}">${statusLabel}</span>
-        <span class="gm-file-diff-path">${node.name}</span>
+        <span class="gm-file-diff-path">${node.name}${node.diff.listSuffix ?? ''}</span>
         ${node.diff.additions > 0
           ? html`<span class="gm-file-diff-additions">+${node.diff.additions}</span>`
           : ''}
@@ -211,12 +233,13 @@ function renderNode(
     return row;
   }
 
-  const collapsed = options.collapsedDirs.has(node.path);
+  const { tail, label } = compactDir(node);
+  const collapsed = options.collapsedDirs.has(tail.path);
   const row = html`
     <div
       class="gm-file-diff-item gm-file-tree-dir"
-      data-dir-path="${node.path}"
-      title="${node.path}"
+      data-dir-path="${tail.path}"
+      title="${tail.path}"
       role="treeitem"
       aria-expanded="${collapsed ? 'false' : 'true'}"
       style="padding-left: ${6 + depth * 16}px"
@@ -229,7 +252,7 @@ function renderNode(
       <svg class="gm-file-tree-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
         <path d="M1.5 4.5a1 1 0 0 1 1-1h3l1.5 2h6.5a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"></path>
       </svg>
-      <span class="gm-file-tree-name">${node.name}</span>
+      <span class="gm-file-tree-name">${label}</span>
       <span class="gm-file-tree-stats" aria-hidden="true">
         ${node.additions > 0 ? html`<span class="gm-file-diff-additions">+${node.additions}</span>` : ''}
         ${node.deletions > 0 ? html`<span class="gm-file-diff-deletions">-${node.deletions}</span>` : ''}
@@ -239,7 +262,7 @@ function renderNode(
 
   row.addEventListener('click', (event) => {
     event.stopPropagation();
-    options.onToggleDir(node.path);
+    options.onToggleDir(tail.path);
   });
 
   const wrapper = document.createElement('div');
@@ -247,7 +270,7 @@ function renderNode(
   wrapper.appendChild(row);
 
   if (!collapsed) {
-    for (const child of node.children) {
+    for (const child of tail.children) {
       wrapper.appendChild(renderNode(child, depth + 1, options));
     }
   }

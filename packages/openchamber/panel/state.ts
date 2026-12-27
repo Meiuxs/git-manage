@@ -54,6 +54,10 @@ export interface DiffLine {
 /** 文件差异 */
 export interface FileDiff {
   path: string;
+  /** 可选：列表唯一标识（本地更改中同一路径可同时出现在未暂存/已暂存两侧） */
+  id?: string;
+  /** 可选：列表展示附加后缀（如标注所在侧），不改变路径本身 */
+  listSuffix?: string;
   /** 重命名/复制前的路径（仅 renamed/copied 时由 core 返回） */
   oldPath?: string;
   /** 变更类型（core 从 patch 头部识别；旧数据可能为空） */
@@ -159,6 +163,8 @@ export interface PanelState {
   diffIgnoreWhitespace: boolean;
   /** 差异视图是否自动换行长行（跨内联预览 / 大窗口共享） */
   diffWrapLines: boolean;
+  /** 变更文件列表视图：树状 / 扁平（跨内联预览 / 大窗口共享） */
+  diffViewMode: 'tree' | 'flat';
   /** 最近一次分支列表加载是否失败（视图展示错误条与重试，不伪装成空树） */
   branchesError: boolean;
   allCommits: CommitInfo[];
@@ -238,6 +244,7 @@ export function createInitialState(): PanelState {
     lastRefreshedAt: null,
     diffIgnoreWhitespace: false,
     diffWrapLines: true,
+    diffViewMode: 'tree',
     branchesError: false,
     allCommits: [],
     filteredCommits: [],

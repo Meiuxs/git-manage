@@ -1116,4 +1116,71 @@ describe('createWorkspaceView', () => {
     expect(getState().workspace.form).toEqual({ subject: '', body: '', amend: false });
   });
 
+  it('本地更改差异预览提供放大入口，打开大窗口并按需加载选中文件差异', async () => {
+    const service = createService();
+    const { view } = setup(service);
+    await view.refreshNow();
+
+    const expand = document.querySelector('.gm-workspace-diff-preview [data-action="expand"]') as HTMLElement;
+    expect(expand).not.toBeNull();
+    expand.click();
+
+    const windowEl = document.getElementById('git-file-diff-window') as HTMLElement;
+    expect(windowEl).not.toBeNull();
+    expect(windowEl.textContent).toContain('本地更改');
+    await vi.waitFor(() => {
+      expect(service.getWorkspaceDiff).toHaveBeenCalledWith('/repo', 'u1.ts', 'unstaged');
+      expect(windowEl.querySelector('.gm-workspace-diff-loading')).toBeNull();
+    });
+    expect(windowEl.querySelector('[data-role="preview-path"]')?.textContent).toBe('u1.ts');
+
+    // 大窗口切换文件按需加载另一侧差异
+    const stagedRow = windowEl.querySelector('[data-key="staged:s.ts"]') as HTMLElement;
+    expect(stagedRow).not.toBeNull();
+    stagedRow.click();
+    await vi.waitFor(() => {
+      expect(service.getWorkspaceDiff).toHaveBeenCalledWith('/repo', 's.ts', 'staged');
+      expect(windowEl.querySelector('[data-role="preview-path"]')?.textContent).toBe('s.ts');
+    });
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(document.getElementById('git-file-diff-window')).toBeNull();
+  });
+
+  it('同一文件同时在未暂存与已暂存时，大窗口区分两侧并分别加载', async () => {
+    const service = createService();
+    service.getWorkspaceStatus.mockResolvedValue({
+      ...baseStatus,
+      staged: [{ path: 'both.ts', status: 'modified', additions: 1, deletions: 0 }],
+      unstaged: [{ path: 'both.ts', status: 'modified', additions: 0, deletions: 1 }],
+    });
+    const { view } = setup(service);
+    await view.refreshNow();
+
+    (document.querySelector('.gm-workspace-diff-preview [data-action="expand"]') as HTMLElement).click();
+    const overlay = document.getElementById('git-file-diff-window') as HTMLElement;
+    await vi.waitFor(() => {
+      expect(service.getWorkspaceDiff).toHaveBeenCalledWith('/repo', 'both.ts', 'unstaged');
+    });
+    const keys = Array.from(overlay.querySelectorAll('[data-key]')).map(el => el.getAttribute('data-key'));
+    expect(keys).toEqual(expect.arrayContaining(['unstaged:both.ts', 'staged:both.ts']));
+    const stagedRow = overlay.querySelector('[data-key="staged:both.ts"]') as HTMLElement;
+    expect(stagedRow.textContent).toContain('已暂存');
+    stagedRow.click();
+    await vi.waitFor(() => {
+      expect(service.getWorkspaceDiff).toHaveBeenCalledWith('/repo', 'both.ts', 'staged');
+    });
+  });
+
+  it('切换视图离开本地更改时关闭其差异大窗口', async () => {
+    const service = createService();
+    const { view } = setup(service);
+    view.setActive(true);
+    await view.refreshNow();
+    (document.querySelector('.gm-workspace-diff-preview [data-action="expand"]') as HTMLElement).click();
+    expect(document.getElementById('git-file-diff-window')).not.toBeNull();
+    view.setActive(false);
+    expect(document.getElementById('git-file-diff-window')).toBeNull();
+  });
+
 });

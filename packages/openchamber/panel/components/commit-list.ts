@@ -1576,23 +1576,24 @@ function createCommitItem(
     }
     return refs.map(r => renderRef(r.name, r.isTag));
   })();
-  // 多个引用收进同组：窄列表里整体可收缩裁切，不挤掉日期/作者列
+  // 多个引用收进同组：窄列表里整体可收缩裁切，不挤掉日期/作者列；悬停展示全部引用名
   const refsGroup = branchTags.length > 0
-    ? html`<span class="gm-commit-refs">${branchTags}</span>`
+    ? html`<span class="gm-commit-refs" title="${refs.map(r => r.name).join(' · ')}">${branchTags}</span>`
     : '';
 
   // 哈希列 / 日期列 / 作者列按显示设置开关；日期列隐藏时作者列接替右对齐
   // 列内容是本函数拼好的可信 HTML 片段，因此用 raw() 标记；其中的 git 文本已由 escapeText 转义
+  const dateValue = formatDate(
+    settings.preferCommitDate && commit.commitDate ? commit.commitDate : commit.date,
+  );
   const hashCol = settings.showHash
-    ? raw(`<span data-col="hash" class="gm-commit-col-hash">${escapeText(commit.shortHash)}</span>`)
+    ? raw(`<span data-col="hash" class="gm-commit-col-hash" title="${escapeText(commit.hash)}">${escapeText(commit.shortHash)}</span>`)
     : '';
   const dateCol = settings.showDate
-    ? raw(`<span data-col="date" class="gm-commit-col-date">${formatDate(
-        settings.preferCommitDate && commit.commitDate ? commit.commitDate : commit.date,
-      )}</span>`)
+    ? raw(`<span data-col="date" class="gm-commit-col-date" title="${escapeText(dateValue)}">${escapeText(dateValue)}</span>`)
     : '';
   const authorCol = settings.showAuthor
-    ? raw(`<span data-col="author" class="gm-commit-col-author ${settings.showDate ? '' : 'gm-commit-col-author-shift'}">${escapeText(commit.authorName)}</span>`)
+    ? raw(`<span data-col="author" class="gm-commit-col-author ${settings.showDate ? '' : 'gm-commit-col-author-shift'}" title="${escapeText(commit.authorName)}">${escapeText(commit.authorName)}</span>`)
     : '';
 
   const item = html`

@@ -38,6 +38,7 @@ import { hideWorkspaceContextMenu, showWorkspaceContextMenu } from './workspace-
 import { bindResizer } from './resizer';
 import { getStatusLabel } from './file-status';
 import { canEditSource, looksBinaryContent } from './file-diff-actions';
+import { showFileDiffWindow } from './file-diff-window';
 
 /** 轮询基础间隔 */
 const POLL_INTERVAL_MS = 3000;
@@ -203,6 +204,11 @@ export function createWorkspaceView(
   let splitRatio = DEFAULT_SPLIT_RATIO;
   /** 本次拖动开始时的比例 */
   let splitResizeStart = splitRatio;
+  /** 本地更改差异大窗口句柄（切换视图/销毁时一并关闭） */
+  let workspaceWindowHandle: ReturnType<typeof showFileDiffWindow> | null = null;
+  /** 大窗口列表元数据缓存：轮询无变化时返回同一引用，避免重复重绘列表 */
+  let workspaceWindowDiffsCache: FileDiff[] = [];
+  let workspaceWindowDiffsSignature = '';
 
   const toolbar = html`
     <div class="gm-workspace-toolbar">
@@ -489,6 +495,7 @@ export function createWorkspaceView(
       emptyStats,
       onPrevFile: () => navigateFile(-1),
       onNextFile: () => navigateFile(1),
+      onExpand: entry && selected ? () => { openWorkspaceDiffWindow(); } : undefined,
     });
   };
 
@@ -923,8 +930,99 @@ export function createWorkspaceView(
     }
   };
 
+  /** 构建本地更改大窗口的列表元数据（逐行差异选中时懒加载） */
+  const buildWorkspaceWindowDiffs = (): FileDiff[] => {
+    const status = currentStatus();
+    if (!status) return [];
+    const signature = JSON.stringify([status.unstaged, status.staged]);
+    if (signature === workspaceWindowDiffsSignature) return workspaceWindowDiffsCache;
+    workspaceWindowDiffsSignature = signature;
+    const stagedPaths = new Set(status.staged.map(item => item.path));
+    const unstagedPaths = new Set(status.unstaged.map(item => item.path));
+    const entryToDiff = (entry: WorkspaceFileEntry, section: WorkspaceSection): FileDiff => {
+      const duplicated = section === 'staged'
+        ? unstagedPaths.has(entry.path)
+        : stagedPaths.has(entry.path);
+      const listSuffix = duplicated
+        ? ` · ${t(section === 'staged' ? 'workspace.staged' : 'workspace.unstaged')}`
+        : '';
+      return {
+        id: `${section}:${entry.path}`,
+        path: entry.path,
+        oldPath: entry.oldPath,
+        status: entry.status as FileDiff['status'],
+        additions: entry.additions ?? 0,
+        deletions: entry.deletions ?? 0,
+        lines: [],
+        binary: entry.binary,
+        listSuffix,
+      };
+    };
+    workspaceWindowDiffsCache = [
+      ...status.unstaged.map(entry => entryToDiff(entry, 'unstaged')),
+      ...status.staged.map(entry => entryToDiff(entry, 'staged')),
+    ];
+    return workspaceWindowDiffsCache;
+  };
+
+  /** 按需获取本地更改单个文件的完整差异（大窗口用，遵循全局忽略空白开关） */
+  const loadWorkspaceWindowDiff = async (meta: FileDiff): Promise<FileDiff> => {
+    const id = meta.id ?? '';
+    const section: WorkspaceSection = id.startsWith('staged:') ? 'staged' : 'unstaged';
+    const diffSection: WorkspaceDiffSection = section === 'staged'
+      ? 'staged'
+      : (meta.status === 'untracked' || meta.status === 'conflicted') ? 'untracked' : 'unstaged';
+    const ignoreWs = getState().diffIgnoreWhitespace;
+    if (ignoreWs) {
+      return meta.oldPath
+        ? await options.service.getWorkspaceDiff(options.directory, meta.path, diffSection, meta.oldPath, true)
+        : await options.service.getWorkspaceDiff(options.directory, meta.path, diffSection, undefined, true);
+    }
+    return meta.oldPath
+      ? await options.service.getWorkspaceDiff(options.directory, meta.path, diffSection, meta.oldPath)
+      : await options.service.getWorkspaceDiff(options.directory, meta.path, diffSection);
+  };
+
+  /** 打开本地更改差异大窗口（全屏分析，列表选择与主面板选中保持同步） */
+  function openWorkspaceDiffWindow(): void {
+    const status = currentStatus();
+    const selected = getState().workspace.selected;
+    if (!status || !selected) return;
+    workspaceWindowHandle = showFileDiffWindow({
+      title: t('workspace.localChanges'),
+      diffs: buildWorkspaceWindowDiffs(),
+      selectedKey: `${selected.section}:${selected.path}`,
+      service: options.service,
+      directory: options.directory,
+      allowHostFiles: options.allowHostFiles !== false,
+      getDiffs: buildWorkspaceWindowDiffs,
+      loadDiff: loadWorkspaceWindowDiff,
+      onShowDiff: (_path, diff) => {
+        const id = diff.id ?? '';
+        const section: WorkspaceSection = id.startsWith('staged:') ? 'staged' : 'unstaged';
+        const current = getState().workspace.selected;
+        if (current?.path !== diff.path || current.section !== section) {
+          select(diff.path, section);
+        }
+      },
+      onFileContextMenu: (event, diff, selectInWindow) => {
+        const id = diff.id ?? '';
+        const section: WorkspaceSection = id.startsWith('staged:') ? 'staged' : 'unstaged';
+        openMenu(event, diff.path, section, {
+          onShowDiff: selectInWindow,
+          binary: diff.binary === true,
+        });
+      },
+    });
+  }
+
   /** 右键菜单 */
-  const openMenu = (event: MouseEvent, path: string, section: WorkspaceSection): void => {
+  const openMenu = (
+    event: MouseEvent,
+    path: string,
+    section: WorkspaceSection,
+    overrides: { onShowDiff?: () => void; binary?: boolean } = {},
+  ): void => {
     const status = currentStatus();
     const entry = status ? findEntry(status, { path, section }) : null;
     if (!entry) return;
@@ -932,14 +1030,14 @@ export function createWorkspaceView(
     const selected = workspace.selected;
     const selectedDiff = selected?.path === path && selected.section === section ? workspace.diff : null;
     const sourceEditable = canEditSource({
-      binary: entry.binary === true || selectedDiff?.binary === true,
+      binary: overrides.binary === true || entry.binary === true || selectedDiff?.binary === true,
       status: entry.status,
     });
     showWorkspaceContextMenu(event, section, entry.status, {
       onStage: () => { void runAction('stage', path, section); },
       onUnstage: () => { void runAction('unstage', path, section); },
       onDiscard: () => { void runAction('discard', path, section); },
-      onShowDiff: () => select(path, section),
+      onShowDiff: overrides.onShowDiff ?? (() => select(path, section)),
       onCopyPath: () => { void copyPath(path); },
       onEditSource: () => { void editSource(path); },
       canEditSource: options.allowHostFiles !== false,
@@ -1432,6 +1530,8 @@ export function createWorkspaceView(
       startPolling();
     } else {
       closeCommitDialog();
+      workspaceWindowHandle?.close();
+      workspaceWindowHandle = null;
       stopPolling();
     }
   };
@@ -1458,6 +1558,8 @@ export function createWorkspaceView(
       splitResizer.dispose();
       unstagedList.dispose();
       stagedList.dispose();
+      workspaceWindowHandle?.close();
+      workspaceWindowHandle = null;
       closeCommitDialog();
       commitOverlay.remove();
       form.dispose();

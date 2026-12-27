@@ -3003,6 +3003,11 @@ describe('commit-list', () => {
     expect(rowEl.getAttribute('role')).toBe('option');
     expect(rowEl.getAttribute('aria-selected')).toBe('true');
     expect(rowEl.getAttribute('title')).toBe(commits[0].message);
+    expect(rowEl.querySelector('.gm-commit-msg')?.getAttribute('title')).toBe(commits[0].message);
+    // 窄宽下被截断的哈希/作者/日期列可悬停查看完整内容
+    expect(rowEl.querySelector('.gm-commit-col-hash')?.getAttribute('title')).toBe(commits[0].hash);
+    expect(rowEl.querySelector('.gm-commit-col-author')?.getAttribute('title')).toBe(commits[0].authorName);
+    expect(rowEl.querySelector('.gm-commit-col-date')?.getAttribute('title')).toBeTruthy();
     const list = container.querySelector('.gm-commit-list') as HTMLElement;
     expect(list.getAttribute('role')).toBe('listbox');
     expect(list.getAttribute('aria-activedescendant')).toBe(`gm-commit-${commits[0].hash}`);

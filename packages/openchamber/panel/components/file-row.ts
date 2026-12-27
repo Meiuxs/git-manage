@@ -15,6 +15,8 @@ export interface FileDiffRowOptions {
   selected?: boolean;
   /** 左侧缩进（px） */
   indent?: number;
+  /** 列表唯一标识（默认 path，用于同名文件分属两侧） */
+  key?: string;
   /** 附加 class */
   className?: string;
   /** 点击文件 */
@@ -32,7 +34,7 @@ export interface FileDiffRowOptions {
 export function createFileDiffRow(diff: FileDiff, options: FileDiffRowOptions = {}): HTMLElement {
   const statusLabel = getStatusLabel(diff);
   const statusClass = getStatusClass(statusLabel);
-  const displayName = options.name ?? diff.path;
+  const displayName = options.name ?? `${diff.path}${diff.listSuffix ?? ''}`;
   const title = diff.oldPath ? `${diff.oldPath} → ${diff.path}` : diff.path;
   const extraClass = options.className ? ` ${options.className}` : '';
   const selectedClass = options.selected ? ' gm-file-diff-item-selected' : '';
@@ -47,6 +49,7 @@ export function createFileDiffRow(diff: FileDiff, options: FileDiffRowOptions = 
     <div
       class="gm-file-diff-item gm-file-diff-row${extraClass}${selectedClass}"
       data-path="${diff.path}"
+      data-key="${options.key ?? diff.path}"
       title="${title}"
       role="option"
       aria-selected="${options.selected ? 'true' : 'false'}"

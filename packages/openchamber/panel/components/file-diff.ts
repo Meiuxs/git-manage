@@ -29,8 +29,6 @@ import { copyDiffPath, editDiffSource, canEditSource } from './file-diff-actions
 
 /** 变更文件列表默认占差异区的比例 */
 const DEFAULT_LIST_RATIO = 0.34;
-/** 文件列表视图：树状（默认）/ 扁平 */
-type FileListView = 'tree' | 'flat';
 
 export function createFileDiffPanel(
   container: HTMLElement,
@@ -48,8 +46,6 @@ export function createFileDiffPanel(
     : 'split';
   /** 用户手动切换过布局后，不再随窗口宽度自动调整 */
   let layoutPinned = false;
-  /** 文件列表视图：树状（默认）/ 扁平 */
-  let listView: FileListView = 'tree';
   /** 分隔条句柄（dispose 时释放） */
   let resizerHandle: ResizerHandle | null = null;
   let listContainer: HTMLElement | null = null;
@@ -320,6 +316,7 @@ export function createFileDiffPanel(
 
   /** 更新视图切换按钮的按下态 */
   const updateViewButtons = (): void => {
+    const listView = getState().diffViewMode;
     titleEl?.querySelectorAll<HTMLElement>('[data-view]').forEach((btn) => {
       const active = btn.getAttribute('data-view') === listView;
       btn.setAttribute('aria-pressed', active ? 'true' : 'false');
@@ -332,6 +329,7 @@ export function createFileDiffPanel(
 
     // 标题 + 视图工具
     const state = getState();
+    const listView = state.diffViewMode;
     titleEl = html`
       <div class="gm-file-diff-title">
         <span class="gm-file-diff-title-label">
@@ -354,16 +352,10 @@ export function createFileDiffPanel(
       </div>
     `;
     titleEl.querySelector('[data-view="tree"]')?.addEventListener('click', () => {
-      listView = 'tree';
-      updateViewButtons();
-      renderFileList();
-      updateSelectionClasses();
+      setState(s => { s.diffViewMode = 'tree'; });
     });
     titleEl.querySelector('[data-view="flat"]')?.addEventListener('click', () => {
-      listView = 'flat';
-      updateViewButtons();
-      renderFileList();
-      updateSelectionClasses();
+      setState(s => { s.diffViewMode = 'flat'; });
     });
     titleEl.querySelector('[data-action="expand-window"]')?.addEventListener('click', openWindow);
     container.appendChild(titleEl);
@@ -504,8 +496,13 @@ export function createFileDiffPanel(
 
     // 订阅 diffs / selectedCommit，变化时局部更新标题计数 + 文件列表 + 待命态
     if (unsubscribe) unsubscribe();
-    unsubscribe = subscribeFields(['diffs', 'selectedCommit', 'diffWrapLines'], (changed) => {
+    unsubscribe = subscribeFields(['diffs', 'selectedCommit', 'diffWrapLines', 'diffViewMode'], (changed) => {
       if (disposed) return;
+      if (changed.includes('diffViewMode')) {
+        updateViewButtons();
+        renderFileList();
+        updateSelectionClasses();
+      }
       if (changed.includes('diffWrapLines')) {
         const content = previewContainer?.querySelector<HTMLElement>('.gm-file-diff-content');
         if (content) {
@@ -554,7 +551,7 @@ export function createFileDiffPanel(
       return;
     }
 
-    if (listView === 'tree') {
+    if (state.diffViewMode === 'tree') {
       listContainer.appendChild(renderFileTree(state.diffs, {
         selectedPath,
         collapsedDirs,

@@ -878,6 +878,27 @@ describe('file-diff', () => {
       expect(getListContainer(container).querySelector('.gm-file-tree')).toBeNull();
     });
 
+    it('列表/树状视图模式在内联预览与大窗口间共享同步', () => {
+      const { container } = createPanel();
+      setState(s => {
+        s.diffs = sampleDiffs;
+      });
+      (getTitle(container).querySelector('[data-view="flat"]') as HTMLElement).click();
+      expect(getState().diffViewMode).toBe('flat');
+
+      (getTitle(container).querySelector('[data-action="expand-window"]') as HTMLElement).click();
+      const overlay = document.getElementById('git-file-diff-window')!;
+      expect(overlay.querySelector('[data-view="flat"]')?.getAttribute('aria-pressed')).toBe('true');
+      expect(overlay.querySelector('.gm-file-tree')).toBeNull();
+      expect(overlay.querySelector('[data-path="src/app.ts"]')?.textContent).toContain('src/app.ts');
+
+      (overlay.querySelector('[data-view="tree"]') as HTMLElement).click();
+      expect(getState().diffViewMode).toBe('tree');
+      expect(getTitle(container).querySelector('[data-view="tree"]')?.getAttribute('aria-pressed')).toBe('true');
+      expect(getListContainer(container).querySelector('.gm-file-tree')).not.toBeNull();
+      (overlay.querySelector('[data-action="close"]') as HTMLElement).click();
+    });
+
     it('显示选项（换行/忽略空白）在内联预览与大窗口间共享同步', () => {
       const { container } = createPanel();
       setState(s => {

@@ -3,7 +3,8 @@
  *
  * 与历史视图的 `file-diff.ts` 分开：数据来自 `state.workspace`，
  * 复用 `diff-lines` 的行渲染、`diff-layout-toggle` 的并排/统一切换与 `file-status` 的状态样式。
- * 不提供放大按钮；未选中、加载中、二进制、截断与无差异分别给出提示态。
+ * 提供放大按钮：由父级打开本地更改差异大窗口，在笔记本宽度下全屏分析差异；
+ * 未选中、加载中、二进制、截断与无差异分别给出提示态。
  */
 
 import { html } from '../html';
@@ -53,6 +54,8 @@ export interface WorkspaceDiffPreviewUpdate {
   /** 上一个/下一个文件（文件间快捷跳转） */
   onPrevFile?: () => void;
   onNextFile?: () => void;
+  /** 放大当前差异到独立大窗口 */
+  onExpand?: () => void;
 }
 
 /** 预览句柄 */
@@ -107,6 +110,7 @@ function samePreviewState(a: WorkspaceDiffPreviewUpdate, b: WorkspaceDiffPreview
     && Boolean(a.onEditSource) === Boolean(b.onEditSource)
     && Boolean(a.onPrevFile) === Boolean(b.onPrevFile)
     && Boolean(a.onNextFile) === Boolean(b.onNextFile)
+    && Boolean(a.onExpand) === Boolean(b.onExpand)
     && sameStats(a.emptyStats, b.emptyStats);
 }
 
@@ -129,6 +133,7 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
     onRetry: undefined,
     onCopyPath: undefined,
     onEditSource: undefined,
+    onExpand: undefined,
     emptyStats: null,
   };
   /** 布局在本实例内保持（切换文件不重置）；宽度未知（隐藏/无布局环境）时保持并排 */
@@ -329,6 +334,14 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
     if (hasLineContent) {
       // 显示选项收进图标菜单：并排/统一、自动换行、忽略空白
       actions.appendChild(optionsControl.element);
+    }
+    if (state.onExpand) {
+      const expandButton = html`
+        <button type="button" class="gm-file-diff-iconbtn" data-action="expand"
+          title="${t('file.expand')}" aria-label="${t('file.expand')}">⤢</button>
+      `;
+      expandButton.addEventListener('click', () => state.onExpand?.());
+      actions.appendChild(expandButton);
     }
     if (actions.childElementCount > 0) title.appendChild(actions);
 

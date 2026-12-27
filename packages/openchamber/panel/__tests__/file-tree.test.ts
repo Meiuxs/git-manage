@@ -82,6 +82,36 @@ describe('renderFileTree', () => {
     expect(selected.getAttribute('title')).toBe('src/app.ts');
   });
 
+  it('单链目录合并为紧凑路径，折叠状态绑定合并后的路径', () => {
+    const onToggleDir = vi.fn();
+    const deep = [diff('packages/ui/src/components/panel/a.ts', 2, 0), diff('packages/ui/src/components/panel/b.ts', 0, 1)];
+    const container = renderFileTree(deep, options({ onToggleDir }));
+
+    const dir = container.querySelector('[data-dir-path="packages/ui/src/components/panel"]') as HTMLElement;
+    expect(dir).toBeTruthy();
+    expect(dir.textContent).toContain('packages/ui/src/components/panel');
+    // 中间层不再逐行占位
+    expect(container.querySelector('[data-dir-path="packages"]')).toBeNull();
+    expect(container.querySelector('[data-dir-path="packages/ui"]')).toBeNull();
+    expect(dir.getAttribute('title')).toBe('packages/ui/src/components/panel');
+    expect(container.querySelectorAll('[data-path]')).toHaveLength(2);
+    expect((container.querySelector('[data-path="packages/ui/src/components/panel/a.ts"]') as HTMLElement).style.paddingLeft).toBe('22px');
+
+    dir.click();
+    expect(onToggleDir).toHaveBeenCalledWith('packages/ui/src/components/panel');
+    const collapsed = renderFileTree(deep, options({ collapsedDirs: new Set(['packages/ui/src/components/panel']) }));
+    expect(collapsed.querySelectorAll('[data-path]')).toHaveLength(0);
+  });
+
+  it('文件行 title 显示完整路径，长路径被精简后仍可悬停查看', () => {
+    const longPath = 'packages/ui/src/components/sections/openchamber/EnvironmentVariablesSettings.test.tsx';
+    const container = renderFileTree([diff(longPath, 3, 1)], options());
+    const file = container.querySelector(`[data-path="${longPath}"]`) as HTMLElement;
+    expect(file).toBeTruthy();
+    expect(file.textContent).toContain('EnvironmentVariablesSettings.test.tsx');
+    expect(file.getAttribute('title')).toBe(longPath);
+  });
+
   it('折叠目录不渲染子节点，点击目录触发回调', () => {
     const onToggleDir = vi.fn();
     const container = renderFileTree(diffs, options({ collapsedDirs: new Set(['src']), onToggleDir }));

@@ -248,6 +248,45 @@ describe('file-diff-window', () => {
     expect(resizer.getAttribute('aria-valuenow')).toBe('320');
   });
 
+  it('loadDiff 模式按需加载选中文件，失败显示重试，忽略空白切换重新加载', async () => {
+    let fail = true;
+    const loadDiff = vi.fn(async (diff: FileDiff): Promise<FileDiff> => {
+      if (diff.path === 'src/app.ts' && fail) {
+        fail = false;
+        throw new Error('boom');
+      }
+      return {
+        ...diff,
+        lines: [{ type: 'add', content: `loaded ${diff.path}`, newLine: 1 }],
+      };
+    });
+    openWindow({ loadDiff });
+    const overlay = document.getElementById('git-file-diff-window')!;
+    const content = overlay.querySelector('[data-role="content"]') as HTMLElement;
+
+    await vi.waitFor(() => {
+      expect(overlay.querySelector('.gm-workspace-diff-error')).not.toBeNull();
+    });
+    (overlay.querySelector('.gm-workspace-diff-retry') as HTMLElement).click();
+    await vi.waitFor(() => {
+      expect(content.textContent).toContain('loaded src/app.ts');
+    });
+
+    // 切换文件再加载对应差异
+    (overlay.querySelector('[data-path="README.md"]') as HTMLElement).click();
+    await vi.waitFor(() => {
+      expect(content.textContent).toContain('loaded README.md');
+      expect(loadDiff).toHaveBeenCalledWith(expect.objectContaining({ path: 'README.md' }));
+    });
+
+    // 忽略空白切换重新按需加载当前文件
+    const callsBefore = loadDiff.mock.calls.length;
+    selectDiffOption(overlay, 'ignore');
+    await vi.waitFor(() => {
+      expect(loadDiff.mock.calls.length).toBeGreaterThan(callsBefore);
+    });
+  });
+
   it('二进制与已删除文件隐藏编辑源文件按钮，切回文本文件后恢复', () => {
     openWindow({
       diffs: [
