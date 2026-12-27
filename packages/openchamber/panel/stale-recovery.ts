@@ -33,6 +33,30 @@ export function isStaleRefError(message: string): boolean {
 }
 
 /**
+ * 判断分支/标签名是否仍存在于当前引用快照
+ * @param name 分支或标签名
+ * @returns 存在返回 true
+ */
+export function hasKnownRef(name: string): boolean {
+  const state = getState();
+  return state.branches.some(b => b.name === name) || state.tags.some(t => t.name === name);
+}
+
+/**
+ * 在已有引用快照的前提下清理已不存在的 logBranch 过滤
+ * 仅在至少完成过一次引用刷新（lastRefreshedAt 非空）时生效，
+ * 避免首次加载前状态尚未填充时误清用户的过滤选择
+ * @returns 是否清理了失效分支过滤
+ */
+export function pruneStaleLogBranch(): boolean {
+  const state = getState();
+  if (!state.logBranch || state.lastRefreshedAt == null) return false;
+  if (hasKnownRef(state.logBranch)) return false;
+  setState(s => { s.logBranch = null; });
+  return true;
+}
+
+/**
  * 把最新分支/标签快照写入状态，并清理已经失效的选中项
  * @param branches 最新分支列表
  * @param tags 最新标签列表；null 表示本次未获取

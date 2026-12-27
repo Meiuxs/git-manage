@@ -33,6 +33,7 @@ const {
   commandPaletteMock,
   shortcutsDialogMock,
   workspaceFocusFilterMock,
+  refreshCommitsMock,
   storageGetMock,
   storageSetMock,
 } = vi.hoisted(() => {
@@ -60,13 +61,14 @@ const {
     current: { allowHostFiles?: boolean; onCleanChange?: (clean: boolean) => void } | null;
   } = { current: null };
   const sidebarHandlers: {
-    current: { onToggleBranchPanel?: () => void } | null;
+    current: { onToggleBranchPanel?: () => void; onRefresh?: () => void } | null;
   } = { current: null };
   const commandPaletteMock = vi.fn();
   const shortcutsDialogMock = vi.fn();
   const workspaceFocusFilterMock = vi.fn();
   const storageGetMock = vi.fn().mockResolvedValue(undefined);
   const storageSetMock = vi.fn().mockResolvedValue(undefined);
+  const refreshCommitsMock = vi.fn().mockResolvedValue(undefined);
   return {
     hostHooks,
     toastMock,
@@ -80,6 +82,7 @@ const {
     commandPaletteMock,
     shortcutsDialogMock,
     workspaceFocusFilterMock,
+    refreshCommitsMock,
     storageGetMock,
     storageSetMock,
   };
@@ -175,7 +178,7 @@ vi.mock('../components/errors', () => ({
   formatOperationError: vi.fn(() => ({ message: '', copy: { text: '' } })),
 }));
 vi.mock('../components/batch-delete', () => ({ deleteBranches: vi.fn(), resolveDeleteTargets: vi.fn() }));
-vi.mock('../components/commit-list', () => ({ filterCommits: vi.fn() }));
+vi.mock('../components/commit-list', () => ({ filterCommits: vi.fn(), refreshCommits: refreshCommitsMock }));
 
 /** 等待 main.ts 异步 render 完成（loadData → render 链路） */
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -189,6 +192,8 @@ describe('main 底部页签（Kit mountTabs）', () => {
     storageGetMock.mockResolvedValue(undefined);
     storageSetMock.mockReset();
     storageSetMock.mockResolvedValue(undefined);
+    refreshCommitsMock.mockReset();
+    refreshCommitsMock.mockResolvedValue(undefined);
     projectOptions.current = null;
     branchPanelArgs.current = null;
     workspaceOptions.current = null;
@@ -1203,6 +1208,56 @@ describe('提交加载乱序响应（请求序号）', () => {
     await pendingBranch;
     expect(state.getState().logBranch).toBeNull();
     expect(state.getState().allCommits).toEqual([]);
+  });
+
+  it('刷新先刷新引用清掉已删除的 logBranch，再请求提交', async () => {
+    const { state } = await setup();
+    state.setState(s => {
+      s.branches = [{ name: 'gone', isCurrent: false, isRemote: false }];
+      s.logBranch = 'gone';
+    });
+    serviceMock.getBranches.mockResolvedValueOnce([{ name: 'main', isCurrent: true, isRemote: false }]);
+    let branchSeenByRefresh: string | null = 'not-called';
+    refreshCommitsMock.mockImplementationOnce(async () => {
+      branchSeenByRefresh = state.getState().logBranch;
+    });
+
+    // 点击状态栏刷新按钮，走 refreshCurrentView 的与 F5 同一刷新链路
+    const refreshButton = document.querySelector('[data-action="status-refresh"]') as HTMLButtonElement;
+    refreshButton.click();
+
+    await vi.waitFor(() => {
+      expect(branchSeenByRefresh).toBeNull();
+    });
+    expect(state.getState().logBranch).toBeNull();
+  });
+
+  it('loadCommitsForBranch 分支已删除时自动刷新引用、清掉过滤并退回全量提交', async () => {
+    const { main, state } = await setup();
+    state.setState(s => {
+      s.branches = [{ name: 'gone', isCurrent: false, isRemote: false }];
+      s.lastRefreshedAt = Date.now();
+    });
+    serviceMock.getLog.mockClear();
+    serviceMock.getLog.mockRejectedValueOnce(
+      new Error("fatal: ambiguous argument 'gone': unknown revision or path not in the working tree."),
+    );
+    serviceMock.getBranches.mockResolvedValueOnce([{ name: 'main', isCurrent: true, isRemote: false }]);
+    serviceMock.getLog.mockResolvedValueOnce([{ hash: 'abc1234', message: 'ok' }]);
+
+    await main.loadCommitsForBranch('gone');
+
+    expect(serviceMock.getLog).toHaveBeenNthCalledWith(
+      1, '/repo', 'gone', undefined, 51, 0,
+      expect.objectContaining({ order: 'date', firstParent: false, noMerges: false }),
+    );
+    expect(serviceMock.getLog).toHaveBeenNthCalledWith(
+      2, '/repo', undefined, undefined, 51, 0,
+      expect.objectContaining({ order: 'date', firstParent: false, noMerges: false }),
+    );
+    expect(state.getState().logBranch).toBeNull();
+    expect(state.getState().commitsError).toBe(false);
+    expect(state.getState().allCommits).toHaveLength(1);
   });
 
 });

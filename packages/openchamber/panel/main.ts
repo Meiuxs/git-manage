@@ -51,7 +51,7 @@ import { showCommandPalette, type CommandPaletteItem } from './components/comman
 import { showSettingsMenu } from './components/settings-menu';
 import { bindResizer } from './components/resizer';
 import { filterCommits, refreshCommits } from './components/commit-list';
-import { fetchCommitPage } from './commits';
+import { fetchCommitPageWithRecovery } from './commits';
 import { beginOperation, isOperationActive, subscribeOperation } from './operation-status';
 import { loadFavorites as loadFavoritesFromStorage, saveFavorites as saveFavoritesToStorage } from './favorites';
 import { applyRefSnapshot } from './stale-recovery';
@@ -1751,7 +1751,9 @@ async function render(): Promise<void> {
         await loadBranches();
         window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
       } else {
-        await Promise.all([loadBranches(), refreshCommits(service, getDir())]);
+        // 先刷新引用清掉已删除的 logBranch，再拉提交；避免并发把失效分支传给 git log
+        await loadBranches();
+        await refreshCommits(service, getDir());
       }
       setState(s => { s.lastRefreshedAt = Date.now(); });
     };
@@ -2273,7 +2275,7 @@ async function loadCommitsForBranch(branchName: string): Promise<void> {
   });
   console.debug(JSON.stringify({ prefix: '[main]', event: 'log_branch_set', branchName }));
   try {
-    const page = await fetchCommitPage(service, getDir(), {
+    const page = await fetchCommitPageWithRecovery(service, getDir(), {
       branch: branchName,
       paths: getState().filterPaths.length ? getState().filterPaths : undefined,
     });
@@ -2325,7 +2327,7 @@ async function clearBranchFilter(): Promise<void> {
       s.selectedCommits = new Set<string>(); // 与设置分支过滤时的多选清理对称
     });
     // 分支已清空（第 2 参 undefined），但保留用户已设置的路径过滤
-    const page = await fetchCommitPage(service, getDir(), {
+    const page = await fetchCommitPageWithRecovery(service, getDir(), {
       paths: getState().filterPaths.length ? getState().filterPaths : undefined,
     });
     // 期间重新选了分支或触发了刷新：丢弃过期响应
@@ -2671,22 +2673,27 @@ async function loadData(options: { reset?: boolean } = {}): Promise<void> {
     }
     // 刷新场景跳过 checkGitRepository：界面已存在，省一次往返
 
-    // 分支、收藏、提交互不依赖，并行加载；任一失败都不阻塞其余
+    // 引用与收藏并行加载；提交查询依赖引用快照（先清掉已删除的 logBranch），
+    // 否则外部删除分支后刷新会把失效引用当 revision 传给 git log
     const dataStarted = performance.now();
     updateBootStep('boot.loadingCommits');
-    const branch = getState().logBranch || undefined;
-    // reset 分支已在上方清空 filterPaths，此处取值发生在清空之后（刷新场景保留路径过滤）
-    const paths = getState().filterPaths.length ? getState().filterPaths : undefined;
     const loadSeq = ++commitListSeq;
-    const commitTask = fetchCommitPage(service, getDir(), { branch, paths }).catch((e) => {
-      if (loadSeq === commitListSeq) {
-        showOperationError(e, 'commit.loadListFailed', '[main]', 'load_data_commits_error');
-        // 加载失败必须进入显式错误态，避免提交列表以「暂无提交」空态误导用户
-        setState(s => { s.commitsError = true; });
-      }
-      return null;
+    const refsTask = loadBranches();
+    const favoritesTask = loadFavorites();
+    const commitTask = refsTask.then(() => {
+      const branch = getState().logBranch || undefined;
+      // reset 分支已在上方清空 filterPaths，此处取值发生在清空之后（刷新场景保留路径过滤）
+      const paths = getState().filterPaths.length ? getState().filterPaths : undefined;
+      return fetchCommitPageWithRecovery(service, getDir(), { branch, paths }).catch((e) => {
+        if (loadSeq === commitListSeq) {
+          showOperationError(e, 'commit.loadListFailed', '[main]', 'load_data_commits_error');
+          // 加载失败必须进入显式错误态，避免提交列表以「暂无提交」空态误导用户
+          setState(s => { s.commitsError = true; });
+        }
+        return null;
+      });
     });
-    const [, , page] = await Promise.all([loadBranches(), loadFavorites(), commitTask]);
+    const [, page] = await Promise.all([favoritesTask, commitTask]);
 
     // 加载期间用户选了分支（已发起新的提交列表请求）：丢弃本次刷新结果
     if (page && loadSeq === commitListSeq) {

@@ -607,6 +607,87 @@ describe('commit-list', () => {
     expect(row('h9')).toBeTruthy();
   });
 
+  it('刷新遇到已删除分支过滤时自动刷新引用、清掉过滤并重试，不显示错误态', async () => {
+    setupCommits();
+    setState(s => {
+      s.branches = [{ name: 'gone', isCurrent: false, isRemote: false }];
+      s.logBranch = 'gone';
+      s.lastRefreshedAt = Date.now();
+    });
+    createPanel();
+
+    const recovered: CommitInfo[] = [
+      { hash: fullHash('r9'), shortHash: fullHash('r9').slice(0, 7), message: 'feat: 恢复后的提交', authorName: '张三', authorEmail: 'a@example.com', date: new Date().toISOString(), parents: [] },
+    ];
+    getLogMock.mockRejectedValueOnce(
+      new Error("fatal: ambiguous argument 'gone': unknown revision or path not in the working tree."),
+    );
+    (service.getBranches as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
+      { name: 'main', isCurrent: true, isRemote: false },
+    ]);
+    getLogMock.mockResolvedValueOnce(recovered);
+
+    kitBtn('btn-refresh').click();
+
+    await vi.waitFor(() => {
+      expect(getLogMock).toHaveBeenCalledTimes(2);
+      expect(container.querySelectorAll('[data-hash]').length).toBe(1);
+    });
+    expect(getLogMock).toHaveBeenNthCalledWith(1, '/repo', 'gone', undefined, COMMIT_PAGE_SIZE + 1, 0, {
+      order: 'date',
+      firstParent: false,
+      noMerges: false,
+    });
+    expect(getLogMock).toHaveBeenNthCalledWith(2, '/repo', undefined, undefined, COMMIT_PAGE_SIZE + 1, 0, {
+      order: 'date',
+      firstParent: false,
+      noMerges: false,
+    });
+    expect(getState().logBranch).toBeNull();
+    expect(getState().commitsError).toBe(false);
+    expect(container.querySelector('.gm-commit-error')).toBeNull();
+    expect(row('r9')).toBeTruthy();
+  });
+
+  it('加载更多遇到已删除分支过滤时改为整页重新加载而不是追加旧分支分页', async () => {
+    const first = setupCommits();
+    setState(s => {
+      s.commitsHasMore = true;
+      s.branches = [{ name: 'gone', isCurrent: false, isRemote: false }];
+      s.logBranch = 'gone';
+      s.lastRefreshedAt = Date.now();
+    });
+    createPanel();
+
+    const reloaded: CommitInfo[] = [
+      { hash: fullHash('n1'), shortHash: fullHash('n1').slice(0, 7), message: 'feat: 全量重载', authorName: '张三', authorEmail: 'a@example.com', date: new Date().toISOString(), parents: [] },
+    ];
+    getLogMock.mockRejectedValueOnce(
+      new Error("fatal: ambiguous argument 'gone': unknown revision or path not in the working tree."),
+    );
+    (service.getBranches as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
+      { name: 'main', isCurrent: true, isRemote: false },
+    ]);
+    getLogMock.mockResolvedValueOnce(reloaded);
+
+    (container.querySelector('[data-action="load-more"]') as HTMLElement).click();
+
+    await vi.waitFor(() => {
+      expect(getLogMock).toHaveBeenCalledTimes(2);
+      expect(container.querySelectorAll('[data-hash]').length).toBe(1);
+    });
+    expect(getLogMock).toHaveBeenLastCalledWith('/repo', undefined, undefined, COMMIT_PAGE_SIZE + 1, 0, {
+      order: 'date',
+      firstParent: false,
+      noMerges: false,
+    });
+    expect(getState().logBranch).toBeNull();
+    expect(getState().commitsError).toBe(false);
+    expect(getState().allCommits).toEqual(reloaded);
+    expect(row('n1')).toBeTruthy();
+    expect(first.length).toBeGreaterThan(1);
+  });
+
   it('还有下一页时显示加载更多，点击后按 skip 追加并隐藏按钮', async () => {
     const first = setupCommits();
     setState(s => { s.commitsHasMore = true; });

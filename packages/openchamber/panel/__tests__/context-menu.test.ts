@@ -159,7 +159,7 @@ function findNotifyLink(label: string): HTMLElement | undefined {
  * 冲刷微任务队列，等待异步 action 完成
  * @param rounds 冲刷轮数
  */
-async function flush(rounds = 10): Promise<void> {
+async function flush(rounds = 20): Promise<void> {
   for (let i = 0; i < rounds; i++) {
     await Promise.resolve();
   }

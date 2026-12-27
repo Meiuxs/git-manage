@@ -29,9 +29,10 @@ import { showDropdownMenu } from './dropdown-menu';
 import { showSequenceConflictDialog } from './sequence-conflict';
 import type { DropdownMenuItem } from './dropdown-menu';
 import { host } from '../host';
-import { formatOperationError, showOperationError } from './errors';
+import { errorText, formatOperationError, showOperationError } from './errors';
 import { getIcon } from '../icons';
-import { fetchCommitPage, COMMIT_PAGE_SIZE, toLogQuery, type HistorySearchQuery } from '../commits';
+import { fetchCommitPage, fetchCommitPageWithRecovery, COMMIT_PAGE_SIZE, toLogQuery, type HistorySearchQuery } from '../commits';
+import { hasKnownRef, isStaleRefError, pruneStaleLogBranch, refreshRepositoryRefs } from '../stale-recovery';
 import { mountBadge, mountSearchField } from '@openchamber/sdk/ui';
 import type {
   BadgeHandle,
@@ -196,15 +197,17 @@ export function createCommitListPanel(
       const requestId = ++commitRequestSeq;
       void (async () => {
         try {
-          const page = await fetchCommitPage(service, directory, { branch: hitBranch.name, paths });
+          const page = await fetchCommitPageWithRecovery(service, directory, { branch: hitBranch.name, paths });
           if (disposed || requestId !== commitRequestSeq) return;
+          // 分支在请求期间被外部删除时恢复逻辑会清掉 logBranch，此时不再选中该分支的首条提交
+          const branchRecovered = getState().logBranch !== hitBranch.name;
           setState(s => {
             s.allCommits = page.commits;
             s.commitsHasMore = page.hasMore;
             s.commitsError = false;
           });
           filterCommits();
-          if (!localBranchCommit) {
+          if (!localBranchCommit && !branchRecovered) {
             const branchCommit = (hitBranch.commit
               ? page.commits.find(c => c.hash.startsWith(hitBranch.commit as string))
               : undefined) ?? page.commits[0] ?? null;
@@ -1496,6 +1499,22 @@ export function createCommitListPanel(
         hasMore: page.hasMore,
       }));
     } catch (e) {
+      // 加载下一页时分支被外部删除：刷新引用并清掉失效分支过滤后，按第一页重新加载
+      if (branch && isStaleRefError(errorText(e))) {
+        const refreshed = await refreshRepositoryRefs(service, directory);
+        if (requestId === commitRequestSeq && refreshed && !hasKnownRef(branch)) {
+          if (getState().logBranch === branch) {
+            setState(s => { s.logBranch = null; });
+          }
+          console.debug(JSON.stringify({
+            prefix: '[commit-list]',
+            event: 'load_more_stale_branch_recovered',
+            branch,
+          }));
+          await refreshCommits(service, directory);
+          return;
+        }
+      }
       if (requestId === commitRequestSeq) {
         setState(s => { s.commitsError = true; });
         showOperationError(e, 'commit.loadListFailed', '[commit-list]', 'load_more_error');
@@ -1544,17 +1563,19 @@ export function createCommitListPanel(
     const logQuery = toLogQuery(state.logOptions);
     const requestId = ++commitRequestSeq;
     try {
-      const page = await fetchCommitPage(service, directory, {
+      const page = await fetchCommitPageWithRecovery(service, directory, {
         branch,
         paths,
         pageSize: COMMIT_PAGE_SIZE * 4,
         query: { log: state.logOptions, search: query },
       });
       if (disposed || requestId !== commitRequestSeq) return;
+      // 分支在搜索请求期间被删除并已恢复：计数也改用无分支过滤，避免再次触发过期引用错误
+      const activeBranch = getState().logBranch === branch ? branch : undefined;
       let total: number | null = null;
       if (typeof service.getLogCount === 'function') {
         try {
-          total = await service.getLogCount(directory, branch, paths, { ...logQuery, ...query });
+          total = await service.getLogCount(directory, activeBranch, paths, { ...logQuery, ...query });
         } catch {
           total = null;
         }
@@ -2056,6 +2077,8 @@ export function filterCommits(): void {
 }
 
 export async function refreshCommits(service: ServiceClient, directory: string): Promise<void> {
+  // 先按当前引用快照清掉已失效的分支过滤，避免带着已删除分支发起 git log
+  pruneStaleLogBranch();
   const state = getState();
   const branch = state.logBranch || undefined;
   // 路径过滤为服务端条件（git log -- path1 path2）：无路径时不传第 3 参，避免多余参数；
@@ -2066,7 +2089,8 @@ export async function refreshCommits(service: ServiceClient, directory: string):
   const pageSize = Math.max(COMMIT_PAGE_SIZE, loadedCount);
   const requestId = ++commitRequestSeq;
   try {
-    const page = await fetchCommitPage(service, directory, { branch, paths, pageSize });
+    // 竞态期间分支才被删除时，helper 会刷新引用、清过滤并重试一次（保留路径过滤）
+    const page = await fetchCommitPageWithRecovery(service, directory, { branch, paths, pageSize });
     if (requestId !== commitRequestSeq) return;
     setState(s => {
       s.allCommits = page.commits;

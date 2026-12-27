@@ -22,9 +22,8 @@ import { refreshCommits } from './commit-list';
 import { saveFavorites as saveFavoritesToStorage } from '../favorites';
 import { bindMenuKeyboard } from './menu-keyboard';
 import { beginOperation, isOperationActive } from '../operation-status';
-import { ensureFreshRefs, isStaleRefError, refreshRepositoryRefs } from '../stale-recovery';
+import { applyRefSnapshot, ensureFreshRefs, isStaleRefError, refreshRepositoryRefs } from '../stale-recovery';
 import { showSequenceConflictDialog } from './sequence-conflict';
-
 /** 隐藏右键菜单 */
 let disposeKeyboard: (() => void) | null = null;
 /** 释放菜单外点击监听（含未触发的延时注册） */
@@ -328,7 +327,8 @@ async function runGitAction(options: {
     if (options.refreshBranches) {
       try {
         const branches = await service.getBranches(directory);
-        setState(s => { s.branches = branches; });
+        // 走统一快照清理，避免操作后残留已不存在的 selectedBranch/logBranch
+        applyRefSnapshot(branches, null);
       } catch (e) {
         console.error(JSON.stringify({ prefix: '[context-menu]', event: `${action}_refresh_branches_error`, error: String(e) }));
       }
@@ -810,14 +810,13 @@ export function showCommitContextMenu(
  */
 async function reloadCommits(service: ServiceClient, directory: string): Promise<void> {
   try {
-    const [, branches] = await Promise.all([
-      refreshCommits(service, directory),
-      service.getBranches(directory).catch((e: unknown) => {
-        console.error(JSON.stringify({ prefix: '[context-menu]', event: 'branches_reload_error', error: String(e) }));
-        return null;
-      }),
-    ]);
-    if (branches) setState(s => { s.branches = branches; });
+    // 先刷新分支快照清理失效 logBranch，再拉提交，避免 Promise.all 竞态把已删除分支传给 git log
+    const branches = await service.getBranches(directory).catch((e: unknown) => {
+      console.error(JSON.stringify({ prefix: '[context-menu]', event: 'branches_reload_error', error: String(e) }));
+      return null;
+    });
+    if (branches) applyRefSnapshot(branches, null);
+    await refreshCommits(service, directory);
     console.debug(JSON.stringify({ prefix: '[context-menu]', event: 'commits_reloaded', count: getState().allCommits.length }));
   } catch (e) {
     console.error(JSON.stringify({ prefix: '[context-menu]', event: 'commits_reload_error', error: String(e) }));

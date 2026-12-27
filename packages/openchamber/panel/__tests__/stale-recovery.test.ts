@@ -6,7 +6,9 @@ import { createInitialState, getState, setState, WORKTREES_REFRESH_EVENT } from 
 import {
   applyRefSnapshot,
   ensureFreshRefs,
+  hasKnownRef,
   isStaleRefError,
+  pruneStaleLogBranch,
   refreshRepositoryRefs,
 } from '../stale-recovery';
 import type { ServiceClient } from '../service';
@@ -91,5 +93,39 @@ describe('refreshRepositoryRefs / ensureFreshRefs', () => {
     setState(s => { s.lastRefreshedAt = Date.now() - 61_000; });
     await ensureFreshRefs(service, DIRECTORY);
     expect(service.getBranches).toHaveBeenCalledWith(DIRECTORY);
+  });
+});
+
+
+describe('hasKnownRef / pruneStaleLogBranch', () => {
+  it('按分支与标签快照判断引用是否存在', () => {
+    setState(s => {
+      s.branches = [{ name: 'main', isCurrent: true, isRemote: false }];
+      s.tags = [{ name: 'v1.0', commit: 'aaa' }];
+    });
+    expect(hasKnownRef('main')).toBe(true);
+    expect(hasKnownRef('v1.0')).toBe(true);
+    expect(hasKnownRef('gone')).toBe(false);
+  });
+
+  it('未完成过引用刷新时保留 logBranch，避免首次加载前误清', () => {
+    setState(s => { s.logBranch = 'dev'; });
+    expect(pruneStaleLogBranch()).toBe(false);
+    expect(getState().logBranch).toBe('dev');
+  });
+
+  it('引用刷新后清理已不存在的 logBranch，仍存在时保留', () => {
+    setState(s => {
+      s.lastRefreshedAt = Date.now();
+      s.branches = [{ name: 'main', isCurrent: true, isRemote: false }];
+      s.tags = [];
+      s.logBranch = 'gone';
+    });
+    expect(pruneStaleLogBranch()).toBe(true);
+    expect(getState().logBranch).toBeNull();
+
+    setState(s => { s.logBranch = 'main'; });
+    expect(pruneStaleLogBranch()).toBe(false);
+    expect(getState().logBranch).toBe('main');
   });
 });

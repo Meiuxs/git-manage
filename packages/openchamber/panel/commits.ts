@@ -6,10 +6,10 @@
  * 日志选项（排序 / 仅第一父 / 隐藏合并）随每一次请求下发，分页、分支 / 路径过滤与搜索口径一致。
  */
 
-import { getState } from './state';
+import { getState, setState } from './state';
 import type { CommitInfo, LogDisplayOptions } from './state';
 import type { LogQueryOptions, ServiceClient } from './service';
-
+import { hasKnownRef, isStaleRefError, refreshRepositoryRefs } from './stale-recovery';
 /** 每页提交条数 */
 export const COMMIT_PAGE_SIZE = 50;
 
@@ -81,4 +81,54 @@ export async function fetchCommitPage(
     commits: raw.slice(0, pageSize),
     hasMore: raw.length > pageSize,
   };
+}
+
+
+/** 从任意异常中取出错误文本 */
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * 拉取一页提交，遇到失效分支/标签引用时自动刷新引用并重试一次
+ *
+ * 典型场景：面板停留在某个分支过滤上，外部（Orca/终端）合并并删除了该分支，
+ * 此时 git log <branch> 会报 unknown revision / ambiguous argument。
+ * 这里先刷新分支与标签快照，确认该引用确实已不存在后清掉 logBranch，
+ * 退回无分支过滤重试（保留路径过滤），避免把原始 git 报错抛给用户。
+ * @param service - service 客户端
+ * @param directory - 仓库目录
+ * @param options - 与 fetchCommitPage 相同的分页/过滤选项
+ * @returns 本页提交；引用仍存在或非过期引用错误时原样抛出
+ */
+export async function fetchCommitPageWithRecovery(
+  service: ServiceClient,
+  directory: string,
+  options: {
+    branch?: string;
+    paths?: string[];
+    skip?: number;
+    pageSize?: number;
+    query?: CommitQuery;
+  } = {},
+): Promise<CommitPage> {
+  try {
+    return await fetchCommitPage(service, directory, options);
+  } catch (error) {
+    const branch = options.branch;
+    if (!branch || !isStaleRefError(errorText(error))) throw error;
+    const refreshed = await refreshRepositoryRefs(service, directory);
+    if (!refreshed) throw error;
+    // 刷新后该分支/标签仍在，说明错误并非引用被删（例如路径 pathspec 失效），保留原错误
+    if (hasKnownRef(branch)) throw error;
+    if (getState().logBranch === branch) {
+      setState(s => { s.logBranch = null; });
+    }
+    console.debug(JSON.stringify({
+      prefix: '[commits]',
+      event: 'stale_branch_recovered',
+      branch,
+    }));
+    return fetchCommitPage(service, directory, { ...options, branch: undefined });
+  }
 }

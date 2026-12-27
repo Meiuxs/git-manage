@@ -2,10 +2,14 @@
  * 提交历史分页工具测试
  */
 
-import { describe, it, expect, vi } from 'vitest';
-import { fetchCommitPage, COMMIT_PAGE_SIZE } from '../commits';
-import type { CommitInfo } from '../state';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { fetchCommitPage, fetchCommitPageWithRecovery, COMMIT_PAGE_SIZE } from '../commits';
+import { createInitialState, getState, setState, type CommitInfo } from '../state';
 import type { ServiceClient } from '../service';
+
+beforeEach(() => {
+  setState(s => Object.assign(s, createInitialState()));
+});
 
 /**
  * 构造测试提交
@@ -68,5 +72,68 @@ describe('fetchCommitPage', () => {
       firstParent: false,
       noMerges: false,
     });
+  });
+});
+
+
+describe('fetchCommitPageWithRecovery', () => {
+  it('分支已删除时刷新引用、清掉 logBranch 并保留路径过滤重试一次', async () => {
+    setState(s => { s.logBranch = 'gone'; s.lastRefreshedAt = Date.now(); });
+    const getLog = vi.fn().mockImplementation(async (_dir: string, branch?: string) => {
+      if (branch === 'gone') {
+        throw new Error("fatal: ambiguous argument 'gone': unknown revision or path not in the working tree.");
+      }
+      return [commit(1)];
+    });
+    const service = {
+      getLog,
+      getBranches: vi.fn().mockResolvedValue([{ name: 'main', isCurrent: true, isRemote: false }]),
+      getTags: vi.fn().mockResolvedValue([]),
+    } as unknown as ServiceClient;
+
+    const page = await fetchCommitPageWithRecovery(service, '/repo', { branch: 'gone', paths: ['src'] });
+
+    expect(getLog).toHaveBeenNthCalledWith(1, '/repo', 'gone', ['src'], COMMIT_PAGE_SIZE + 1, 0, {
+      order: 'date',
+      firstParent: false,
+      noMerges: false,
+    });
+    expect(getLog).toHaveBeenNthCalledWith(2, '/repo', undefined, ['src'], COMMIT_PAGE_SIZE + 1, 0, {
+      order: 'date',
+      firstParent: false,
+      noMerges: false,
+    });
+    expect(page.commits).toEqual([commit(1)]);
+    expect(getState().logBranch).toBeNull();
+  });
+
+  it('刷新后分支仍存在时保留原错误，不盲目吞掉 pathspec 等其它失败', async () => {
+    setState(s => { s.logBranch = 'dev'; s.lastRefreshedAt = Date.now(); });
+    const getLog = vi.fn().mockRejectedValue(
+      new Error("fatal: ambiguous argument 'dev': unknown revision or path not in the working tree."),
+    );
+    const service = {
+      getLog,
+      getBranches: vi.fn().mockResolvedValue([{ name: 'dev', isCurrent: true, isRemote: false }]),
+      getTags: vi.fn().mockResolvedValue([]),
+    } as unknown as ServiceClient;
+
+    await expect(
+      fetchCommitPageWithRecovery(service, '/repo', { branch: 'dev' }),
+    ).rejects.toThrow('ambiguous argument');
+    expect(getLog).toHaveBeenCalledTimes(1);
+    expect(getState().logBranch).toBe('dev');
+  });
+
+  it('普通网络错误不触发引用刷新与重试', async () => {
+    const getLog = vi.fn().mockRejectedValue(new Error('network down'));
+    const getBranches = vi.fn().mockResolvedValue([]);
+    const service = { getLog, getBranches } as unknown as ServiceClient;
+
+    await expect(
+      fetchCommitPageWithRecovery(service, '/repo', { branch: 'dev' }),
+    ).rejects.toThrow('network down');
+    expect(getBranches).not.toHaveBeenCalled();
+    expect(getLog).toHaveBeenCalledTimes(1);
   });
 });
