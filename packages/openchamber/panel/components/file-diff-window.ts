@@ -13,7 +13,14 @@
 
 import { html } from '../html';
 import { getIcon } from '../icons';
-import { getState, setState, subscribeFields, NAV_DIFF_FILE_EVENT, type FileDiff } from '../state';
+import {
+  getState,
+  setState,
+  subscribeFields,
+  NAV_DIFF_FILE_EVENT,
+  NAV_DIFF_CHANGE_EVENT,
+  type FileDiff,
+} from '../state';
 import type { ServiceClient } from '../service';
 import { t } from '../i18n';
 import { renderDiffLines, syncSplitScroll, type DiffLayout } from './diff-lines';
@@ -42,6 +49,8 @@ import { setupDialogShell, showShortcutsDialog, type DialogShellHandle } from '.
 import { host } from '../host';
 import { createDiffSearchController, type DiffSearchController } from './diff-search';
 import { createDiffSymbolControl, type DiffSymbolControlHandle } from './symbol-outline';
+import { createDiffChangeNav, type DiffChangeNavHandle } from './diff-changes';
+import { createDiffFileNav, type DiffFileNavHandle } from './diff-file-nav';
 
 /** 大窗口覆盖层 id（单例，重复打开先关闭旧的） */
 const OVERLAY_ID = 'git-file-diff-window';
@@ -169,6 +178,10 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
   /** 差异内查找控制器与符号跳转控件 */
   let search: DiffSearchController | null = null;
   let symbolControl: DiffSymbolControlHandle | null = null;
+  /** 文件内更改块导航 */
+  let changeNav: DiffChangeNavHandle | null = null;
+  /** 文件级导航（← 1/2 files →） */
+  let fileNav: DiffFileNavHandle | null = null;
   let query = '';
   /** 工作区侧筛选：all / unstaged / staged / untracked */
   let sideFilter: 'all' | 'unstaged' | 'staged' | 'untracked' = 'all';
@@ -191,6 +204,12 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
   let currentVisibleDiffs: FileDiff[] = [];
   /** 当前活动项（目录时仅保留 id，具体 depth/collapsed 以 currentItems 为准） */
   let activeItem: FileListItem | null = null;
+  /** 最近一次渲染到预览区的文件标识（用于切换文件时重置更改步进器） */
+  let changeFileKey: string | null = null;
+  /** 当前选中文件的按需加载 Promise（跨文件更改跳转等待加载完成后再落点） */
+  let selectedLoadPromise: Promise<void> = Promise.resolve();
+  /** 跨文件更改跳转序号：新的跳转或用户切换文件使旧遍历失效 */
+  let changeTravelSeq = 0;
 
   /** 当前选中的元数据条目 */
   const currentDiff = (): FileDiff | null => (
@@ -249,16 +268,12 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
               <span class="gm-file-diff-preview-path" data-role="preview-path"></span>
               <span class="gm-file-diff-preview-stats" data-role="preview-stats"></span>
               <span class="gm-file-diff-preview-actions" data-role="preview-actions">
-                <button type="button" class="gm-file-diff-iconbtn" data-action="search-diff"
-                  title="${t('file.searchInDiff')}" aria-label="${t('file.searchInDiff')}">${getIcon('search')}</button>
                 <button type="button" class="gm-file-diff-iconbtn" data-action="copy-path"
                   title="${t('workspace.copyPath')}" aria-label="${t('workspace.copyPath')}">${getIcon('copy')}</button>
                 <button type="button" class="gm-file-diff-iconbtn" data-action="edit-source"
                   title="${t('file.editSource')}" aria-label="${t('file.editSource')}">${getIcon('editSource')}</button>
-                <button type="button" class="gm-file-diff-wrap" data-action="prev-file"
-                  title="${t('file.prevFile')}" aria-label="${t('file.prevFile')}">↑</button>
-                <button type="button" class="gm-file-diff-wrap" data-action="next-file"
-                  title="${t('file.nextFile')}" aria-label="${t('file.nextFile')}">↓</button>
+                <button type="button" class="gm-file-diff-iconbtn" data-action="search-diff"
+                  title="${t('file.searchInDiff')}" aria-label="${t('file.searchInDiff')}">${getIcon('search')}</button>
               </span>
             </div>
             <div class="gm-file-diff-content gm-filediff-window-content" data-role="content" tabindex="-1"></div>
@@ -317,11 +332,14 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
     }
     window.removeEventListener('resize', onWindowResize);
     window.removeEventListener(NAV_DIFF_FILE_EVENT, onNavFile);
+    window.removeEventListener(NAV_DIFF_CHANGE_EVENT, onNavChange);
     unsubscribeState();
     optionsControl?.dispose();
     optionsControl = null;
     symbolControl?.dispose();
     symbolControl = null;
+    changeNav?.dispose();
+    changeNav = null;
     search?.dispose();
     search = null;
     resizerHandle?.dispose();
@@ -374,6 +392,12 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
       const id = diff.id ?? '';
       return sideFilter === 'staged' ? id.startsWith('staged:') : id.startsWith('unstaged:');
     });
+  };
+  /** 同步文件级步进器计数（跟随过滤后的可见列表） */
+  const updateFileNav = (visible: FileDiff[] = visibleDiffs()): void => {
+    if (!fileNav) return;
+    const current = selectedKey ? visible.findIndex(item => diffKeyOf(item) === selectedKey) : -1;
+    fileNav.update(current, visible.length);
   };
 
   /** 是否包含工作区两侧标识（决定是否显示侧筛选下拉） */
@@ -434,10 +458,13 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
    * 布局/换行切换时复用，保留内容滚动位置。
    */
   const renderContent = (): void => {
+    const resetChangeSelection = changeFileKey !== selectedKey;
+    changeFileKey = selectedKey;
     const meta = currentDiff();
     if (!meta) {
       contentEl.innerHTML = `<div class="gm-file-diff-empty-inline">${t('file.selectDiff')}</div>`;
       contentEl.classList.remove('gm-split-diff', 'gm-split-diff-single');
+      changeNav?.refresh(resetChangeSelection);
       return;
     }
     if (options.loadDiff && loadingDiff) {
@@ -456,6 +483,7 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
         skeleton.appendChild(bar);
       }
       contentEl.append(loadingEl, skeleton);
+      changeNav?.refresh(resetChangeSelection);
       return;
     }
     if (options.loadDiff && diffError) {
@@ -481,22 +509,26 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
         errorEl.append(copy);
       }
       contentEl.appendChild(errorEl);
+      changeNav?.refresh(resetChangeSelection);
       return;
     }
     const diff = displayDiff();
     if (!diff) {
       contentEl.innerHTML = `<div class="gm-file-diff-empty-inline">${t('file.selectDiff')}</div>`;
       contentEl.classList.remove('gm-split-diff', 'gm-split-diff-single');
+      changeNav?.refresh(resetChangeSelection);
       return;
     }
     if (diff.binary || meta.binary) {
       contentEl.classList.remove('gm-split-diff', 'gm-split-diff-single');
       contentEl.innerHTML = `<div class="gm-file-diff-empty-inline">${t('workspace.binary')}</div>`;
+      changeNav?.refresh(resetChangeSelection);
       return;
     }
     if (diff.truncated) {
       contentEl.classList.remove('gm-split-diff', 'gm-split-diff-single');
       contentEl.innerHTML = `<div class="gm-file-diff-empty-inline">${t('workspace.truncated')}</div>`;
+      changeNav?.refresh(resetChangeSelection);
       return;
     }
 
@@ -507,6 +539,7 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
     if (diff.lines.length === 0) {
       contentEl.classList.remove('gm-split-diff', 'gm-split-diff-single');
       contentEl.innerHTML = `<div class="gm-file-diff-empty-inline">${t('file.noDiff')}</div>`;
+      changeNav?.refresh(resetChangeSelection);
       return;
     }
     renderDiffLines(contentEl, diff.lines, {
@@ -517,6 +550,7 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
     contentEl.scrollTop = scrollTop;
     contentEl.scrollLeft = scrollLeft;
     syncSplitScroll(contentEl);
+    changeNav?.refresh(resetChangeSelection);
     if (search?.isOpen()) search.refresh(false);
   };
 
@@ -582,6 +616,7 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
   const renderPreview = (): void => {
     const meta = currentDiff();
     const display = displayDiff();
+    updateFileNav();
     // 二进制/已删除文件不显示编辑入口，切换文件或加载完成后同步显隐
     if (editSourceBtn) {
       editSourceBtn.hidden = !meta || !canEditSource({
@@ -684,13 +719,13 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
     const diff = currentDiff();
     if (diff) {
       renderPreview();
-      void loadSelectedDiff();
+      selectedLoadPromise = loadSelectedDiff();
       if (!options.loadDiff && options.loadFullContext && getState().diffFullContext) {
         void loadFullSelectedDiff();
       }
       options.onShowDiff?.(diff.path, diff);
     } else {
-      void loadSelectedDiff();
+      selectedLoadPromise = loadSelectedDiff();
     }
     updateSelectionClasses();
     scrollActiveIntoView();
@@ -781,6 +816,7 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
       virtualScrollTimer = null;
     }
     const visible = visibleDiffs();
+    updateFileNav(visible);
     currentVisibleDiffs = visible;
     const treeMode = effectiveFileListViewMode(
       getState().diffViewMode,
@@ -880,6 +916,10 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
     const diff = visible[next];
     if (diff) selectKey(diffKeyOf(diff));
   };
+  fileNav = createDiffFileNav({
+    onPrev: () => navigateFile(-1),
+    onNext: () => navigateFile(1),
+  });
 
   const onNavFile = (event: Event): void => {
     if (closed) return;
@@ -888,8 +928,60 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
   };
   window.addEventListener(NAV_DIFF_FILE_EVENT, onNavFile);
 
-  overlay.querySelector('[data-action="prev-file"]')?.addEventListener('click', () => navigateFile(-1));
-  overlay.querySelector('[data-action="next-file"]')?.addEventListener('click', () => navigateFile(1));
+  /**
+   * 按可见文件顺序循环查找下一个有更改块的文件
+   * 懒加载文件等待加载完成后再落到第一处/最后一处；加载期间用户切换文件则放弃本次遍历
+   */
+  const travelChanges = async (step: 1 | -1, seq: number, visible: FileDiff[]): Promise<void> => {
+    const total = visible.length;
+    const startIndex = selectedKey ? visible.findIndex(item => diffKeyOf(item) === selectedKey) : -1;
+    for (let offset = 1; offset <= total; offset += 1) {
+      if (closed || seq !== changeTravelSeq) return;
+      const index = step > 0
+        ? (startIndex < 0 ? offset - 1 : (startIndex + offset) % total)
+        : (startIndex < 0 ? total - offset : ((startIndex - offset) % total + total) % total);
+      const candidate = visible[index];
+      if (!candidate) continue;
+      const key = diffKeyOf(candidate);
+      selectKey(key);
+      const load = selectedLoadPromise;
+      await load;
+      if (closed || seq !== changeTravelSeq) return;
+      if (selectedKey !== key) return;
+      // 绕回当前文件时 selectKey 可能不重绘，这里显式重置选中项后落到首/末处
+      changeNav?.refresh(true);
+      if (changeNav?.navigate(step) === 'moved') return;
+    }
+  };
+
+  /**
+   * 文件内上一处/下一处更改
+   * 到达当前文件首/尾（或当前文件没有可跳转的更改块）时，切到相邻文件并落到其首/末处。
+   */
+  const navigateChange = (delta: number): boolean => {
+    if (closed || delta === 0) return false;
+    const step: 1 | -1 = delta > 0 ? 1 : -1;
+    changeTravelSeq += 1;
+    const seq = changeTravelSeq;
+    const result = changeNav?.navigate(step);
+    if (result === 'moved') return true;
+    // 正在加载当前文件：先消费按键，等加载完成后再继续，避免误判成没有更改
+    if (options.loadDiff && loadingDiff) return true;
+    const visible = visibleDiffs();
+    if (visible.length === 0) return false;
+    void travelChanges(step, seq, visible);
+    return true;
+  };
+
+  const onNavChange = (event: Event): void => {
+    if (closed) return;
+    const delta = Number((event as CustomEvent<{ delta?: number }>).detail?.delta ?? 0);
+    if (delta === 0) return;
+    // 只有确实发生跳转才拦截浏览器默认行为
+    if (navigateChange(delta)) event.preventDefault();
+  };
+  window.addEventListener(NAV_DIFF_CHANGE_EVENT, onNavChange);
+
   overlay.querySelector('[data-action="search-diff"]')?.addEventListener('click', () => search?.open());
   overlay.querySelector('[data-action="copy-path"]')?.addEventListener('click', () => {
     const diff = currentDiff();
@@ -934,8 +1026,17 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
     getLines: () => displayDiff()?.lines ?? [],
     getContent: () => contentEl,
   });
+  changeNav = createDiffChangeNav({
+    getContent: () => contentEl,
+    onStep: (delta) => { navigateChange(delta); },
+  });
   const actionsHost = overlay.querySelector('[data-role="preview-actions"]');
-  if (actionsHost) actionsHost.append(symbolControl.element, viewOptions.element);
+  if (actionsHost) {
+    actionsHost.prepend(changeNav.element);
+    const searchBtn = actionsHost.querySelector('[data-action="search-diff"]');
+    if (searchBtn && fileNav) actionsHost.insertBefore(fileNav.element, searchBtn);
+    actionsHost.append(symbolControl.element, viewOptions.element);
+  }
 
   /** 差异列表刷新后同步统计、列表与预览 */
   const applyDiffs = (next: FileDiff[]): void => {
@@ -960,7 +1061,7 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
       loadedDiff = null;
       diffError = false;
       resetFullDiff();
-      void loadSelectedDiff();
+      selectedLoadPromise = loadSelectedDiff();
       if (!options.loadDiff && options.loadFullContext && getState().diffFullContext) {
         void loadFullSelectedDiff();
       }
@@ -990,7 +1091,7 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
     }
     if (changed.includes('diffIgnoreWhitespace')) {
       if (options.loadDiff) {
-        void loadSelectedDiff();
+        selectedLoadPromise = loadSelectedDiff();
       } else {
         if (options.loadFullContext) {
           resetFullDiff();
@@ -1009,7 +1110,7 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
     }
     if (changed.includes('diffFullContext')) {
       if (options.loadDiff) {
-        void loadSelectedDiff();
+        selectedLoadPromise = loadSelectedDiff();
       } else if (options.loadFullContext) {
         resetFullDiff();
         if (getState().diffFullContext) {
@@ -1113,7 +1214,7 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
     contentEl.focus({ preventScroll: true });
   });
   renderList();
-  void loadSelectedDiff();
+  selectedLoadPromise = loadSelectedDiff();
   if (!options.loadDiff && options.loadFullContext && getState().diffFullContext) {
     void loadFullSelectedDiff();
   }

@@ -122,7 +122,7 @@ describe('main 快捷键与命令面板接线', () => {
     document.body.innerHTML = '';
   });
 
-  it('Ctrl/Cmd+F 聚焦工作区筛选、Ctrl/Cmd+K 打开命令面板、? 打开快捷键帮助', async () => {
+  it('Ctrl/Cmd+F 聚焦工作区筛选、Ctrl/Cmd+K 打开命令面板、? 打开快捷键帮助、F7 请求跳转文件内更改', async () => {
     await import('../main');
     await flush();
     hostHooks.onDirectory?.('/repo');
@@ -159,6 +159,34 @@ describe('main 快捷键与命令面板接线', () => {
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: '?', bubbles: true }));
     expect(shortcutsDialogMock).toHaveBeenCalledTimes(1);
+
+    // F7 / Shift+F7：请求在当前差异文件内跳到下一处/上一处更改，由可见差异视图决定是否接管
+    const received: Array<{ delta?: number; cancelable: boolean }> = [];
+    const onNavChange = (event: Event): void => {
+      const custom = event as CustomEvent<{ delta?: number }>;
+      received.push({ delta: custom.detail?.delta, cancelable: custom.cancelable });
+      custom.preventDefault();
+    };
+    window.addEventListener(state.NAV_DIFF_CHANGE_EVENT, onNavChange);
+    const nextChange = new KeyboardEvent('keydown', { key: 'F7', bubbles: true, cancelable: true });
+    document.dispatchEvent(nextChange);
+    expect(received).toEqual([{ delta: 1, cancelable: true }]);
+    expect(nextChange.defaultPrevented).toBe(true);
+    const prevChange = new KeyboardEvent('keydown', { key: 'F7', shiftKey: true, bubbles: true, cancelable: true });
+    document.dispatchEvent(prevChange);
+    expect(received[1]).toEqual({ delta: -1, cancelable: true });
+    expect(prevChange.defaultPrevented).toBe(true);
+    window.removeEventListener(state.NAV_DIFF_CHANGE_EVENT, onNavChange);
+
+    // 输入态不触发更改跳转；没有差异视图接管时不阻止浏览器默认行为
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'F7', bubbles: true, cancelable: true }));
+    expect(received).toHaveLength(2);
+    input.remove();
+    const unhandled = new KeyboardEvent('keydown', { key: 'F7', bubbles: true, cancelable: true });
+    document.dispatchEvent(unhandled);
+    expect(unhandled.defaultPrevented).toBe(false);
 
     // 有其他模态对话框/大窗口时，Ctrl/Cmd+K 不再叠加命令面板
     const overlay = document.createElement('div');

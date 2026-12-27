@@ -10,7 +10,14 @@
 
 import { html } from '../html';
 import { getIcon } from '../icons';
-import { getState, setState, subscribeFields, NAV_DIFF_FILE_EVENT, FileDiff } from '../state';
+import {
+  getState,
+  setState,
+  subscribeFields,
+  NAV_DIFF_FILE_EVENT,
+  NAV_DIFF_CHANGE_EVENT,
+  FileDiff,
+} from '../state';
 import { ServiceClient } from '../service';
 import { showFileContextMenu } from './file-context-menu';
 import { showFileDiffWindow } from './file-diff-window';
@@ -34,6 +41,8 @@ import {
   type FileListItem,
   type FileListKeyboardHandle,
 } from './file-list-keyboard';
+import { computeDiffChanges, createDiffChangeNav, type DiffChangeNavHandle } from './diff-changes';
+import { createDiffFileNav } from './diff-file-nav';
 
 /** 变更文件列表默认占差异区的比例 */
 const DEFAULT_LIST_RATIO = 0.34;
@@ -66,6 +75,8 @@ export function createFileDiffPanel(
   /** 差异内查找与符号跳转 */
   let search: DiffSearchController | null = null;
   let symbolControl: DiffSymbolControlHandle | null = null;
+  /** 文件内更改块导航（与文件级切换分开） */
+  let changeNav: DiffChangeNavHandle | null = null;
   /** 列表键盘活动项（目录/文件） */
   let activeItem: FileListItem | null = null;
   let fileKeyboard: FileListKeyboardHandle | null = null;
@@ -196,6 +207,17 @@ export function createFileDiffPanel(
       .find(el => el.getAttribute('data-path') === diff.path);
     row?.scrollIntoView?.({ block: 'nearest' });
   };
+  /** 文件级步进器（← 1/2 files →）：与文件内 ↑/↓ 更改跳转分开 */
+  const fileNav = createDiffFileNav({
+    onPrev: () => navigateFile(-1),
+    onNext: () => navigateFile(1),
+  });
+  /** 同步文件级当前位置与总数 */
+  const updateFileNav = (): void => {
+    const diffs = getState().diffs;
+    const current = selectedPath ? diffs.findIndex(d => d.path === selectedPath) : -1;
+    fileNav.update(current, diffs.length);
+  };
 
   const onNavFile = (event: Event): void => {
     // 大窗口打开时由大窗口接管文件切换，避免底层预览同步前进两格
@@ -204,6 +226,47 @@ export function createFileDiffPanel(
     if (delta !== 0) navigateFile(delta > 0 ? 1 : -1);
   };
   window.addEventListener(NAV_DIFF_FILE_EVENT, onNavFile);
+
+  /**
+   * 文件内上一处/下一处更改
+   * 到达当前文件首/尾（或当前文件没有可跳转的更改块）时，按文件顺序循环查找相邻的有更改文件，
+   * 切过去并落到该文件第一处（向后）或最后一处（向前），对齐 IDEA 的「到达最后一处后进入下一个文件」。
+   */
+  const navigateChange = (delta: number): boolean => {
+    const step: 1 | -1 = delta > 0 ? 1 : -1;
+    const result = changeNav?.navigate(step);
+    if (result === 'moved') return true;
+    const diffs = getState().diffs;
+    if (diffs.length === 0) return false;
+    const current = selectedPath ? diffs.findIndex(d => d.path === selectedPath) : -1;
+    for (let offset = 1; offset <= diffs.length; offset += 1) {
+      const index = step > 0
+        ? (current < 0 ? offset - 1 : (current + offset) % diffs.length)
+        : (current < 0 ? diffs.length - offset : ((current - offset) % diffs.length + diffs.length) % diffs.length);
+      const target = diffs[index];
+      if (!target) continue;
+      // 跳过没有逐行更改的文件（二进制、空差异等），避免停在无法继续跳转的文件
+      if (computeDiffChanges(target.lines ?? []).length === 0) continue;
+      selectFile(target.path);
+      if (changeNav?.navigate(step) === 'moved') return true;
+    }
+    return false;
+  };
+
+  const onNavChange = (event: Event): void => {
+    // 大窗口/分支比较浮层打开时由其接管或忽略，避免同时滚动底层预览
+    if (
+      disposed
+      || container.closest('[hidden]')
+      || document.getElementById('git-file-diff-window')
+      || document.getElementById('git-compare-branches')
+    ) return;
+    const delta = Number((event as CustomEvent<{ delta?: number }>).detail?.delta ?? 0);
+    if (delta === 0) return;
+    // 只有确实发生跳转才拦截浏览器默认行为（如 Firefox 的 F7 光标浏览）
+    if (navigateChange(delta)) event.preventDefault();
+  };
+  window.addEventListener(NAV_DIFF_CHANGE_EVENT, onNavChange);
 
   /** 打开大窗口（树状对比 + 完整差异区域） */
   const openWindow = (): void => {
@@ -276,6 +339,7 @@ export function createFileDiffPanel(
   const renderPreview = (diff: FileDiff | null) => {
     if (!previewContainer) return;
     previewContainer.innerHTML = '';
+    updateFileNav();
 
     if (!diff) {
       optionsControl.dispose();
@@ -285,6 +349,7 @@ export function createFileDiffPanel(
           <span>${t('file.selectDiff')}</span>
           <span class="gm-file-diff-empty-hint">${t('file.selectDiffHint')}</span>
         </div>`;
+      changeNav?.refresh(true);
       if (search?.isOpen()) attachSearchBar();
       return;
     }
@@ -307,16 +372,14 @@ export function createFileDiffPanel(
           <span class="gm-file-diff-deletions">-${diff.deletions}</span>
         </span>
         <span class="gm-file-diff-preview-actions">
+          ${changeNav?.element}
           <button type="button" class="gm-file-diff-iconbtn" data-action="copy-path"
             title="${t('workspace.copyPath')}" aria-label="${t('workspace.copyPath')}">${getIcon('copy')}</button>
           ${canEditSource(diff)
             ? html`<button type="button" class="gm-file-diff-iconbtn" data-action="edit-source"
                 title="${t('file.editSource')}" aria-label="${t('file.editSource')}">${getIcon('editSource')}</button>`
             : ''}
-          <button type="button" class="gm-file-diff-wrap" data-action="prev-file"
-            title="${t('file.prevFile')}" aria-label="${t('file.prevFile')}">↑</button>
-          <button type="button" class="gm-file-diff-wrap" data-action="next-file"
-            title="${t('file.nextFile')}" aria-label="${t('file.nextFile')}">↓</button>
+          ${fileNav.element}
           ${shownLines.length > 0
             ? html`<button type="button" class="gm-file-diff-iconbtn" data-action="search-diff"
                 title="${t('file.searchInDiff')}" aria-label="${t('file.searchInDiff')}">${getIcon('search')}</button>`
@@ -338,14 +401,6 @@ export function createFileDiffPanel(
     title.querySelector('[data-action="edit-source"]')?.addEventListener('click', (event) => {
       event.stopPropagation();
       void editDiffSource(diff.path, allowHostFiles);
-    });
-    title.querySelector('[data-action="prev-file"]')?.addEventListener('click', (event) => {
-      event.stopPropagation();
-      navigateFile(-1);
-    });
-    title.querySelector('[data-action="next-file"]')?.addEventListener('click', (event) => {
-      event.stopPropagation();
-      navigateFile(1);
     });
     title.querySelector('[data-action="search-diff"]')?.addEventListener('click', (event) => {
       event.stopPropagation();
@@ -374,6 +429,8 @@ export function createFileDiffPanel(
     }
 
     previewContainer.appendChild(diffContent);
+    // 重建预览时清除上一文件的当前项，避免沿用陈旧的选中变更块
+    changeNav?.refresh(true);
     if (search?.isOpen()) search.refresh(false);
     ensureFullDiff(diff);
   };
@@ -404,6 +461,7 @@ export function createFileDiffPanel(
     content.scrollTop = scrollTop;
     content.scrollLeft = scrollLeft;
     syncSplitScroll(content);
+    changeNav?.refresh();
     if (search?.isOpen()) search.refresh(false);
   };
 
@@ -471,6 +529,11 @@ export function createFileDiffPanel(
       return diff ? shownDiffOf(diff).lines ?? [] : [];
     },
     getContent: () => previewContainer?.querySelector<HTMLElement>('.gm-file-diff-content') ?? null,
+  });
+
+  changeNav = createDiffChangeNav({
+    getContent: () => previewContainer?.querySelector<HTMLElement>('.gm-file-diff-content') ?? null,
+    onStep: (delta) => { navigateChange(delta); },
   });
 
   /** 打开文件右键菜单（传入当前提交上下文与内联选中回调） */
@@ -886,6 +949,7 @@ export function createFileDiffPanel(
     disposed = true;
     window.removeEventListener('resize', onWindowResize);
     window.removeEventListener(NAV_DIFF_FILE_EVENT, onNavFile);
+    window.removeEventListener(NAV_DIFF_CHANGE_EVENT, onNavChange);
     resizeObserver?.disconnect();
     container.removeEventListener('keydown', onPreviewKeyDown);
     container.removeEventListener('pointerdown', onPreviewPointerDown);
@@ -894,6 +958,8 @@ export function createFileDiffPanel(
     optionsControl.dispose();
     symbolControl?.dispose();
     symbolControl = null;
+    changeNav?.dispose();
+    changeNav = null;
     search?.dispose();
     search = null;
     document.body.classList.remove('gm-resizing-v');

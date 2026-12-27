@@ -10,7 +10,14 @@
 
 import { html } from '../html';
 import { getIcon } from '../icons';
-import { getState, setState, subscribeFields, WORKSPACE_REFRESH_EVENT, NAV_DIFF_FILE_EVENT } from '../state';
+import {
+  getState,
+  setState,
+  subscribeFields,
+  WORKSPACE_REFRESH_EVENT,
+  NAV_DIFF_FILE_EVENT,
+  NAV_DIFF_CHANGE_EVENT,
+} from '../state';
 import type {
   FileDiff,
   WorkspaceDiffSection,
@@ -212,6 +219,10 @@ export function createWorkspaceView(
   let workspaceFileCount = 0;
   let statusSeq = 0;
   let diffSeq = 0;
+  /** 当前选中文件差异加载 Promise（跨文件更改跳转等待加载完成后再落点） */
+  let lastLoadPromise: Promise<void> = Promise.resolve();
+  /** 跨文件更改跳转序号：新的跳转或用户切换文件使旧遍历失效 */
+  let changeTravelSeq = 0;
   /** 状态请求进行中：轮询/聚焦不叠加 */
   let inFlight = false;
   let failureCount = 0;
@@ -634,6 +645,11 @@ export function createWorkspaceView(
       binary: entry?.binary === true || diff?.binary === true,
       status: entry?.status,
     });
+    // 文件级步进器按「未暂存在前、已暂存在后」的完整顺序计数（与 Alt+↑/↓ 一致）
+    const ordered = orderedFiles(status);
+    const fileIndex = selected
+      ? ordered.findIndex(file => file.path === selected.path && file.section === selected.section)
+      : -1;
     previewHandle.update({
       selection: status ? selected : null,
       pathLabel: entry ? (entry.oldPath ? `${entry.oldPath} → ${entry.path}` : entry.path) : null,
@@ -653,6 +669,8 @@ export function createWorkspaceView(
       emptyStats,
       onPrevFile: () => navigateFile(-1),
       onNextFile: () => navigateFile(1),
+      filePosition: ordered.length > 0 ? { current: fileIndex, total: ordered.length } : null,
+      onChangeStep: (delta) => { stepChange(delta); },
       onExpand: entry && selected ? () => { openWorkspaceDiffWindow(); } : undefined,
     });
   };
@@ -817,12 +835,12 @@ export function createWorkspaceView(
     const current = getState().workspace.selected;
     if (current?.path === path && current.section === section) {
       // 再次点击已选中的文件：重新加载差异（文件可能在外部被修改）
-      if (!getState().workspace.diffLoading) void loadDiff({ path, section });
+      if (!getState().workspace.diffLoading) lastLoadPromise = loadDiff({ path, section });
       return;
     }
     patchWorkspace({ selected: { path, section }, diff: null, diffError: false, diffLoading: false });
     sync();
-    void loadDiff({ path, section });
+    lastLoadPromise = loadDiff({ path, section });
   };
 
   /** 选中文件（带 Ctrl/Cmd/Shift 时进入多选批量操作） */
@@ -875,7 +893,7 @@ export function createWorkspaceView(
     if (!current || current.path !== path || current.section !== section) {
       patchWorkspace({ selected: { path, section }, diff: null, diffError: false, diffLoading: false });
       sync();
-      void loadDiff({ path, section });
+      lastLoadPromise = loadDiff({ path, section });
     } else {
       sync();
     }
@@ -1382,6 +1400,62 @@ export function createWorkspaceView(
     const row = rows.find(el => el.getAttribute('data-path') === target.path);
     row?.scrollIntoView?.({ block: 'nearest' });
   };
+  /**
+   * 按文件顺序循环查找下一个有更改块的文件，切过去并落到第一处（向后）/最后一处（向前）
+   * 工作区差异按需加载：等待目标文件加载完成后再落点；加载期间用户切换文件则放弃本次遍历
+   */
+  const travelChanges = async (
+    step: 1 | -1,
+    seq: number,
+    files: Array<{ path: string; section: WorkspaceSection }>,
+  ): Promise<void> => {
+    const total = files.length;
+    const current = getState().workspace.selected;
+    const startIndex = current
+      ? files.findIndex(file => file.path === current.path && file.section === current.section)
+      : -1;
+    for (let offset = 1; offset <= total; offset += 1) {
+      if (disposed || seq !== changeTravelSeq) return;
+      const index = step > 0
+        ? (startIndex < 0 ? offset - 1 : (startIndex + offset) % total)
+        : (startIndex < 0 ? total - offset : ((startIndex - offset) % total + total) % total);
+      const target = files[index];
+      if (!target) continue;
+      const selected = getState().workspace.selected;
+      const same = Boolean(selected && selected.path === target.path && selected.section === target.section);
+      if (same) {
+        // 绕回当前文件（或当前文件没有更改块）：只重置选中项再试，不重新请求差异
+        if (previewHandle.navigateChange(step, true) === 'moved') return;
+        continue;
+      }
+      activateSelection(target.path, target.section);
+      const load = lastLoadPromise;
+      await load;
+      if (disposed || seq !== changeTravelSeq) return;
+      const now = getState().workspace.selected;
+      if (!now || now.path !== target.path || now.section !== target.section) return;
+      if (previewHandle.navigateChange(step, true) === 'moved') return;
+    }
+  };
+  /**
+   * 文件内上一处/下一处更改
+   * 到达当前文件首/尾（或当前文件没有可跳转的更改块）时，切到相邻有更改文件并落到其首/末处；
+   * 跨完全部文件后回到当前文件首/末处（单文件时表现为文件内循环）。
+   */
+  const stepChange = (delta: number): boolean => {
+    if (disposed || delta === 0) return false;
+    const step: 1 | -1 = delta > 0 ? 1 : -1;
+    changeTravelSeq += 1;
+    const seq = changeTravelSeq;
+    const result = previewHandle.navigateChange(step);
+    if (result === 'moved') return true;
+    // 当前文件差异仍在加载：本次按键不切文件，避免把「尚未渲染」误判成没有更改
+    if (getState().workspace.diffLoading) return true;
+    const files = orderedFiles(currentStatus());
+    if (files.length === 0) return false;
+    void travelChanges(step, seq, files);
+    return true;
+  };
 
   /** 切换列表展示方式：未暂存与已暂存保持同步 */
   const setFileViewMode = (mode: WorkspaceFileListMode): void => {
@@ -1849,12 +1923,25 @@ export function createWorkspaceView(
     const delta = Number((event as CustomEvent<{ delta?: number }>).detail?.delta ?? 0);
     if (delta !== 0) navigateFile(delta > 0 ? 1 : -1);
   };
+  const onNavChange = (event: Event): void => {
+    // 仅当前可见的工作区预览响应；大窗口/分支比较浮层打开时由其接管或忽略，避免两边同时滚动
+    if (
+      !active
+      || disposed
+      || document.getElementById('git-file-diff-window')
+      || document.getElementById('git-compare-branches')
+    ) return;
+    const delta = Number((event as CustomEvent<{ delta?: number }>).detail?.delta ?? 0);
+    if (delta === 0) return;
+    if (stepChange(delta)) event.preventDefault();
+  };
 
   window.addEventListener('focus', onFocus);
   window.addEventListener('blur', onBlur);
   document.addEventListener('visibilitychange', onVisibilityChange);
   window.addEventListener(WORKSPACE_REFRESH_EVENT, onRefreshRequest);
   window.addEventListener(NAV_DIFF_FILE_EVENT, onNavFile);
+  window.addEventListener(NAV_DIFF_CHANGE_EVENT, onNavChange);
 
   const setActive = (value: boolean): void => {
     if (active === value) return;
@@ -1903,6 +1990,7 @@ export function createWorkspaceView(
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener(WORKSPACE_REFRESH_EVENT, onRefreshRequest);
       window.removeEventListener(NAV_DIFF_FILE_EVENT, onNavFile);
+      window.removeEventListener(NAV_DIFF_CHANGE_EVENT, onNavChange);
       unsubscribeWhitespace();
       if (focusTimer !== null) window.clearTimeout(focusTimer);
       if (draftSaveTimer !== null) window.clearTimeout(draftSaveTimer);

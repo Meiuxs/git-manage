@@ -21,6 +21,8 @@ import { getStatusClass, type FileStatusLabel } from './file-status';
 import { canEditSource } from './file-diff-actions';
 import { createDiffSearchController } from './diff-search';
 import { createDiffSymbolControl } from './symbol-outline';
+import { createDiffChangeNav, type DiffChangeStepResult } from './diff-changes';
+import { createDiffFileNav } from './diff-file-nav';
 
 /** 未选中时的统计合计（可选）：已知增删行数合计；存在未知统计的未跟踪文件时 unknown=true */
 export interface WorkspaceDiffEmptyStats {
@@ -56,6 +58,10 @@ export interface WorkspaceDiffPreviewUpdate {
   /** 上一个/下一个文件（文件间快捷跳转） */
   onPrevFile?: () => void;
   onNextFile?: () => void;
+  /** 文件级步进器位置（← 当前/总数 files →），由父级按完整文件顺序计算 */
+  filePosition?: { current: number; total: number } | null;
+  /** 点击 ↑/↓ 更改按钮时的完整步进处理（跨文件跳转由父级接管）；不传时仅在当前文件内跳转 */
+  onChangeStep?: (delta: number) => void;
   /** 放大当前差异到独立大窗口 */
   onExpand?: () => void;
 }
@@ -63,6 +69,13 @@ export interface WorkspaceDiffPreviewUpdate {
 /** 预览句柄 */
 export interface WorkspaceDiffPreviewHandle {
   update: (next: WorkspaceDiffPreviewUpdate) => void;
+  /**
+   * 在当前文件的差异中跳到上一处/下一处更改（不跨文件）
+   * @param delta 正数向后 / 负数向前
+   * @param reset 是否先清除当前选中变更块（跨文件落点/回绕时传 true）
+   * @returns 移动结果；到达文件内首/尾返回 after-end / before-start，由调用方决定跨文件
+   */
+  navigateChange: (delta: number, reset?: boolean) => DiffChangeStepResult;
   dispose: () => void;
 }
 
@@ -112,6 +125,9 @@ function samePreviewState(a: WorkspaceDiffPreviewUpdate, b: WorkspaceDiffPreview
     && Boolean(a.onEditSource) === Boolean(b.onEditSource)
     && Boolean(a.onPrevFile) === Boolean(b.onPrevFile)
     && Boolean(a.onNextFile) === Boolean(b.onNextFile)
+    && (a.filePosition?.current ?? -1) === (b.filePosition?.current ?? -1)
+    && (a.filePosition?.total ?? 0) === (b.filePosition?.total ?? 0)
+    && Boolean(a.onChangeStep) === Boolean(b.onChangeStep)
     && Boolean(a.onExpand) === Boolean(b.onExpand)
     && sameStats(a.emptyStats, b.emptyStats);
 }
@@ -148,9 +164,22 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
   let contentEl: HTMLElement | null = null;
   /** 是否已经渲染过（首次 update 必须渲染，即使入参与默认空态相同） */
   let hasRendered = false;
+  /** 文件内更改块导航（与文件级上一个/下一个分开） */
+  const changeNav = createDiffChangeNav({
+    getContent: () => contentEl,
+    onStep: (delta) => {
+      if (state.onChangeStep) state.onChangeStep(delta);
+      else changeNav.navigate(delta);
+    },
+  });
+  /** 文件级步进器（← 1/2 files →） */
+  const fileNav = createDiffFileNav({
+    onPrev: () => state.onPrevFile?.(),
+    onNext: () => state.onNextFile?.(),
+  });
 
   /** 渲染差异内容区（标题栏之下的部分） */
-  const renderDiffBody = (): void => {
+  const renderDiffBodyContent = (): void => {
     if (disposed || !contentEl) return;
     const { diff, loading, error } = state;
     contentEl.classList.remove('gm-split-diff', 'gm-split-diff-single');
@@ -199,6 +228,12 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
     if (search.isOpen()) search.refresh(false);
   };
 
+  /** 重绘差异内容区，并同步文件内更改导航的锚点、计数与高亮 */
+  const renderDiffBody = (resetChangeSelection = false): void => {
+    renderDiffBodyContent();
+    changeNav.refresh(resetChangeSelection);
+  };
+
   /** 差异内查找控制器（状态在实例内保持，布局/选项重绘后仍可继续导航） */
   const search = createDiffSearchController({
     getLines: () => state.diff?.lines ?? [],
@@ -235,6 +270,7 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
         contentEl.scrollTop = scrollTop;
         contentEl.scrollLeft = scrollLeft;
         syncSplitScroll(contentEl);
+        changeNav.refresh();
       }
     },
     onWrapLinesChange: (next) => {
@@ -270,7 +306,7 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
   };
 
   /** 整块重绘：标题 + 工具条 + 内容 */
-  const render = (): void => {
+  const render = (resetChangeSelection = false): void => {
     if (disposed) return;
     container.innerHTML = '';
     contentEl = null;
@@ -281,6 +317,7 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
     if (!selection) {
       optionsControl.dispose();
       root.appendChild(renderEmptyState());
+      changeNav.refresh(true);
       return;
     }
 
@@ -322,8 +359,9 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
     }
 
     // 标题第二行只保留一组操作区（左侧放所在侧标签）：
-    // 复制路径 / 编辑源文件与上下切换、显示选项同组靠右，避免多组各自定位到同一网格单元造成重叠
+    // 更改跳转 / 复制 / 编辑 / 文件步进器 / 内容工具同组靠右，避免多组各自定位到同一网格单元造成重叠
     const actions = html`<span class="gm-file-diff-preview-actions"></span>`;
+    actions.appendChild(changeNav.element);
     if (state.onCopyPath) {
       const copyButton = html`
         <button type="button" class="gm-file-diff-iconbtn" data-action="copy-path"
@@ -341,25 +379,13 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
       actions.appendChild(editButton);
     }
     if (state.onPrevFile || state.onNextFile) {
-      const prevBtn = html`
-        <button type="button" class="gm-file-diff-wrap" data-action="prev-file"
-          ${state.onPrevFile ? '' : 'disabled'}
-          title="${t('file.prevFile')}" aria-label="${t('file.prevFile')}">↑</button>
-      `;
-      const nextBtn = html`
-        <button type="button" class="gm-file-diff-wrap" data-action="next-file"
-          ${state.onNextFile ? '' : 'disabled'}
-          title="${t('file.nextFile')}" aria-label="${t('file.nextFile')}">↓</button>
-      `;
-      prevBtn.addEventListener('click', () => {
-        if (state.onPrevFile) state.onPrevFile();
-      });
-      nextBtn.addEventListener('click', () => {
-        if (state.onNextFile) state.onNextFile();
-      });
-      actions.appendChild(prevBtn);
-      actions.appendChild(nextBtn);
+      actions.appendChild(fileNav.element);
     }
+    const hasFileNav = Boolean(state.onPrevFile || state.onNextFile);
+    fileNav.update(
+      hasFileNav ? state.filePosition?.current ?? -1 : -1,
+      hasFileNav ? state.filePosition?.total ?? 0 : 0,
+    );
     if (hasLineContent) {
       const searchButton = html`
         <button type="button" class="gm-file-diff-iconbtn" data-action="search-diff"
@@ -389,7 +415,7 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
         data-role="diff-content" tabindex="-1"></div>
     `;
     root.appendChild(contentEl);
-    renderDiffBody();
+    renderDiffBody(resetChangeSelection);
   };
 
   /**
@@ -410,6 +436,7 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
       contentEl.scrollTop = scrollTop;
       contentEl.scrollLeft = scrollLeft;
       syncSplitScroll(contentEl);
+      changeNav.refresh();
     }
   };
 
@@ -452,19 +479,25 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
       // 轮询会周期性地用相同入参调用 update；等价时跳过重绘，避免滚动条/展开的折叠区/焦点被重置
       if (hasRendered && samePreviewState(state, next)) return;
       const previousSelection = state.selection;
+      const selectionChanged = !hasRendered || !sameSelection(previousSelection, next.selection);
       const scrollTop = contentEl?.scrollTop ?? 0;
       const scrollLeft = contentEl?.scrollLeft ?? 0;
       state = { ...next };
       hasRendered = true;
-      render();
+      render(selectionChanged);
       // 同一文件内容刷新（如轮询静默更新）时保留阅读位置；切换文件则回到顶部
       if (contentEl && sameSelection(previousSelection, state.selection)) {
         contentEl.scrollTop = scrollTop;
         contentEl.scrollLeft = scrollLeft;
         syncSplitScroll(contentEl);
+        changeNav.refresh();
       }
       // 首次拿到真实内容时，容器可能刚变成可见：按当前宽度校正一次默认布局
       if (container.clientWidth > 0) onContainerResize();
+    },
+    navigateChange: (delta: number, reset = false): DiffChangeStepResult => {
+      if (reset) changeNav.refresh(true);
+      return changeNav.navigate(delta);
     },
     dispose: (): void => {
       if (disposed) return;
@@ -476,6 +509,7 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
       container.removeEventListener('pointerdown', onPreviewPointerDown);
       optionsControl.dispose();
       symbolControl.dispose();
+      changeNav.dispose();
       search.dispose();
       contentEl = null;
       container.innerHTML = '';

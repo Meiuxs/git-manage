@@ -2394,6 +2394,7 @@ export function showShortcutsDialog(): void {
     ['Ctrl/Cmd + Enter', t('shortcuts.commit')],
     ['Space / Enter / Delete', t('shortcuts.workspace')],
     ['Alt + ↑ / ↓', `${t('file.prevFile')} / ${t('file.nextFile')}`],
+    ['F7 / Shift+F7', `${t('file.nextChange')} / ${t('file.prevChange')}`],
     ['⤢ / 2×', t('shortcuts.expandDiff')],
     ['2×', t('shortcuts.maximizeWindow')],
     ['?', t('shortcuts.help')],

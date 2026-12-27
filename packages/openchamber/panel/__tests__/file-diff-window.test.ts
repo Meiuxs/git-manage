@@ -5,7 +5,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { showFileDiffWindow } from '../components/file-diff-window';
 import { showTextDialog } from '../components/file-dialogs';
-import { createInitialState, getState, setState, NAV_DIFF_FILE_EVENT } from '../state';
+import {
+  createInitialState,
+  getState,
+  setState,
+  NAV_DIFF_FILE_EVENT,
+  NAV_DIFF_CHANGE_EVENT,
+} from '../state';
 import type { FileDiff } from '../state';
 import type { ServiceClient } from '../service';
 import { setLocale, t } from '../i18n';
@@ -128,23 +134,31 @@ describe('file-diff-window', () => {
     expect(diffOptionChecked(overlay, 'wrap')).toBe(true);
   });
 
-  it('预览标题提供上/下文件按钮，并在可见文件间循环切换', () => {
+  it('预览标题提供 ← 1/3 files → 文件步进器，并在可见文件间循环切换', () => {
     openWindow();
     const overlay = document.getElementById('git-file-diff-window')!;
     const path = () => overlay.querySelector('[data-role="preview-path"]')?.textContent;
+    const fileCount = () => overlay.querySelector('.gm-diff-file-nav [data-role="file-count"]')?.textContent ?? '';
 
     expect(overlay.querySelector('[data-action="prev-file"]')).toBeTruthy();
     expect(overlay.querySelector('[data-action="next-file"]')).toBeTruthy();
+    expect(overlay.querySelector('[data-action="prev-file"]')?.textContent).toBe('←');
+    expect(overlay.querySelector('[data-action="next-file"]')?.textContent).toBe('→');
     expect(path()).toBe('src/app.ts');
+    expect(fileCount()).toContain('1/3');
 
     (overlay.querySelector('[data-action="next-file"]') as HTMLElement).click();
     expect(path()).toBe('src/lib/util.ts');
+    expect(fileCount()).toContain('2/3');
     (overlay.querySelector('[data-action="next-file"]') as HTMLElement).click();
     expect(path()).toBe('README.md');
+    expect(fileCount()).toContain('3/3');
     (overlay.querySelector('[data-action="next-file"]') as HTMLElement).click();
     expect(path()).toBe('src/app.ts');
+    expect(fileCount()).toContain('1/3');
     (overlay.querySelector('[data-action="prev-file"]') as HTMLElement).click();
     expect(path()).toBe('README.md');
+    expect(fileCount()).toContain('3/3');
   });
 
   it('Alt+↑/↓ 事件在大窗口内跳转文件', () => {
@@ -156,6 +170,189 @@ describe('file-diff-window', () => {
     expect(path()).toBe('src/lib/util.ts');
     window.dispatchEvent(new CustomEvent(NAV_DIFF_FILE_EVENT, { detail: { delta: -1 } }));
     expect(path()).toBe('src/app.ts');
+  });
+
+  it('↑/↓ 跳文件内多处更改，←/→ 切换文件，F7/Shift+F7 与布局切换保持当前项', () => {
+    const multiHunk: FileDiff = {
+      path: 'src/multi.ts',
+      additions: 3,
+      deletions: 1,
+      lines: [
+        { type: 'add', content: 'first-add', newLine: 1 },
+        { type: 'context', content: 'ctx-1', oldLine: 1, newLine: 2 },
+        { type: 'delete', content: 'old-line', oldLine: 2 },
+        { type: 'add', content: 'second-add', newLine: 3 },
+        { type: 'context', content: 'ctx-2', oldLine: 3, newLine: 4 },
+        { type: 'add', content: 'third-add', newLine: 5 },
+      ],
+    };
+    openWindow({
+      diffs: [multiHunk, { path: 'src/empty.ts', additions: 0, deletions: 0, lines: [] }],
+      selectedPath: 'src/multi.ts',
+    });
+    const overlay = document.getElementById('git-file-diff-window')!;
+    const nav = overlay.querySelector('.gm-diff-change-nav') as HTMLElement;
+    const fileNav = overlay.querySelector('.gm-diff-file-nav') as HTMLElement;
+    expect(nav).not.toBeNull();
+    expect(nav.hidden).toBe(false);
+    expect(fileNav).not.toBeNull();
+    expect(nav.querySelector('[data-role="change-count"]')).toBeNull();
+    expect(nav.querySelector('[data-action="prev-change"]')?.textContent).toBe('↑');
+    expect(nav.querySelector('[data-action="next-change"]')?.textContent).toBe('↓');
+    const path = () => overlay.querySelector('[data-role="preview-path"]')?.textContent;
+    const fileCount = () => fileNav.querySelector('[data-role="file-count"]')?.textContent ?? '';
+    expect(fileCount()).toContain('1/2');
+    const content = overlay.querySelector('[data-role="content"]') as HTMLElement;
+    const scrollSpies = Array.from(content.querySelectorAll<HTMLElement>('[data-diff-change-start]')).map((anchor) => {
+      const cell = anchor.firstElementChild as HTMLElement;
+      const spy = vi.fn();
+      cell.scrollIntoView = spy;
+      return spy;
+    });
+
+    (nav.querySelector('[data-action="next-change"]') as HTMLButtonElement).click();
+    expect(scrollSpies[0]).toHaveBeenCalledWith({ block: 'center', inline: 'nearest' });
+    expect(content.querySelectorAll('.gm-split-row[data-diff-change="0"].gm-diff-change-current')).toHaveLength(1);
+    expect(path()).toBe('src/multi.ts');
+    expect(fileCount()).toContain('1/2');
+
+    const nextEvent = new CustomEvent(NAV_DIFF_CHANGE_EVENT, { detail: { delta: 1 }, cancelable: true });
+    window.dispatchEvent(nextEvent);
+    expect(nextEvent.defaultPrevented).toBe(true);
+    expect(scrollSpies[1]).toHaveBeenCalledTimes(1);
+    expect(content.querySelectorAll('.gm-split-row[data-diff-change="1"].gm-diff-change-current')).toHaveLength(1);
+    expect(path()).toBe('src/multi.ts');
+    expect(fileCount()).toContain('1/2');
+
+    window.dispatchEvent(new CustomEvent(NAV_DIFF_CHANGE_EVENT, { detail: { delta: -1 }, cancelable: true }));
+    expect(content.querySelectorAll('.gm-split-row[data-diff-change="0"].gm-diff-change-current')).toHaveLength(1);
+
+    // 切换并排/统一布局只重绘内容，步进器与当前项保持
+    selectDiffOption(overlay, 'layout-unified');
+    expect(overlay.querySelector('.gm-diff-change-nav')).toBe(nav);
+    expect(nav.hidden).toBe(false);
+    expect(content.querySelectorAll('.gm-diff-line[data-diff-change="0"].gm-diff-change-current')).toHaveLength(1);
+
+    // 文件级 →：切到无逐行内容的文件，更改按钮隐藏、文件计数更新
+    (fileNav.querySelector('[data-action="next-file"]') as HTMLButtonElement).click();
+    expect(path()).toBe('src/empty.ts');
+    expect(fileCount()).toContain('2/2');
+    expect(nav.hidden).toBe(true);
+
+    // 文件级 ←：切回多段修改文件，不沿用旧文件的选中变更块
+    (fileNav.querySelector('[data-action="prev-file"]') as HTMLButtonElement).click();
+    expect(path()).toBe('src/multi.ts');
+    expect(fileCount()).toContain('1/2');
+    expect(nav.hidden).toBe(false);
+    expect(overlay.querySelectorAll('.gm-diff-change-current')).toHaveLength(0);
+  });
+
+  it('到最后一处后 ↓ 切到下一个有更改的文件第一处，↑ 回到上一个有更改文件最后一处（跳过无更改文件）', async () => {
+    const twoBlocks = (path: string): FileDiff => ({
+      path,
+      additions: 2,
+      deletions: 0,
+      lines: [
+        { type: 'add', content: `${path}-first`, newLine: 1 },
+        { type: 'context', content: 'ctx', oldLine: 1, newLine: 2 },
+        { type: 'add', content: `${path}-second`, newLine: 3 },
+      ],
+    });
+    openWindow({
+      diffs: [
+        twoBlocks('src/a.ts'),
+        { path: 'src/empty.ts', additions: 0, deletions: 0, lines: [] },
+        twoBlocks('src/c.ts'),
+      ],
+      selectedPath: 'src/a.ts',
+    });
+    const overlay = document.getElementById('git-file-diff-window')!;
+    const path = () => overlay.querySelector('[data-role="preview-path"]')?.textContent ?? '';
+    const current = () => overlay.querySelector('.gm-diff-change-current')?.getAttribute('data-diff-change') ?? null;
+    const fileCount = () => overlay.querySelector('.gm-diff-file-nav [data-role="file-count"]')?.textContent ?? '';
+    const next = () => (overlay.querySelector('[data-action="next-change"]') as HTMLButtonElement).click();
+    const prev = () => (overlay.querySelector('[data-action="prev-change"]') as HTMLButtonElement).click();
+    expect(path()).toBe('src/a.ts');
+    expect(fileCount()).toContain('1/3');
+    next();
+    expect(current()).toBe('0');
+    next();
+    expect(current()).toBe('1');
+
+    next();
+    await vi.waitFor(() => {
+      expect(path()).toBe('src/c.ts');
+      expect(current()).toBe('0');
+    });
+    expect(fileCount()).toContain('3/3');
+
+    prev();
+    await vi.waitFor(() => {
+      expect(path()).toBe('src/a.ts');
+      expect(current()).toBe('1');
+    });
+    expect(fileCount()).toContain('1/3');
+
+    // F7 / Shift+F7 事件同样跨文件
+    const nextEvent = new CustomEvent(NAV_DIFF_CHANGE_EVENT, { detail: { delta: 1 }, cancelable: true });
+    window.dispatchEvent(nextEvent);
+    expect(nextEvent.defaultPrevented).toBe(true);
+    await vi.waitFor(() => {
+      expect(path()).toBe('src/c.ts');
+      expect(current()).toBe('0');
+    });
+  });
+
+  it('按需加载大窗口跨文件更改跳转等待目标文件加载完成后再落到第一处', async () => {
+    const aDiff: FileDiff = {
+      path: 'src/a.ts',
+      additions: 1,
+      deletions: 0,
+      lines: [{ type: 'add', content: 'a1', newLine: 1 }],
+    };
+    const bDiff: FileDiff = {
+      path: 'src/b.ts',
+      additions: 2,
+      deletions: 0,
+      lines: [
+        { type: 'add', content: 'b1', newLine: 1 },
+        { type: 'context', content: 'ctx', oldLine: 1, newLine: 2 },
+        { type: 'add', content: 'b2', newLine: 3 },
+      ],
+    };
+    let resolveB: ((diff: FileDiff) => void) | null = null;
+    const loadDiff = vi.fn((meta: FileDiff) => {
+      if (meta.path === 'src/a.ts') return Promise.resolve(aDiff);
+      return new Promise<FileDiff>((resolve) => { resolveB = resolve; });
+    });
+    openWindow({
+      diffs: [
+        { path: 'src/a.ts', additions: 1, deletions: 0, lines: [] },
+        { path: 'src/b.ts', additions: 2, deletions: 0, lines: [] },
+      ],
+      selectedPath: 'src/a.ts',
+      loadDiff,
+    });
+    const overlay = document.getElementById('git-file-diff-window')!;
+    await vi.waitFor(() => {
+      expect(overlay.querySelector('[data-role="content"] [data-diff-change-start]')).toBeTruthy();
+    });
+    // 第一处（唯一一处）先选中，再次向下才越界进入下一个文件
+    (overlay.querySelector('[data-action="next-change"]') as HTMLButtonElement).click();
+    expect(overlay.querySelector('.gm-diff-change-current')?.getAttribute('data-diff-change')).toBe('0');
+    (overlay.querySelector('[data-action="next-change"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(overlay.querySelector('[data-role="preview-path"]')?.textContent).toBe('src/b.ts');
+    });
+    // b.ts 仍在加载：更改按钮隐藏，加载完成后再落到第一处
+    expect(overlay.querySelector('.gm-diff-change-nav')?.hasAttribute('hidden')).toBe(true);
+    expect(overlay.querySelector('.gm-diff-change-current')).toBeNull();
+    expect(resolveB).not.toBeNull();
+    resolveB!(bDiff);
+    await vi.waitFor(() => {
+      expect(overlay.querySelector('.gm-diff-change-current')?.getAttribute('data-diff-change')).toBe('0');
+    });
+    expect(overlay.querySelector('.gm-diff-file-nav [data-role="file-count"]')?.textContent).toContain('2/2');
   });
 
   it('显示选项菜单保持打开，可连续切换多个选项并实时刷新勾选态', () => {

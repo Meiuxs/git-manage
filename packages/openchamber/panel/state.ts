@@ -9,6 +9,9 @@ export const WORKSPACE_REFRESH_EVENT = 'git-manager:refresh-workspace';
 /** 文件间快捷跳转事件：Alt+↑/↓ 请求当前差异视图切换到上/下一个文件 */
 export const NAV_DIFF_FILE_EVENT = 'git-manager:nav-diff-file';
 
+/** 文件内更改块跳转事件：F7 / Shift+F7 请求当前差异视图跳到下一处/上一处更改 */
+export const NAV_DIFF_CHANGE_EVENT = 'git-manager:nav-diff-change';
+
 /** 请求 worktree 分组重新加载列表的事件名 */
 export const WORKTREES_REFRESH_EVENT = 'git-manager:refresh-worktrees';
 
