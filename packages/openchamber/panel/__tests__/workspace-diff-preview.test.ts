@@ -6,8 +6,10 @@ import {
   createWorkspaceDiffPreview,
   type WorkspaceDiffPreviewUpdate,
 } from '../components/workspace-diff-preview';
+import { createInitialState, getState, setState } from '../state';
 import type { FileDiff } from '../state';
 import { setLocale } from '../i18n';
+import { selectDiffOption, diffOptionChecked } from './diff-options-helpers';
 
 function setup(initial?: Partial<WorkspaceDiffPreviewUpdate>) {
   const container = document.createElement('div');
@@ -59,6 +61,7 @@ const sampleUpdate: WorkspaceDiffPreviewUpdate = {
 
 beforeEach(() => {
   setLocale('en');
+  setState(s => Object.assign(s, createInitialState()));
 });
 
 describe('createWorkspaceDiffPreview', () => {
@@ -102,7 +105,7 @@ describe('createWorkspaceDiffPreview', () => {
     expect(container.querySelector('.gm-diff-line')).toBeNull();
     expect(container.querySelector('.gm-split-diff')).toBeNull();
     // 无逐行内容时不显示布局/换行等无效控件
-    expect(container.querySelector('[data-action="wrap"]')).toBeNull();
+    expect(container.querySelector('[data-action="diff-options"]')).toBeNull();
     expect(container.querySelector('[data-layout]')).toBeNull();
   });
 
@@ -202,14 +205,14 @@ describe('createWorkspaceDiffPreview', () => {
     handle.update(sampleUpdate);
     const content = () => container.querySelector('[data-role="diff-content"]') as HTMLElement;
     expect(content().classList.contains('gm-split-diff')).toBe(false);
-    expect((container.querySelector('[data-layout="unified"]') as HTMLButtonElement).getAttribute('aria-pressed')).toBe('true');
+    expect(diffOptionChecked(container, 'layout-unified')).toBe(true);
 
     width = 720;
     window.dispatchEvent(new Event('resize'));
     expect(content().classList.contains('gm-split-diff')).toBe(true);
-    expect((container.querySelector('[data-layout="split"]') as HTMLButtonElement).getAttribute('aria-pressed')).toBe('true');
+    expect(diffOptionChecked(container, 'layout-split')).toBe(true);
     // 自动切换只重绘内容，保留同一个内容容器与标题
-    expect((container.querySelector('[data-layout="split"]') as HTMLButtonElement)).not.toBeNull();
+    expect(container.querySelector('[data-action="diff-options"]')).not.toBeNull();
     handle.dispose();
   });
 
@@ -219,7 +222,7 @@ describe('createWorkspaceDiffPreview', () => {
     Object.defineProperty(container, 'clientWidth', { configurable: true, get: () => width });
     const handle = createWorkspaceDiffPreview(container);
     handle.update(sampleUpdate);
-    (container.querySelector('[data-layout="split"]') as HTMLButtonElement).click();
+    selectDiffOption(container, 'layout-split');
     expect((container.querySelector('[data-role="diff-content"]') as HTMLElement).classList.contains('gm-split-diff')).toBe(true);
 
     width = 300;
@@ -251,7 +254,7 @@ describe('createWorkspaceDiffPreview', () => {
       width = 300;
       callbacks[callbacks.length - 1]!();
       expect(content().classList.contains('gm-split-diff')).toBe(false);
-      expect((container.querySelector('[data-layout="unified"]') as HTMLButtonElement).getAttribute('aria-pressed')).toBe('true');
+      expect(diffOptionChecked(container, 'layout-unified')).toBe(true);
       handle.dispose();
     } finally {
       vi.unstubAllGlobals();
@@ -267,19 +270,15 @@ describe('createWorkspaceDiffPreview', () => {
     expect(container.querySelector('.gm-file-diff-preview-path')?.textContent).toBe('old.ts → new.ts');
   });
 
-  it('并排/统一布局切换会重绘差异内容并保持标题与按钮', () => {
+  it('显示选项菜单的并排/统一切换会重绘差异内容并保持标题与按钮', () => {
     const { container } = setup(sampleUpdate);
     const content = () => container.querySelector('[data-role="diff-content"]') as HTMLElement;
-    const splitBtn = container.querySelector('[data-layout="split"]') as HTMLButtonElement;
-    const unifiedBtn = container.querySelector('[data-layout="unified"]') as HTMLButtonElement;
-    expect(splitBtn).not.toBeNull();
-    expect(unifiedBtn).not.toBeNull();
-    expect(splitBtn.getAttribute('aria-pressed')).toBe('true');
-    expect(unifiedBtn.getAttribute('aria-pressed')).toBe('false');
+    const optionsBtn = container.querySelector('[data-action="diff-options"]') as HTMLButtonElement;
+    expect(optionsBtn).not.toBeNull();
+    expect(diffOptionChecked(container, 'layout-split')).toBe(true);
 
-    unifiedBtn.click();
-    expect(unifiedBtn.getAttribute('aria-pressed')).toBe('true');
-    expect(splitBtn.getAttribute('aria-pressed')).toBe('false');
+    selectDiffOption(container, 'layout-unified');
+    expect(diffOptionChecked(container, 'layout-unified')).toBe(true);
     // 保持同一个内容容器，但换成统一视图的逐行行元素
     expect(container.querySelector('[data-role="diff-content"]')).toBe(content());
     expect(content().classList.contains('gm-split-diff')).toBe(false);
@@ -287,18 +286,17 @@ describe('createWorkspaceDiffPreview', () => {
     expect(content().querySelector('.gm-diff-line-add')?.textContent).toContain('const c = 3;');
     expect(content().textContent).not.toContain('No differences');
 
-    // 标题栏不重建：仍是同一批按钮
-    expect(container.querySelector('[data-layout="unified"]')).toBe(unifiedBtn);
+    // 标题栏不重建：仍是同一个选项按钮
+    expect(container.querySelector('[data-action="diff-options"]')).toBe(optionsBtn);
 
-    splitBtn.click();
-    expect(splitBtn.getAttribute('aria-pressed')).toBe('true');
+    selectDiffOption(container, 'layout-split');
     expect(content().classList.contains('gm-split-diff')).toBe(true);
     expect(content().querySelector('.gm-split-row')).not.toBeNull();
   });
 
   it('切换文件后保留用户选择的布局', () => {
     const { container, handle } = setup(sampleUpdate);
-    (container.querySelector('[data-layout="unified"]') as HTMLButtonElement).click();
+    selectDiffOption(container, 'layout-unified');
     expect((container.querySelector('[data-role="diff-content"]') as HTMLElement).classList.contains('gm-split-diff')).toBe(false);
 
     update(handle, {
@@ -311,29 +309,38 @@ describe('createWorkspaceDiffPreview', () => {
     const content = container.querySelector('[data-role="diff-content"]') as HTMLElement;
     expect(content.classList.contains('gm-split-diff')).toBe(false);
     expect(content.querySelector('.gm-diff-line')).not.toBeNull();
-    expect((container.querySelector('[data-layout="unified"]') as HTMLButtonElement).getAttribute('aria-pressed')).toBe('true');
+    expect(diffOptionChecked(container, 'layout-unified')).toBe(true);
   });
 
-  it('换行按钮切换 gm-wrap-lines 与按下态', () => {
+  it('显示选项菜单切换换行与全局状态同步', () => {
     const { container, handle } = setup(sampleUpdate);
-    const wrap = container.querySelector('[data-action="wrap"]') as HTMLButtonElement;
-    const content = container.querySelector('[data-role="diff-content"]') as HTMLElement;
-    expect(wrap).not.toBeNull();
-    expect(wrap.getAttribute('aria-pressed')).toBe('true');
-    expect(content.classList.contains('gm-wrap-lines')).toBe(true);
+    const content = () => container.querySelector('[data-role="diff-content"]') as HTMLElement;
+    expect(diffOptionChecked(container, 'wrap')).toBe(true);
+    expect(content().classList.contains('gm-wrap-lines')).toBe(true);
 
-    wrap.click();
-    expect(wrap.getAttribute('aria-pressed')).toBe('false');
-    expect(content.classList.contains('gm-wrap-lines')).toBe(false);
+    selectDiffOption(container, 'wrap');
+    expect(getState().diffWrapLines).toBe(false);
+    expect(content().classList.contains('gm-wrap-lines')).toBe(false);
+    expect(diffOptionChecked(container, 'wrap')).toBe(false);
 
-    wrap.click();
-    expect(wrap.getAttribute('aria-pressed')).toBe('true');
-    expect(content.classList.contains('gm-wrap-lines')).toBe(true);
+    selectDiffOption(container, 'wrap');
+    expect(getState().diffWrapLines).toBe(true);
+    expect(content().classList.contains('gm-wrap-lines')).toBe(true);
+    expect(diffOptionChecked(container, 'wrap')).toBe(true);
 
     // 换行状态在切换文件后保持
     update(handle, { ...sampleUpdate, diff: { ...sampleDiff, path: 'c.ts' }, pathLabel: 'c.ts' });
     expect((container.querySelector('[data-role="diff-content"]') as HTMLElement).classList.contains('gm-wrap-lines')).toBe(true);
-    expect((container.querySelector('[data-action="wrap"]') as HTMLButtonElement).getAttribute('aria-pressed')).toBe('true');
+    expect(diffOptionChecked(container, 'wrap')).toBe(true);
+  });
+
+  it('显示选项菜单包含忽略空白，切换后同步全局状态与勾选态', () => {
+    const { container } = setup(sampleUpdate);
+    expect(diffOptionChecked(container, 'ignore')).toBe(false);
+
+    selectDiffOption(container, 'ignore');
+    expect(getState().diffIgnoreWhitespace).toBe(true);
+    expect(diffOptionChecked(container, 'ignore')).toBe(true);
   });
 
   it('loading 时显示加载态，不渲染旧差异或无效工具；加载完成后恢复内容', () => {
@@ -343,13 +350,12 @@ describe('createWorkspaceDiffPreview', () => {
     expect(container.querySelector('[data-role="diff-content"]')?.textContent).not.toContain('const c = 3;');
     expect(container.querySelector('.gm-diff-line')).toBeNull();
     expect(container.querySelector('.gm-split-row')).toBeNull();
-    expect(container.querySelector('[data-layout]')).toBeNull();
-    expect(container.querySelector('[data-action="wrap"]')).toBeNull();
+    expect(container.querySelector('[data-action="diff-options"]')).toBeNull();
 
     update(handle, { ...sampleUpdate, loading: false });
     expect(container.querySelector('.gm-workspace-diff-loading')).toBeNull();
     expect(container.querySelector('[data-role="diff-content"]')?.textContent).toContain('const c = 3;');
-    expect(container.querySelector('[data-layout]')).not.toBeNull();
+    expect(container.querySelector('[data-action="diff-options"]')).not.toBeNull();
   });
 
   it('loading=false 且 diff 为 null 时显示无差异提示', () => {
@@ -376,7 +382,7 @@ describe('createWorkspaceDiffPreview', () => {
 
   it('入参等价的重复 update 不重建 DOM（轮询同步时保留布局/换行/节点）', () => {
     const { container, handle } = setup(sampleUpdate);
-    (container.querySelector('[data-layout="unified"]') as HTMLButtonElement).click();
+    selectDiffOption(container, 'layout-unified');
     const title = container.querySelector('.gm-file-diff-preview-title');
     const content = container.querySelector('[data-role="diff-content"]') as HTMLElement;
     expect(title).not.toBeNull();
@@ -404,8 +410,8 @@ describe('createWorkspaceDiffPreview', () => {
     expect(container.textContent).toContain('Failed to load diff');
     expect(container.textContent).not.toContain('No differences');
     // 错误态不显示无效的布局/换行工具
+    expect(container.querySelector('[data-action="diff-options"]')).toBeNull();
     expect(container.querySelector('[data-layout]')).toBeNull();
-    expect(container.querySelector('[data-action="wrap"]')).toBeNull();
 
     (container.querySelector('.gm-workspace-diff-retry') as HTMLButtonElement).click();
     expect(onRetry).toHaveBeenCalledTimes(1);
@@ -489,6 +495,29 @@ describe('createWorkspaceDiffPreview', () => {
     });
     expect(container.querySelector('[data-action="copy-path"]')).toBeTruthy();
     expect(container.querySelector('[data-action="edit-source"]')).toBeNull();
+  });
+
+  it('标题第二行只保留一组操作区：所在侧标签与文件级操作/上下切换不占据同一网格单元', () => {
+    const { container } = setup({
+      ...sampleUpdate,
+      onCopyPath: vi.fn(),
+      onEditSource: vi.fn(),
+      onPrevFile: vi.fn(),
+      onNextFile: vi.fn(),
+    });
+    const title = container.querySelector('.gm-file-diff-preview-title') as HTMLElement;
+    const actionGroups = title.querySelectorAll(':scope > .gm-file-diff-preview-actions');
+    expect(actionGroups.length).toBe(1);
+    expect(title.querySelector('.gm-file-diff-preview-file-actions')).toBeNull();
+
+    const actions = actionGroups[0] as HTMLElement;
+    for (const action of ['copy-path', 'edit-source', 'prev-file', 'next-file', 'diff-options']) {
+      expect(actions.querySelector(`[data-action="${action}"]`)).not.toBeNull();
+    }
+    const section = title.querySelector('.gm-workspace-diff-section') as HTMLElement;
+    expect(section).not.toBeNull();
+    expect(section.parentElement).toBe(title);
+    expect(actions.contains(section)).toBe(false);
   });
 
 });

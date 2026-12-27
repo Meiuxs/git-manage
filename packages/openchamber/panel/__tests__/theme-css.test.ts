@@ -75,6 +75,13 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
     expect(css).toMatch(/@media \(min-width: 1500px\)\s*\{\s*\.gm-pane-detail\s*\{\s*width:\s*clamp\(560px,\s*40vw,\s*860px\);/);
   });
 
+  it('分支搜索命中计数落在输入框内部，且为清除按钮与计数预留右侧空间', () => {
+    // 外层有 10px 水平 padding，计数 right 需大于该内边距并避开清除按钮（6+24px），否则会压出圆角边框
+    expect(css).toMatch(/\.gm-branch-search-count\s*\{[^}]*right:\s*44px/);
+    expect(css).toMatch(/\.gm-branch-search-count\s*\{[^}]*pointer-events:\s*none/);
+    expect(css).toMatch(/\.gm-branch-search-slot \.oc-sdk-input\s*\{[^}]*padding-right:\s*72px/);
+  });
+
   it('左栏树形层级字号统一：分组计数同一规格，文件夹标题与分支项同为正文刻度', () => {
     // 所有分组计数共用 .gm-branch-group-count：12px、常规字重、等宽数字
     expect(css).toMatch(/\.gm-branch-group-count\s*\{[^}]*font-size:\s*var\(--gm-text-2xs\)/);
@@ -104,6 +111,24 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
     expect(css).toMatch(/\.gm-file-diff-content:not\(\.gm-wrap-lines\)\.gm-split-diff\s*\{[^}]*--gm-split-code-width/);
     expect(css).toMatch(/\.gm-file-diff-content:not\(\.gm-wrap-lines\)\.gm-split-diff::after\s*\{[^}]*width:/);
     expect(css).toMatch(/\.gm-file-diff-content:not\(\.gm-wrap-lines\) \.gm-split-code-inner\s*\{[^}]*transform:\s*translateX/);
+  });
+
+  it('差异显示选项菜单复用统一下拉样式，工具栏按钮字号与其余菜单一致', () => {
+    // 工作区预览标题第二行只保留一组操作区：所在侧标签在左（第 1 列），
+    // 复制/编辑/上下切换/显示选项统一靠右（第 2 列起），不再有独立的左侧文件操作组与之重叠
+    expect(css).toMatch(/\.gm-workspace-diff-section\s*\{[^}]*grid-column:\s*1;[^}]*grid-row:\s*2;/);
+    expect(css).toMatch(/\.gm-file-diff-preview-actions\s*\{[^}]*grid-column:\s*2 \/ -1;[^}]*grid-row:\s*2;/);
+    expect(css).not.toContain('.gm-file-diff-preview-file-actions');
+    expect(css).toMatch(/\.gm-dropdown-menu\s*\{[^}]*font-family:\s*var\(--gm-font\)/);
+    expect(css).toMatch(/\.gm-dropdown-item\s*\{[^}]*font-size:\s*var\(--gm-text-sm\)/);
+    expect(css).toMatch(/\.gm-file-diff-wrap\s*\{[^}]*font-size:\s*var\(--gm-text-sm\)/);
+    expect(css).toMatch(/\.gm-file-diff-expand\s*\{[^}]*font-size:\s*var\(--gm-text-sm\)/);
+    // 下拉菜单需显示在差异大窗口与文本查看浮层之上
+    const zIndexOf = (selector: string): number => Number(
+      css.match(new RegExp(`\\.${selector}\\s*\\{[^}]*z-index:\\s*(\\d+)`))?.[1] ?? NaN,
+    );
+    expect(zIndexOf('gm-dropdown-menu')).toBeGreaterThan(zIndexOf('gm-filediff-overlay'));
+    expect(zIndexOf('gm-dropdown-menu')).toBeGreaterThan(zIndexOf('gm-textview-overlay'));
   });
 
   it('空态与待命态：未选提交时隐藏文件差异标题与列表，空态图标统一主色着色', () => {

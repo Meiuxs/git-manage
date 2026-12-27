@@ -5,6 +5,8 @@
 
 import { html } from '../html';
 import { t } from '../i18n';
+import { getIcon } from '../icons';
+import { showDropdownMenu, type DropdownMenuItem } from './dropdown-menu';
 import type { DiffLayout } from './diff-lines';
 
 /** 布局切换控制器 */
@@ -68,4 +70,91 @@ export function createDiffLayoutToggle(
   });
 
   return { element, update };
+}
+
+/** 差异显示选项当前值（布局 + 换行 + 忽略空白） */
+export interface DiffViewOptions {
+  layout: DiffLayout;
+  wrapLines: boolean;
+  ignoreWhitespace: boolean;
+}
+
+/** 差异显示选项菜单配置 */
+export interface DiffOptionsControlOptions {
+  /** 打开菜单时读取当前状态，用于生成勾选项 */
+  getState: () => DiffViewOptions;
+  /** 切换并排 / 统一布局 */
+  onLayoutChange: (layout: DiffLayout) => void;
+  /** 切换自动换行 */
+  onWrapLinesChange: (wrapLines: boolean) => void;
+  /** 切换忽略空白 */
+  onIgnoreWhitespaceChange: (ignoreWhitespace: boolean) => void;
+}
+
+/** 差异显示选项菜单句柄 */
+export interface DiffOptionsControlHandle {
+  /** 触发下拉菜单的图标按钮 */
+  element: HTMLButtonElement;
+  /** 关闭已打开的菜单（组件销毁时调用，避免残留浮层） */
+  dispose: () => void;
+}
+
+/**
+ * 创建差异显示选项图标按钮 + 下拉菜单
+ * 把并排/统一、自动换行、忽略空白收进一个图标菜单，避免文字按钮挤占窄栏空间；
+ * 内联预览、大窗口与工作区预览共用同一控件，保证三处交互与选项一致。
+ * @param options 状态读取与切换回调
+ * @returns 控件句柄
+ */
+export function createDiffOptionsControl(options: DiffOptionsControlOptions): DiffOptionsControlHandle {
+  const element = html`
+    <button type="button" class="gm-file-diff-iconbtn gm-diff-options-btn" data-action="diff-options"
+      aria-haspopup="menu" aria-expanded="false"
+      aria-label="${t('file.diffOptions')}" title="${t('file.diffOptions')}">${getIcon('more')}</button>
+  ` as HTMLButtonElement;
+
+  let closeMenu: (() => void) | null = null;
+
+  /** 按当前状态生成菜单条目（打开时与切换后刷新勾选态复用） */
+  const buildItems = (): DropdownMenuItem[] => {
+    const current = options.getState();
+    return [
+      { id: 'layout-group', kind: 'group', label: t('file.diffLayout') },
+      { id: 'layout-split', label: t('file.sideBySide'), checked: current.layout === 'split' },
+      { id: 'layout-unified', label: t('file.unified'), checked: current.layout === 'unified' },
+      { id: 'sep', kind: 'separator', label: '' },
+      { id: 'wrap', label: t('file.wrapLines'), checked: current.wrapLines },
+      { id: 'ignore', label: t('file.ignoreWhitespace'), checked: current.ignoreWhitespace },
+    ];
+  };
+
+  element.addEventListener('click', (event) => {
+    event.stopPropagation();
+    element.setAttribute('aria-expanded', 'true');
+    closeMenu = showDropdownMenu(element, buildItems(), (id) => {
+      const current = options.getState();
+      if (id === 'layout-split' || id === 'layout-unified') {
+        options.onLayoutChange(id === 'layout-split' ? 'split' : 'unified');
+      } else if (id === 'wrap') {
+        options.onWrapLinesChange(!current.wrapLines);
+      } else if (id === 'ignore') {
+        options.onIgnoreWhitespaceChange(!current.ignoreWhitespace);
+      }
+    }, {
+      // 显示选项可连续切换（如同时开关换行与忽略空白），选中后保持菜单打开并刷新 ✓
+      keepOpen: true,
+      getItems: buildItems,
+      onClose: () => {
+        element.setAttribute('aria-expanded', 'false');
+      },
+    });
+  });
+
+  return {
+    element,
+    dispose: () => {
+      closeMenu?.();
+      closeMenu = null;
+    },
+  };
 }

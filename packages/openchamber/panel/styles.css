@@ -479,6 +479,11 @@ select:focus-visible,
   transition: box-shadow var(--gm-dur-fast) ease-out, background-color var(--gm-dur-fast) ease-out;
 }
 
+/* 分支搜索框右侧同时放置清除按钮与命中计数，为二者预留宽度避免文字重叠 */
+.gm-branch-search-slot .oc-sdk-input {
+  padding-right: 72px;
+}
+
 .gm-branch-search-slot .oc-sdk-input:hover:not(:focus),
 .gm-commit-search-slot .oc-sdk-input:hover:not(:focus) {
   background-image: none;
@@ -1672,7 +1677,7 @@ body.gm-resizing-v {
   font-size: inherit;
 }
 
-/* 预览头部操作组：布局 / 换行 / 放大，固定落在第二行右侧 */
+/* 预览头部操作组：复制/编辑 / 上一下一 / 显示选项菜单 / 放大，固定落在第二行右侧 */
 .gm-file-diff-preview-actions {
   grid-column: 2 / -1;
   grid-row: 2;
@@ -1694,14 +1699,6 @@ body.gm-resizing-v {
   height: 24px;
 }
 
-/* 大窗口工具栏里的分隔线 */
-.gm-filediff-toolbar-divider {
-  flex-shrink: 0;
-  width: 1px;
-  height: 16px;
-  background: var(--gm-hairline);
-}
-
 .gm-file-diff-wrap {
   flex-shrink: 0;
   height: 24px;
@@ -1711,7 +1708,7 @@ body.gm-resizing-v {
   background: transparent;
   color: var(--gm-muted);
   font-family: var(--gm-font);
-  font-size: var(--gm-text-xs);
+  font-size: var(--gm-text-sm);
   cursor: pointer;
   transition: background-color 120ms ease-out, color 120ms ease-out;
 }
@@ -2560,7 +2557,8 @@ body.gm-resizing-v {
   border: none;
   border-radius: var(--gm-popup-radius);
   padding: 5px;
-  z-index: 1000;
+  /* 需高于差异大窗口(1002)、文本查看(1003)与右键菜单(1010)，避免在放大窗口内被压到底层 */
+  z-index: 1040;
   min-width: 160px;
   /* 长列表（如分支很多）防溢出：限制高度并在菜单内部滚动 */
   max-height: 60vh;
@@ -6903,12 +6901,14 @@ body.gm-resizing-h {
 
 .gm-branch-search-count {
   position: absolute;
-  right: 8px;
+  /* 外层左右 padding 10px + 输入框内清除按钮占位 30px + 间隔 4px，确保落在输入框内部且不压住清除按钮 */
+  right: 44px;
   top: 50%;
   transform: translateY(-50%);
   color: var(--gm-subtle);
   font-size: var(--gm-text-2xs);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   pointer-events: none;
 }
 
@@ -7316,13 +7316,6 @@ body.gm-resizing-h {
 .gm-workspace-clean-action--primary:hover:not(:disabled) {
   background: var(--gm-primary);
   opacity: 0.9;
-}
-
-/* 差异预览头部文件级操作（复制路径/编辑源文件） */
-.gm-file-diff-preview-file-actions {
-  grid-column: 1;
-  grid-row: 2;
-  justify-self: start;
 }
 
 .gm-file-diff-iconbtn {

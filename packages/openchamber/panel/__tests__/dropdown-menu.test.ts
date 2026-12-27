@@ -320,6 +320,33 @@ describe('dropdown-menu', () => {
       expect(unchecked!.textContent).toBe('');
     });
 
+    it('keepOpen 时选中后菜单保持打开，并用 getItems 原地刷新勾选态', () => {
+      const anchor = createAnchor('anchor-keep-open');
+      let wrapChecked = true;
+      const items = () => [
+        { id: 'wrap', label: '自动换行', checked: wrapChecked },
+        { id: 'ignore', label: '忽略空白', checked: false },
+      ];
+      const onSelect = vi.fn((id: string) => {
+        if (id === 'wrap') wrapChecked = !wrapChecked;
+      });
+      showDropdownMenu(anchor, items(), onSelect, { keepOpen: true, getItems: items });
+      // 让“点击外部关闭”监听挂上，验证行重绘不会误触发关闭
+      vi.runAllTimers();
+
+      getRow(getMenu(), 'wrap').click();
+      expect(onSelect).toHaveBeenCalledWith('wrap');
+      expect(document.getElementById(MENU_ID)).toBeTruthy();
+      expect(getRow(getMenu(), 'wrap').querySelector('.git-dropdown-check')?.textContent).toBe('');
+
+      getRow(getMenu(), 'ignore').click();
+      expect(onSelect).toHaveBeenLastCalledWith('ignore');
+      expect(document.getElementById(MENU_ID)).toBeTruthy();
+
+      getRow(getMenu(), 'wrap').click();
+      expect(getRow(getMenu(), 'wrap').querySelector('.git-dropdown-check')?.textContent).toBe('✓');
+    });
+
     it('缺少 data-id 的可选项被点击时应回调空字符串 id（防御性回退）', () => {
       const anchor = createAnchor('anchor-missing-id');
       const onSelect = vi.fn();

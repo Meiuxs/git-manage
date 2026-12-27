@@ -46,6 +46,8 @@ interface DropdownMenuInstance {
   onKeydown: (ev: KeyboardEvent) => void;
   /** 键盘导航清理函数（关闭时释放 document 监听） */
   disposeKeyboard: (() => void) | null;
+  /** 任意原因关闭后的回调（用于同步 aria-expanded 等触发按钮状态） */
+  onClose: (() => void) | null;
 }
 
 /** 菜单弹出位置选项 */
@@ -55,6 +57,15 @@ export interface DropdownMenuOptions {
    * 不传则贴在锚点元素下方/上方（按钮下拉语义）
    */
   point?: { x: number; y: number };
+  /** 菜单关闭后的回调（任意关闭原因触发一次，可用于重置 aria-expanded） */
+  onClose?: () => void;
+  /**
+   * 选中条目后保持菜单打开（多选 / 连续切换场景）
+   * 需要刷新勾选态时同时提供 getItems
+   */
+  keepOpen?: boolean;
+  /** 保持打开时，每次选中后重新计算条目列表并原地刷新（同步 ✓ 勾选态与选中高亮） */
+  getItems?: () => DropdownMenuItem[];
 }
 
 /** 菜单与锚点之间的垂直间隙（px） */
@@ -95,6 +106,7 @@ function closeMenu(instance: DropdownMenuInstance, reason: string): void {
   instance.menu.remove();
 
   if (current === instance) current = null;
+  instance.onClose?.();
   logDropdown('close', { reason });
 }
 
@@ -237,9 +249,14 @@ export function showDropdownMenu(
   // 内联只保留运行时定位坐标（left/top 由 computePosition 计算）
   menu.className = 'gm-dropdown-menu';
 
-  for (const item of items) {
-    menu.appendChild(createRow(item));
-  }
+  /** 按条目列表重绘菜单行（保持打开时刷新勾选态用） */
+  const renderRows = (rows: DropdownMenuItem[]): void => {
+    menu.innerHTML = '';
+    for (const item of rows) {
+      menu.appendChild(createRow(item));
+    }
+  };
+  renderRows(items);
 
   document.body.appendChild(menu);
 
@@ -256,6 +273,7 @@ export function showDropdownMenu(
     onOutsideClick: () => {},
     onKeydown: () => {},
     disposeKeyboard: null,
+    onClose: options.onClose ?? null,
   };
 
   instance.disposeKeyboard = bindMenuKeyboard({
@@ -289,8 +307,24 @@ export function showDropdownMenu(
     if (target.dataset.disabled === 'true') return; // 置灰项不可点
 
     const id = target.dataset.id ?? '';
+    // 保持打开时菜单行会被原地重绘，原点击目标脱离 DOM 后会被“点击外部关闭”监听误判，
+    // 因此仅在该模式下阻止冒泡到 document
+    if (options.keepOpen) ev.stopPropagation();
     logDropdown('select', { id });
     onSelect(id);
+    if (instance.closed) return;
+    if (options.keepOpen) {
+      if (options.getItems) {
+        renderRows(options.getItems());
+        // 锚点暂时脱离 DOM（如视图重绘中）时保持原坐标，避免按零矩形错误定位
+        if (anchor.isConnected) {
+          const next = computePosition(anchor, menu, options.point);
+          menu.style.left = `${next.left}px`;
+          menu.style.top = `${next.top}px`;
+        }
+      }
+      return;
+    }
     closeMenu(instance, 'select');
   });
 

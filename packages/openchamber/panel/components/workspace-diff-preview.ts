@@ -9,12 +9,12 @@
 import { html } from '../html';
 import { getIcon } from '../icons';
 import { t } from '../i18n';
-import { getState, setState, type FileDiff, type WorkspaceEntryRef } from '../state';
+import { getState, setState, subscribeFields, type FileDiff, type WorkspaceEntryRef } from '../state';
 import { renderDiffLines, syncSplitScroll, type DiffLayout } from './diff-lines';
 import {
-  createDiffLayoutToggle,
+  createDiffOptionsControl,
   defaultDiffLayout,
-  type DiffLayoutToggleHandle,
+  type DiffOptionsControlHandle,
 } from './diff-layout-toggle';
 import { getStatusClass, type FileStatusLabel } from './file-status';
 
@@ -136,14 +136,8 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
     : 'split';
   /** 用户手动切换过布局后，不再随容器宽度自动调整 */
   let layoutPinned = false;
-  /** 当前标题栏里的布局切换控件（自动切换时同步按下态） */
-  let layoutToggleHandle: DiffLayoutToggleHandle | null = null;
-  /** 是否自动换行长行（默认开启） */
-  let wrapLines = true;
   /** 当前差异内容容器（布局切换时只重绘它，保留标题栏与按钮焦点） */
   let contentEl: HTMLElement | null = null;
-  /** 当前换行按钮 */
-  let wrapButton: HTMLButtonElement | null = null;
   /** 是否已经渲染过（首次 update 必须渲染，即使入参与默认空态相同） */
   let hasRendered = false;
 
@@ -192,6 +186,37 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
     renderDiffLines(contentEl, diff.lines, { layout });
   };
 
+  /**
+   * 显示选项控件在实例生命周期内复用同一节点：
+   * 重绘标题栏（如切换忽略空白触发重新加载）时只是重新挂载，
+   * 已打开的下拉菜单保持打开，可连续切换换行/忽略空白等选项。
+   */
+  const optionsControl: DiffOptionsControlHandle = createDiffOptionsControl({
+    getState: () => ({
+      layout,
+      wrapLines: getState().diffWrapLines,
+      ignoreWhitespace: getState().diffIgnoreWhitespace,
+    }),
+    onLayoutChange: (next) => {
+      layout = next;
+      layoutPinned = true;
+      const scrollTop = contentEl?.scrollTop ?? 0;
+      const scrollLeft = contentEl?.scrollLeft ?? 0;
+      renderDiffBody();
+      if (contentEl) {
+        contentEl.scrollTop = scrollTop;
+        contentEl.scrollLeft = scrollLeft;
+        syncSplitScroll(contentEl);
+      }
+    },
+    onWrapLinesChange: (next) => {
+      setState(st => { st.diffWrapLines = next; });
+    },
+    onIgnoreWhitespaceChange: (next) => {
+      setState(st => { st.diffIgnoreWhitespace = next; });
+    },
+  });
+
   /** 未选中时的提示态（含可选的已知统计合计） */
   const renderEmptyState = (): HTMLElement => {
     const stats = state.emptyStats;
@@ -218,14 +243,12 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
     if (disposed) return;
     container.innerHTML = '';
     contentEl = null;
-    wrapButton = null;
 
     const root = html`<div class="gm-workspace-diff-preview gm-file-diff-preview"></div>`;
     container.appendChild(root);
-
-    layoutToggleHandle = null;
     const { selection, pathLabel, statusLabel, statusKind, sectionLabel, diff, loading } = state;
     if (!selection) {
+      optionsControl.dispose();
       root.appendChild(renderEmptyState());
       return;
     }
@@ -237,6 +260,8 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
       && !diff.binary
       && !diff.truncated
       && diff.lines.length > 0;
+    // 加载中保留已打开的选项菜单（如切换忽略空白触发的刷新）；其余无内容态关闭残留浮层
+    if (!hasLineContent && !loading) optionsControl.dispose();
 
     const label = pathLabel ?? selection.path;
 
@@ -261,15 +286,16 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
       `);
     }
 
-    // 文件级快捷操作：复制路径 / 编辑源文件（右键菜单的可见入口）
-    const fileActions = html`<span class="gm-file-diff-preview-actions gm-file-diff-preview-file-actions"></span>`;
+    // 标题第二行只保留一组操作区（左侧放所在侧标签）：
+    // 复制路径 / 编辑源文件与上下切换、显示选项同组靠右，避免多组各自定位到同一网格单元造成重叠
+    const actions = html`<span class="gm-file-diff-preview-actions"></span>`;
     if (state.onCopyPath) {
       const copyButton = html`
         <button type="button" class="gm-file-diff-iconbtn" data-action="copy-path"
           title="${t('workspace.copyPath')}" aria-label="${t('workspace.copyPath')}">${getIcon('copy')}</button>
       `;
       copyButton.addEventListener('click', () => state.onCopyPath?.());
-      fileActions.appendChild(copyButton);
+      actions.appendChild(copyButton);
     }
     if (state.onEditSource) {
       const editButton = html`
@@ -277,11 +303,8 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
           title="${t('file.editSource')}" aria-label="${t('file.editSource')}">${getIcon('editSource')}</button>
       `;
       editButton.addEventListener('click', () => state.onEditSource?.());
-      fileActions.appendChild(editButton);
+      actions.appendChild(editButton);
     }
-    if (fileActions.childElementCount > 0) title.appendChild(fileActions);
-
-    const actions = html`<span class="gm-file-diff-preview-actions"></span>`;
     if (state.onPrevFile || state.onNextFile) {
       const prevBtn = html`
         <button type="button" class="gm-file-diff-wrap" data-action="prev-file"
@@ -303,53 +326,15 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
       actions.appendChild(nextBtn);
     }
     if (hasLineContent) {
-      const layoutToggle = createDiffLayoutToggle(layout, (next) => {
-        layout = next;
-        layoutPinned = true;
-        const scrollTop = contentEl?.scrollTop ?? 0;
-        const scrollLeft = contentEl?.scrollLeft ?? 0;
-        renderDiffBody();
-        if (contentEl) {
-          contentEl.scrollTop = scrollTop;
-          contentEl.scrollLeft = scrollLeft;
-          syncSplitScroll(contentEl);
-        }
-      });
-      layoutToggleHandle = layoutToggle;
-      actions.appendChild(layoutToggle.element);
-
-      const wrap = html`
-        <button type="button" class="gm-file-diff-wrap" data-action="wrap"
-          aria-pressed="${wrapLines ? 'true' : 'false'}" title="${t('file.wrapLines')}">
-          ${t('file.wrapLines')}
-        </button>
-      `;
-      wrap.addEventListener('click', () => {
-        wrapLines = !wrapLines;
-        contentEl?.classList.toggle('gm-wrap-lines', wrapLines);
-        if (contentEl) syncSplitScroll(contentEl);
-        wrapButton?.setAttribute('aria-pressed', wrapLines ? 'true' : 'false');
-      });
-      wrapButton = wrap instanceof HTMLButtonElement ? wrap : null;
-      actions.appendChild(wrap);
-
-      const wsToggle = html`
-        <button type="button" class="gm-file-diff-wrap" data-action="ignore-whitespace"
-          aria-pressed="${getState().diffIgnoreWhitespace ? 'true' : 'false'}"
-          title="${t('file.ignoreWhitespace')}">${t('file.ignoreWhitespace')}</button>
-      `;
-      wsToggle.addEventListener('click', () => {
-        setState(st => { st.diffIgnoreWhitespace = !st.diffIgnoreWhitespace; });
-        wsToggle.setAttribute('aria-pressed', getState().diffIgnoreWhitespace ? 'true' : 'false');
-      });
-      actions.appendChild(wsToggle);
+      // 显示选项收进图标菜单：并排/统一、自动换行、忽略空白
+      actions.appendChild(optionsControl.element);
     }
     if (actions.childElementCount > 0) title.appendChild(actions);
 
     root.appendChild(title);
 
     contentEl = html`
-      <div class="gm-file-diff-content gm-workspace-diff-content${wrapLines ? ' gm-wrap-lines' : ''}"
+      <div class="gm-file-diff-content gm-workspace-diff-content${getState().diffWrapLines ? ' gm-wrap-lines' : ''}"
         data-role="diff-content"></div>
     `;
     root.appendChild(contentEl);
@@ -367,7 +352,6 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
     const next = defaultDiffLayout(container.clientWidth);
     if (next === layout) return;
     layout = next;
-    layoutToggleHandle?.update(next);
     const scrollTop = content?.scrollTop ?? 0;
     const scrollLeft = content?.scrollLeft ?? 0;
     renderDiffBody();
@@ -379,6 +363,12 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
   };
 
   window.addEventListener('resize', onContainerResize);
+  // 换行等显示状态全局共享：其他视图切换后同步当前内容
+  const unsubscribeWrap = subscribeFields(['diffWrapLines'], () => {
+    if (disposed || !contentEl) return;
+    contentEl.classList.toggle('gm-wrap-lines', getState().diffWrapLines);
+    syncSplitScroll(contentEl);
+  });
   // 右侧详情栏可拖动改变宽度，且初始渲染时容器可能仍处于隐藏页签
   const resizeObserver = typeof ResizeObserver === 'function'
     ? new ResizeObserver(() => onContainerResize())
@@ -409,10 +399,10 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
       if (disposed) return;
       disposed = true;
       window.removeEventListener('resize', onContainerResize);
+      unsubscribeWrap();
       resizeObserver?.disconnect();
+      optionsControl.dispose();
       contentEl = null;
-      wrapButton = null;
-      layoutToggleHandle = null;
       container.innerHTML = '';
     },
   };

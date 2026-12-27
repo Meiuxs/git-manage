@@ -103,7 +103,15 @@ export function showFileContextMenu(
   const commit = options.commitHash ?? null;
   const base = options.baseHash ?? null;
   const allowHostFiles = options.allowHostFiles !== false;
-  const openWindow = (diffs: FileDiff[], selectedPath: string, title: string): void => {
+  const openWindow = (
+    diffs: FileDiff[],
+    selectedPath: string,
+    title: string,
+    extra: {
+      getDiffs?: () => FileDiff[];
+      reloadDiffs?: (ignoreWhitespace: boolean) => Promise<FileDiff[]>;
+    } = {},
+  ): void => {
     showFileDiffWindow({
       title,
       diffs,
@@ -112,7 +120,9 @@ export function showFileContextMenu(
       directory,
       commitHash: commit,
       baseHash: base,
+      allowHostFiles,
       onShowDiff: options.onShowDiff,
+      ...extra,
       // 大窗口里继续右键时复用同一菜单；「显示差异」回到当前窗口选中
       onFileContextMenu: (event, diff, select) => {
         showFileContextMenu(event, diff, service, directory, {
@@ -135,7 +145,11 @@ export function showFileContextMenu(
       label: t('file.showDiffNew'),
       action: () => {
         const diffs = options.diffs?.length ? options.diffs : [fileDiff];
-        openWindow(diffs, fileDiff.path, t('file.changedFiles'));
+        // 仅当传入列表就是全局状态中的差异时跟随其刷新（忽略空白切换后 state.diffs 会更新）
+        const followsState = getState().diffs === diffs;
+        openWindow(diffs, fileDiff.path, t('file.changedFiles'), commit && followsState
+          ? { getDiffs: () => getState().diffs }
+          : {});
       },
     },
     { type: 'separator' },
@@ -154,7 +168,9 @@ export function showFileContextMenu(
             return;
           }
           const target = diffs.find(d => d.path === fileDiff.path || d.oldPath === fileDiff.path) ?? diffs[0]!;
-          openWindow(diffs, target.path, `${t('file.compareLocal')} · ${shortHash(commit)}`);
+          openWindow(diffs, target.path, `${t('file.compareLocal')} · ${shortHash(commit)}`, {
+            reloadDiffs: (ignoreWhitespace) => service.diffVsLocal(directory, commit, ignoreWhitespace),
+          });
         } catch (error) {
           showOperationError(error, 'file.compareFailed', '[file-context-menu]', 'compare_local_error');
         }
@@ -170,7 +186,11 @@ export function showFileContextMenu(
           const diff = ignoreWs
             ? await service.getFileDiff(directory, fileDiff.path, base, '', fileDiff.oldPath, true)
             : await service.getFileDiff(directory, fileDiff.path, base, '', fileDiff.oldPath);
-          openWindow([diff], diff.path, `${t('file.compareBeforeLocal')} · ${shortHash(base)}`);
+          openWindow([diff], diff.path, `${t('file.compareBeforeLocal')} · ${shortHash(base)}`, {
+            reloadDiffs: async (ignoreWhitespace) => [
+              await service.getFileDiff(directory, fileDiff.path, base, '', fileDiff.oldPath, ignoreWhitespace),
+            ],
+          });
         } catch (error) {
           showOperationError(error, 'file.compareFailed', '[file-context-menu]', 'compare_before_local_error');
         }

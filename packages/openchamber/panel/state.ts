@@ -157,6 +157,8 @@ export interface PanelState {
   lastRefreshedAt: number | null;
   /** 差异视图是否忽略空白改动（git diff -w） */
   diffIgnoreWhitespace: boolean;
+  /** 差异视图是否自动换行长行（跨内联预览 / 大窗口共享） */
+  diffWrapLines: boolean;
   /** 最近一次分支列表加载是否失败（视图展示错误条与重试，不伪装成空树） */
   branchesError: boolean;
   allCommits: CommitInfo[];
@@ -235,6 +237,7 @@ export function createInitialState(): PanelState {
     tags: [],
     lastRefreshedAt: null,
     diffIgnoreWhitespace: false,
+    diffWrapLines: true,
     branchesError: false,
     allCommits: [],
     filteredCommits: [],

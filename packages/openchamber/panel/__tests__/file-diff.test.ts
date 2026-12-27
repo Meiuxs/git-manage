@@ -4,12 +4,13 @@
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { createFileDiffPanel } from '../components/file-diff';
-import { setState, createInitialState, stateManager } from '../state';
+import { setState, getState, createInitialState, stateManager } from '../state';
 import type { FileDiff, DiffLine } from '../state';
 import type { ServiceClient } from '../service';
 import {
   expectThemedClass,
 } from './theme-helpers';
+import { selectDiffOption, diffOptionChecked } from './diff-options-helpers';
 
 /** 已创建组件的清理列表（afterEach 依次 dispose） */
 let disposers: Array<() => void> = [];
@@ -247,7 +248,7 @@ describe('file-diff', () => {
       expect(preview.textContent).toContain('src/app.ts');
 
       // 统一视图的行结构与旧版一致；默认并排的断言见 diff-lines/file-diff-window 测试
-      (preview.querySelector('[data-layout="unified"]') as HTMLElement).click();
+      selectDiffOption(preview, 'layout-unified');
 
       // diffContent 是预览区第二个子元素，其子元素即差异行
       const diffContent = getPreviewContainer(container).children[1] as HTMLElement;
@@ -292,7 +293,7 @@ describe('file-diff', () => {
       expect(preview.textContent).toContain('无差异内容');
     });
 
-    it('自动换行按钮切换差异内容的换行类与 pressed 状态', () => {
+    it('显示选项菜单切换自动换行并同步全局状态与勾选态', () => {
       const { container } = createPanel();
       setState(s => {
         s.diffs = sampleDiffs;
@@ -300,19 +301,61 @@ describe('file-diff', () => {
       (getListContainer(container).querySelector('[data-path="src/app.ts"]') as HTMLElement).click();
 
       const preview = getPreviewContainer(container);
-      const wrapBtn = preview.querySelector('[data-action="wrap"]') as HTMLElement;
       const content = preview.children[1] as HTMLElement;
-      expect(wrapBtn).not.toBeNull();
+      expect(diffOptionChecked(preview, 'wrap')).toBe(true);
       expect(content.classList.contains('gm-wrap-lines')).toBe(true);
-      expect(wrapBtn.getAttribute('aria-pressed')).toBe('true');
 
-      wrapBtn.click();
+      selectDiffOption(preview, 'wrap');
       expect(content.classList.contains('gm-wrap-lines')).toBe(false);
-      expect(wrapBtn.getAttribute('aria-pressed')).toBe('false');
+      expect(getState().diffWrapLines).toBe(false);
+      expect(diffOptionChecked(preview, 'wrap')).toBe(false);
 
-      wrapBtn.click();
+      selectDiffOption(preview, 'wrap');
       expect(content.classList.contains('gm-wrap-lines')).toBe(true);
-      expect(wrapBtn.getAttribute('aria-pressed')).toBe('true');
+      expect(getState().diffWrapLines).toBe(true);
+      expect(diffOptionChecked(preview, 'wrap')).toBe(true);
+    });
+
+    it('显示选项菜单包含忽略空白，切换后同步全局状态与勾选态', () => {
+      const { container } = createPanel();
+      setState(s => {
+        s.diffs = sampleDiffs;
+      });
+      (getListContainer(container).querySelector('[data-path="src/app.ts"]') as HTMLElement).click();
+
+      const preview = getPreviewContainer(container);
+      expect(diffOptionChecked(preview, 'ignore')).toBe(false);
+      selectDiffOption(preview, 'ignore');
+      expect(getState().diffIgnoreWhitespace).toBe(true);
+      expect(diffOptionChecked(preview, 'ignore')).toBe(true);
+    });
+
+    it('显示选项菜单保持打开，可连续切换换行与忽略空白并刷新勾选态', () => {
+      const { container } = createPanel();
+      setState(s => {
+        s.diffs = sampleDiffs;
+      });
+      (getListContainer(container).querySelector('[data-path="src/app.ts"]') as HTMLElement).click();
+
+      const preview = getPreviewContainer(container);
+      const trigger = preview.querySelector('[data-action="diff-options"]') as HTMLButtonElement;
+      trigger.click();
+      const menu = document.getElementById('git-dropdown-menu')!;
+      menu.querySelector('[data-id="wrap"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      expect(document.getElementById('git-dropdown-menu')).toBe(menu);
+      expect(getState().diffWrapLines).toBe(false);
+      expect(preview.children[1].classList.contains('gm-wrap-lines')).toBe(false);
+
+      menu.querySelector('[data-id="ignore"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      expect(document.getElementById('git-dropdown-menu')).toBe(menu);
+      expect(getState().diffIgnoreWhitespace).toBe(true);
+      expect(menu.querySelector('[data-id="ignore"] .gm-dropdown-check')?.textContent).toBe('✓');
+
+      // 触发按钮仍是同一个节点（标题栏未重建），关闭后 aria-expanded 复位
+      expect(preview.querySelector('[data-action="diff-options"]')).toBe(trigger);
+      trigger.click();
+      expect(document.getElementById('git-dropdown-menu')).toBeNull();
+      expect(trigger.getAttribute('aria-expanded')).toBe('false');
     });
 
     it('布局切换在并排与统一视图之间切换，并渲染状态徽章', () => {
@@ -325,14 +368,14 @@ describe('file-diff', () => {
       const preview = getPreviewContainer(container);
       expect(preview.querySelector('.gm-file-diff-status')?.textContent).toBe('M');
 
-      (preview.querySelector('[data-layout="split"]') as HTMLElement).click();
+      selectDiffOption(preview, 'layout-split');
       const splitContent = getPreviewContainer(container).children[1] as HTMLElement;
       expect(splitContent.classList.contains('gm-split-diff')).toBe(true);
       // 上下文行 + 一对删除/新增行 = 2 行
       expect(splitContent.querySelectorAll('.gm-split-row')).toHaveLength(2);
       expect(splitContent.querySelector('.gm-split-head')).toBeTruthy();
 
-      (getPreviewContainer(container).querySelector('[data-layout="unified"]') as HTMLElement).click();
+      selectDiffOption(getPreviewContainer(container), 'layout-unified');
       const unifiedContent = getPreviewContainer(container).children[1] as HTMLElement;
       expect(unifiedContent.classList.contains('gm-split-diff')).toBe(false);
       expect(unifiedContent.querySelectorAll('.gm-diff-line')).toHaveLength(3);
@@ -352,7 +395,7 @@ describe('file-diff', () => {
       (getListContainer(container).querySelector('[data-path="src/app.ts"]') as HTMLElement).click();
 
       const preview = getPreviewContainer(container);
-      expect(preview.querySelector('[data-layout="unified"]')?.getAttribute('aria-pressed')).toBe('true');
+      expect(diffOptionChecked(preview, 'layout-unified')).toBe(true);
       const content = preview.children[1] as HTMLElement;
       expect(content.classList.contains('gm-split-diff')).toBe(false);
     });
@@ -378,14 +421,14 @@ describe('file-diff', () => {
       width = 400;
       window.dispatchEvent(new Event('resize'));
 
-      // 标题栏（含布局按钮）未被重建，焦点不会丢
+      // 标题栏（含显示选项按钮）未被重建，焦点不会丢
       expect(preview.children[0]).toBe(title);
       const nextContent = preview.children[1] as HTMLElement;
       expect(nextContent.classList.contains('gm-split-diff')).toBe(false);
-      expect(preview.querySelector('[data-layout="unified"]')?.getAttribute('aria-pressed')).toBe('true');
+      expect(diffOptionChecked(preview, 'layout-unified')).toBe(true);
     });
 
-    it('切换布局只重绘内容，保留按钮焦点；并排下换行开关仍作用于内容', () => {
+    it('切换布局只重绘内容，保留选项按钮焦点；并排下换行开关仍作用于内容', () => {
       const { container } = createPanel();
       setState(s => {
         s.diffs = sampleDiffs;
@@ -393,21 +436,20 @@ describe('file-diff', () => {
       (getListContainer(container).querySelector('[data-path="src/app.ts"]') as HTMLElement).click();
 
       const preview = getPreviewContainer(container);
-      const splitBtn = preview.querySelector('[data-layout="split"]') as HTMLElement;
-      splitBtn.focus();
-      splitBtn.click();
+      const optionsBtn = preview.querySelector('[data-action="diff-options"]') as HTMLButtonElement;
+      optionsBtn.focus();
+      selectDiffOption(preview, 'layout-split');
 
-      // 标题栏没有被重建，按钮仍是同一个节点且保持焦点
-      expect(preview.querySelector('[data-layout="split"]')).toBe(splitBtn);
-      expect(document.activeElement).toBe(splitBtn);
+      // 标题栏没有被重建，选项按钮仍是同一个节点且保持焦点
+      expect(preview.querySelector('[data-action="diff-options"]')).toBe(optionsBtn);
+      expect(document.activeElement).toBe(optionsBtn);
 
       const content = getPreviewContainer(container).children[1] as HTMLElement;
       expect(content.classList.contains('gm-split-diff')).toBe(true);
-      const wrap = preview.querySelector('[data-action="wrap"]') as HTMLElement;
       expect(content.classList.contains('gm-wrap-lines')).toBe(true);
-      wrap.click();
+      selectDiffOption(preview, 'wrap');
       expect(content.classList.contains('gm-wrap-lines')).toBe(false);
-      wrap.click();
+      selectDiffOption(preview, 'wrap');
       expect(content.classList.contains('gm-wrap-lines')).toBe(true);
       // 换行开关不影响并排结构
       expect(content.classList.contains('gm-split-diff')).toBe(true);
@@ -597,7 +639,7 @@ describe('file-diff', () => {
       });
 
       (getListContainer(container).querySelector('[data-path="src/app.ts"]') as HTMLElement).click();
-      (getPreviewContainer(container).querySelector('[data-layout="unified"]') as HTMLElement).click();
+      selectDiffOption(getPreviewContainer(container), 'layout-unified');
 
       const diffContent = (getPreviewContainer(container).children[1] as HTMLElement);
       const [contextLine, addLine, deleteLine] = Array.from(diffContent.children) as HTMLElement[];
@@ -814,6 +856,34 @@ describe('file-diff', () => {
       const first = getListContainer(container).querySelector('[data-path="src/app.ts"]') as HTMLElement;
       expect(first.textContent).toContain('src/app.ts');
       expect(getListContainer(container).querySelector('.gm-file-tree')).toBeNull();
+    });
+
+    it('显示选项（换行/忽略空白）在内联预览与大窗口间共享同步', () => {
+      const { container } = createPanel();
+      setState(s => {
+        s.diffs = sampleDiffs;
+      });
+      (getListContainer(container).querySelector('[data-path="src/app.ts"]') as HTMLElement).click();
+      const preview = getPreviewContainer(container);
+
+      // 内联先关闭换行，大窗口打开后应继承全局状态
+      selectDiffOption(preview, 'wrap');
+      (getTitle(container).querySelector('[data-action="expand-window"]') as HTMLElement).click();
+      const overlay = document.getElementById('git-file-diff-window')!;
+      const content = overlay.querySelector('[data-role="content"]') as HTMLElement;
+      expect(content.classList.contains('gm-wrap-lines')).toBe(false);
+      expect(diffOptionChecked(overlay, 'wrap')).toBe(false);
+
+      // 大窗口切回换行并开启忽略空白，内联预览同步更新
+      selectDiffOption(overlay, 'wrap');
+      selectDiffOption(overlay, 'ignore');
+      expect(getState().diffWrapLines).toBe(true);
+      expect(getState().diffIgnoreWhitespace).toBe(true);
+      expect(preview.children[1].classList.contains('gm-wrap-lines')).toBe(true);
+      expect(diffOptionChecked(preview, 'ignore')).toBe(true);
+
+      (overlay.querySelector('[data-action="close"]') as HTMLElement).click();
+      expect(document.getElementById('git-file-diff-window')).toBeNull();
     });
 
     it('标题栏放大按钮打开大窗口，关闭按钮移除覆盖层', () => {

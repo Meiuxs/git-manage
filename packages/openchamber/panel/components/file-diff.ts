@@ -17,16 +17,15 @@ import { showFileDiffWindow } from './file-diff-window';
 import { t } from '../i18n';
 import { renderDiffLines, syncSplitScroll, type DiffLayout } from './diff-lines';
 import {
-  createDiffLayoutToggle,
+  createDiffOptionsControl,
   defaultDiffLayout,
-  type DiffLayoutToggleHandle,
+  type DiffOptionsControlHandle,
 } from './diff-layout-toggle';
 import { createFileDiffRow } from './file-row';
 import { renderFileTree } from './file-tree';
 import { getStatusClass, getStatusLabel } from './file-status';
 import { bindResizer, type ResizerHandle } from './resizer';
-import { host } from '../host';
-import { showTextDialog } from './file-dialogs';
+import { copyDiffPath, editDiffSource } from './file-diff-actions';
 
 /** 变更文件列表默认占差异区的比例 */
 const DEFAULT_LIST_RATIO = 0.34;
@@ -43,8 +42,6 @@ export function createFileDiffPanel(
   const allowHostFiles = options.allowHostFiles !== false;
   /** 列表占差异区的比例（本面板实例内保持） */
   let listRatio = DEFAULT_LIST_RATIO;
-  /** 差异行是否自动换行（默认开启；关闭后长行不再折行） */
-  let wrapLines = true;
   /** 差异布局：并排（默认）/ 统一；侧栏过窄时默认统一（宽度未知时保持并排） */
   let diffLayout: DiffLayout = container.clientWidth > 0
     ? defaultDiffLayout(container.clientWidth)
@@ -55,8 +52,6 @@ export function createFileDiffPanel(
   let listView: FileListView = 'tree';
   /** 分隔条句柄（dispose 时释放） */
   let resizerHandle: ResizerHandle | null = null;
-  /** 当前预览的布局按钮句柄（自动切换时同步 aria-pressed） */
-  let layoutToggleHandle: DiffLayoutToggleHandle | null = null;
   let listContainer: HTMLElement | null = null;
   let previewContainer: HTMLElement | null = null;
   let selectedPath: string | null = null;
@@ -66,6 +61,42 @@ export function createFileDiffPanel(
   let standbyEl: HTMLElement | null = null;
   /** 已折叠的目录（默认全部展开；只在本次面板实例内有效） */
   const collapsedDirs = new Set<string>();
+
+  /**
+   * 显示选项控件在面板实例内复用同一节点：
+   * 差异重载重绘标题栏时保留该节点，已打开的下拉菜单不会因刷新被关闭，
+   * 可连续切换并排/统一、换行与忽略空白。
+   */
+  const optionsControl: DiffOptionsControlHandle = createDiffOptionsControl({
+    getState: () => ({
+      layout: diffLayout,
+      wrapLines: getState().diffWrapLines,
+      ignoreWhitespace: getState().diffIgnoreWhitespace,
+    }),
+    onLayoutChange: (next) => {
+      diffLayout = next;
+      layoutPinned = true;
+      console.debug(JSON.stringify({ prefix: '[file-diff]', event: 'layout_toggle', layout: diffLayout }));
+      // 只重绘差异内容，不重建标题栏：保留滚动位置
+      const current = selectedPath ? getState().diffs.find(d => d.path === selectedPath) ?? null : null;
+      const content = previewContainer?.querySelector<HTMLElement>('.gm-file-diff-content');
+      if (current && content && current.lines && current.lines.length > 0) {
+        const scrollTop = content.scrollTop;
+        const scrollLeft = content.scrollLeft;
+        renderDiffLines(content, current.lines, { layout: diffLayout });
+        content.scrollTop = scrollTop;
+        content.scrollLeft = scrollLeft;
+        syncSplitScroll(content);
+      }
+    },
+    onWrapLinesChange: (next) => {
+      setState(st => { st.diffWrapLines = next; });
+      console.debug(JSON.stringify({ prefix: '[file-diff]', event: 'wrap_toggle', wrapLines: next }));
+    },
+    onIgnoreWhitespaceChange: (next) => {
+      setState(st => { st.diffIgnoreWhitespace = next; });
+    },
+  });
 
   /** 把列表比例写到内联 flex-basis（布局由 CSS 兜底默认值） */
   const applyListRatio = (): void => {
@@ -122,7 +153,8 @@ export function createFileDiffPanel(
   };
 
   const onNavFile = (event: Event): void => {
-    if (disposed || container.closest('[hidden]')) return;
+    // 大窗口打开时由大窗口接管文件切换，避免底层预览同步前进两格
+    if (disposed || container.closest('[hidden]') || document.getElementById('git-file-diff-window')) return;
     const delta = Number((event as CustomEvent<{ delta?: number }>).detail?.delta ?? 0);
     if (delta !== 0) navigateFile(delta > 0 ? 1 : -1);
   };
@@ -143,13 +175,16 @@ export function createFileDiffPanel(
       directory,
       commitHash: commit?.hash ?? null,
       baseHash: commit?.parents[0] ?? null,
+      allowHostFiles,
+      // 大窗口跟随侧栏当前差异列表：忽略空白切换后由主流程刷新 state.diffs
+      getDiffs: () => getState().diffs,
       onShowDiff: (path) => selectFile(path),
       // 大窗口内右键复用同一菜单；「显示差异」在大窗口内选中，同时同步侧栏预览
       onFileContextMenu: (event, diff, select) => {
         showFileContextMenu(event, diff, service, directory, {
           commitHash: commit?.hash ?? null,
           baseHash: commit?.parents[0] ?? null,
-          diffs: state.diffs,
+          diffs: getState().diffs,
           onShowDiff: select,
           allowHostFiles,
         });
@@ -157,51 +192,12 @@ export function createFileDiffPanel(
     });
   };
 
-  /** 复制文件路径（历史视图预览头部入口） */
-  const copyFilePath = async (path: string): Promise<void> => {
-    try {
-      await host.writeClipboard(path);
-    } catch {
-      try {
-        await navigator.clipboard.writeText(path);
-      } catch {
-        void host.toast({ kind: 'error', message: t('workspace.copyFailed') }).catch(() => {});
-        return;
-      }
-    }
-    void host.toast({ kind: 'success', message: t('commit.copied') }).catch(() => {});
-  };
-
-  /** 编辑源文件（历史视图预览头部入口；非会话项目禁用） */
-  const editFilePath = async (path: string): Promise<void> => {
-    if (!allowHostFiles) {
-      void host.toast({ kind: 'info', message: t('project.editSourceSessionOnly') }).catch(() => {});
-      return;
-    }
-    try {
-      const file = await host.readFile(path);
-      showTextDialog({
-        title: t('file.editSource'),
-        subtitle: path,
-        path,
-        content: file.content,
-        onSave: async (next) => { await host.writeFile(path, next); },
-      });
-    } catch (error) {
-      void host.toast({
-        kind: 'error',
-        message: t('file.editFailed'),
-        copy: { text: error instanceof Error ? error.message : String(error) },
-        dismiss: true,
-      }).catch(() => {});
-    }
-  };
-
   const renderPreview = (diff: FileDiff | null) => {
     if (!previewContainer) return;
     previewContainer.innerHTML = '';
 
     if (!diff) {
+      optionsControl.dispose();
       previewContainer.innerHTML = `
         <div class="gm-file-diff-empty">
           <span class="gm-file-diff-empty-mark" aria-hidden="true">±</span>
@@ -212,27 +208,12 @@ export function createFileDiffPanel(
     }
 
     const diffContent = html`
-      <div class="gm-file-diff-content ${wrapLines ? 'gm-wrap-lines' : ''}"></div>
+      <div class="gm-file-diff-content ${getState().diffWrapLines ? 'gm-wrap-lines' : ''}"></div>
     `;
 
     const pathLabel = diff.oldPath ? `${diff.oldPath} → ${diff.path}` : diff.path;
     const statusLabel = getStatusLabel(diff);
     const statusClass = getStatusClass(statusLabel);
-    const layoutToggle = createDiffLayoutToggle(diffLayout, (next) => {
-      diffLayout = next;
-      layoutPinned = true;
-      console.debug(JSON.stringify({ prefix: '[file-diff]', event: 'layout_toggle', layout: diffLayout }));
-      // 只重绘差异内容，不重建标题栏：保留布局按钮焦点与滚动位置
-      if (diff.lines && diff.lines.length > 0) {
-        const scrollTop = diffContent.scrollTop;
-        const scrollLeft = diffContent.scrollLeft;
-        renderDiffLines(diffContent, diff.lines, { layout: diffLayout });
-        diffContent.scrollTop = scrollTop;
-        diffContent.scrollLeft = scrollLeft;
-        syncSplitScroll(diffContent);
-      }
-    });
-    layoutToggleHandle = layoutToggle;
     const title = html`
       <div class="gm-file-diff-preview-title">
         <span class="gm-file-diff-status ${statusClass}" title="${statusLabel}">${statusLabel}</span>
@@ -250,14 +231,7 @@ export function createFileDiffPanel(
             title="${t('file.prevFile')}" aria-label="${t('file.prevFile')}">↑</button>
           <button type="button" class="gm-file-diff-wrap" data-action="next-file"
             title="${t('file.nextFile')}" aria-label="${t('file.nextFile')}">↓</button>
-          ${layoutToggle.element}
-          <button type="button" class="gm-file-diff-wrap" data-action="wrap"
-            aria-pressed="${wrapLines ? 'true' : 'false'}" title="${t('file.wrapLines')}">
-            ${t('file.wrapLines')}
-          </button>
-          <button type="button" class="gm-file-diff-wrap" data-action="ignore-whitespace"
-            aria-pressed="${getState().diffIgnoreWhitespace ? 'true' : 'false'}"
-            title="${t('file.ignoreWhitespace')}">${t('file.ignoreWhitespace')}</button>
+          ${optionsControl.element}
           <button type="button" class="gm-file-diff-expand" data-action="expand"
             aria-label="${t('file.expand')}" title="${t('file.expand')}">⤢</button>
         </span>
@@ -269,11 +243,11 @@ export function createFileDiffPanel(
     });
     title.querySelector('[data-action="copy-path"]')?.addEventListener('click', (event) => {
       event.stopPropagation();
-      void copyFilePath(diff.path);
+      void copyDiffPath(diff.path);
     });
     title.querySelector('[data-action="edit-source"]')?.addEventListener('click', (event) => {
       event.stopPropagation();
-      void editFilePath(diff.path);
+      void editDiffSource(diff.path, allowHostFiles);
     });
     title.querySelector('[data-action="prev-file"]')?.addEventListener('click', (event) => {
       event.stopPropagation();
@@ -282,20 +256,6 @@ export function createFileDiffPanel(
     title.querySelector('[data-action="next-file"]')?.addEventListener('click', (event) => {
       event.stopPropagation();
       navigateFile(1);
-    });
-    title.querySelector('[data-action="ignore-whitespace"]')?.addEventListener('click', (event) => {
-      event.stopPropagation();
-      setState(st => { st.diffIgnoreWhitespace = !st.diffIgnoreWhitespace; });
-      title.querySelector('[data-action="ignore-whitespace"]')
-        ?.setAttribute('aria-pressed', getState().diffIgnoreWhitespace ? 'true' : 'false');
-    });
-    title.querySelector('[data-action="wrap"]')?.addEventListener('click', (event) => {
-      event.stopPropagation();
-      wrapLines = !wrapLines;
-      diffContent.classList.toggle('gm-wrap-lines', wrapLines);
-      syncSplitScroll(diffContent);
-      title.querySelector('[data-action="wrap"]')?.setAttribute('aria-pressed', wrapLines ? 'true' : 'false');
-      console.debug(JSON.stringify({ prefix: '[file-diff]', event: 'wrap_toggle', wrapLines }));
     });
     previewContainer.appendChild(title);
 
@@ -542,8 +502,15 @@ export function createFileDiffPanel(
 
     // 订阅 diffs / selectedCommit，变化时局部更新标题计数 + 文件列表 + 待命态
     if (unsubscribe) unsubscribe();
-    unsubscribe = subscribeFields(['diffs', 'selectedCommit'], (changed) => {
+    unsubscribe = subscribeFields(['diffs', 'selectedCommit', 'diffWrapLines'], (changed) => {
       if (disposed) return;
+      if (changed.includes('diffWrapLines')) {
+        const content = previewContainer?.querySelector<HTMLElement>('.gm-file-diff-content');
+        if (content) {
+          content.classList.toggle('gm-wrap-lines', getState().diffWrapLines);
+          syncSplitScroll(content);
+        }
+      }
       if (changed.includes('diffs')) {
         updateTitleCount();
         renderFileList();
@@ -632,7 +599,6 @@ export function createFileDiffPanel(
     const next = defaultDiffLayout(container.clientWidth);
     if (next === diffLayout) return;
     diffLayout = next;
-    layoutToggleHandle?.update(next);
     const diff = selectedPath ? getState().diffs.find(item => item.path === selectedPath) ?? null : null;
     if (diff) rerenderPreviewContent(diff);
   };
@@ -650,6 +616,7 @@ export function createFileDiffPanel(
     resizeObserver?.disconnect();
     resizerHandle?.dispose();
     resizerHandle = null;
+    optionsControl.dispose();
     document.body.classList.remove('gm-resizing-v');
     if (unsubscribe) {
       unsubscribe();

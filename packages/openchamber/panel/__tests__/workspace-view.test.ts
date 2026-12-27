@@ -24,6 +24,7 @@ vi.mock('../components/file-dialogs', () => ({
 
 import { createWorkspaceView } from '../components/workspace-view';
 import { host } from '../host';
+import { selectDiffOption, diffOptionChecked } from './diff-options-helpers';
 
 const baseStatus: WorkspaceStatus = {
   currentBranch: 'main',
@@ -928,18 +929,54 @@ describe('createWorkspaceView', () => {
     const { view } = setup(service);
     await view.refreshNow();
     await vi.waitFor(() => {
-      expect(document.querySelector('[data-action="ignore-whitespace"]')).toBeTruthy();
+      expect(document.querySelector('[data-action="diff-options"]')).toBeTruthy();
     });
 
-    (document.querySelector('[data-action="ignore-whitespace"]') as HTMLButtonElement).click();
+    expect(diffOptionChecked(document, 'ignore')).toBe(false);
+    selectDiffOption(document, 'ignore');
     await vi.waitFor(() => {
       expect(getState().diffIgnoreWhitespace).toBe(true);
       expect(service.getWorkspaceDiff).toHaveBeenLastCalledWith(
         '/repo', 'u1.ts', 'unstaged', undefined, true,
       );
     });
-    const toggle = document.querySelector('[data-action="ignore-whitespace"]') as HTMLElement;
-    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-action="diff-options"]')).toBeTruthy();
+    });
+    expect(diffOptionChecked(document, 'ignore')).toBe(true);
+  });
+
+  it('切换忽略空白时选项菜单保持打开并刷新勾选态', async () => {
+    const service = createService();
+    service.getWorkspaceDiff.mockResolvedValue({
+      path: 'u1.ts',
+      additions: 1,
+      deletions: 0,
+      lines: [{ type: 'add', content: 'line', newLine: 1 }],
+    });
+    const { view } = setup(service);
+    await view.refreshNow();
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-action="diff-options"]')).toBeTruthy();
+    });
+
+    const trigger = document.querySelector('[data-action="diff-options"]') as HTMLButtonElement;
+    trigger.click();
+    const menu = document.getElementById('git-dropdown-menu')!;
+    menu.querySelector('[data-id="ignore"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(document.getElementById('git-dropdown-menu')).toBe(menu);
+
+    await vi.waitFor(() => {
+      expect(service.getWorkspaceDiff).toHaveBeenLastCalledWith(
+        '/repo', 'u1.ts', 'unstaged', undefined, true,
+      );
+      expect(document.querySelector('[data-action="diff-options"]')).toBe(trigger);
+    });
+    expect(document.getElementById('git-dropdown-menu')).toBe(menu);
+    expect(menu.querySelector('[data-id="ignore"] .gm-dropdown-check')?.textContent).toBe('✓');
+
+    trigger.click();
+    expect(document.getElementById('git-dropdown-menu')).toBeNull();
   });
 
   it('支持预览按钮与 Alt+↑/↓ 事件在文件间快捷跳转', async () => {
