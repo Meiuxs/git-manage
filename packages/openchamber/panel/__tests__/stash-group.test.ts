@@ -116,11 +116,17 @@ describe('stash-group', () => {
     await flush();
 
     expect(container.querySelector('[data-stash-list]')?.textContent).toContain(t('stash.empty'));
+    const empty = container.querySelector('.gm-worktree-empty') as HTMLElement;
+    expect(empty.classList.contains('gm-stash-empty')).toBe(true);
     (container.querySelector('[data-action="stash-empty-create"]') as HTMLElement).click();
 
     const overlay = document.querySelector('.gm-dialog-overlay') as HTMLElement | null;
     expect(overlay).toBeTruthy();
     expect(overlay?.textContent).toContain(t('stash.create'));
+    // 消息输入与复选框选项分组，选项组内各槽位不再各自带边距
+    expect(overlay?.querySelector('.gm-dialog-options')).toBeTruthy();
+    expect(overlay?.querySelector('[data-stash-message]')?.classList.contains('gm-dialog-slot--mb12')).toBe(true);
+    expect(overlay?.querySelector('[data-stash-untracked]')?.classList.contains('gm-dialog-slot--mb8')).toBe(false);
     (overlay?.querySelector('[data-stash-ok] .oc-sdk-btn') as HTMLElement).click();
     await vi.waitFor(() => {
       expect(service.createStash).toHaveBeenCalledWith('/repo', {});

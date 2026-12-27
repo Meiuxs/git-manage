@@ -329,6 +329,31 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
     expect(css).toMatch(/@media \(max-width: 1200px\)\s*\{[\s\S]*?\.gm-status-command-btn span\s*\{[^}]*display:\s*none/);
   });
 
+  it('快捷键帮助：键位与说明共享网格列宽，长说明可换行不挤乱对齐', () => {
+    expect(css).toMatch(/\.gm-shortcuts-list\s*\{[^}]*display:\s*grid/);
+    expect(css).toMatch(/\.gm-shortcuts-list\s*\{[^}]*grid-template-columns:\s*max-content minmax\(0,\s*1fr\)/);
+    expect(css).toMatch(/\.gm-shortcuts-row\s*\{[^}]*display:\s*contents/);
+    expect(css).toMatch(/\.gm-shortcuts-keys\s*\{[^}]*justify-self:\s*start/);
+    expect(css).toMatch(/\.gm-shortcuts-keys\s*\{[^}]*color:\s*var\(--gm-fg\)/);
+    expect(css).toMatch(/\.gm-shortcuts-label\s*\{[^}]*overflow-wrap:\s*anywhere/);
+  });
+
+  it('对话框间距、侧栏空态与变更文件列表字号：纵向节奏统一且窄栏不挤压', () => {
+    // 对话框：标签下 6px、选项组 8px、按钮行上方 16px，输入框到选项组由槽位间距承担
+    expect(css).toMatch(/\.gm-dialog-label\s*\{[^}]*margin:\s*8px 0 6px/);
+    expect(css).toMatch(/\.gm-dialog-options\s*\{[^}]*flex-direction:\s*column/);
+    expect(css).toMatch(/\.gm-dialog-options\s*\{[^}]*gap:\s*8px/);
+    expect(css).toMatch(/\.gm-dialog-actions\s*\{[^}]*margin-top:\s*16px/);
+    // 侧栏空态：通用空态允许换行，Stashes 空态说明与入口分两行，链接不换行
+    expect(css).toMatch(/\.gm-worktree-empty,\s*\.gm-worktree-error\s*\{[^}]*flex-wrap:\s*wrap/);
+    expect(css).toMatch(/\.gm-stash-empty\s*\{[^}]*flex-direction:\s*column/);
+    expect(css).toMatch(/\.gm-stash-empty\s*\{[^}]*gap:\s*6px/);
+    expect(css).toMatch(/\.gm-worktree-link\s*\{[^}]*font-family:\s*var\(--gm-font\)[^}]*font-size:\s*var\(--gm-text-xs\)[^}]*white-space:\s*nowrap/);
+    // 变更文件列表：文件行与目录行统一正文刻度，不再用 12px 标签字号
+    expect(css).toMatch(/\.gm-file-diff-item\s*\{[^}]*font-size:\s*var\(--gm-text-sm\)/);
+    expect(css).toMatch(/\.gm-workspace-dir\s*\{[^}]*font-size:\s*var\(--gm-text-sm\)/);
+  });
+
   it('差异工具栏按 IDEA 模型区分 ↑/↓ 文件内更改与 ← 1/2 files → 文件导航，当前变更块高亮', () => {
     // 标题操作组允许换行，避免新增控件后在窄栏被裁切
     expect(css).toMatch(/\.gm-file-diff-preview-actions\s*\{[^}]*flex-wrap:\s*wrap/);

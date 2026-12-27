@@ -229,3 +229,7 @@
 - **窄宽状态栏**：`≤720px` 时 Pull / Push / Fetch 收敛为纯图标（保留 `title` 与 `aria-label`）。
 - **强推安全**：强制推送统一使用 `--force-with-lease`，不得裸用 `--force`。
 - **错误归类**：HTTP 401/403 认证判定必须带边界（`returned error:` / `status` / `HTTP/x.y` 等上下文），禁止裸子串匹配。
+- **对话框纵向节奏**：面板内边距保持 16px；标题下 12px；字段标签下 6px；输入框/内容槽到并列选项组 12px；选项组内复选框等选项间距 8px；按钮行与上方内容统一保持 16px（`.gm-dialog-actions`）。间距由语义 class（如 `.gm-dialog-options`、`.gm-dialog-slot--mb8/mb12`）显式承担，不依赖空错误槽折叠或相邻元素凑数。
+- **侧栏空态换行**：工作树/贮藏等侧栏空态的说明文字与操作入口不得在窄栏内并排挤压导致逐字换行；Stashes 空态（`.gm-stash-empty`）改为说明在上、入口在下的两行布局，间距 6px；通用 `.gm-worktree-link` 保持 `white-space: nowrap`，较长说明允许整体换行后再显示入口。
+- **变更文件列表字号**：本地更改、提交详情、差异大窗口共用的文件条目（`.gm-file-diff-item`）与工作区目录行（`.gm-workspace-dir`）统一使用正文刻度 `--gm-text-sm`（13px）；状态字母、增删计数、目录统计等元信息仍使用 `--gm-text-2xs`（12px），靠字重/色阶区分层级而不是继续缩小文件名。
+- **快捷键帮助对齐**：键位与说明使用共享网格列（`grid-template-columns: max-content minmax(0, 1fr)`，行元素 `display: contents`），键位列宽度一致、说明文字同一左边界；键帽文字用 `--gm-fg`，说明用 `--gm-muted`，长说明允许换行且不挤压键位列。

@@ -1625,7 +1625,7 @@ body.gm-resizing-v {
   user-select: none;
 }
 
-/* 文件条目 */
+/* 文件条目：与分支/提交正文同一刻度，避免变更文件列表在 12px 下偏小 */
 .gm-file-diff-item {
   display: flex;
   align-items: center;
@@ -1633,7 +1633,7 @@ body.gm-resizing-v {
   padding: 4px 12px;
   cursor: pointer;
   border-bottom: none;
-  font-size: var(--gm-text-label);
+  font-size: var(--gm-text-sm);
   transition: background-color var(--gm-dur-fast) ease-out;
 }
 
@@ -3263,37 +3263,40 @@ body.gm-resizing-v {
   display: none;
 }
 
-/* 快捷键帮助面板 */
+/* 快捷键帮助面板：所有行共享同一键位列宽度，说明文字统一左对齐 */
 .gm-shortcuts-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 10px 0 14px;
-}
-
-.gm-shortcuts-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
   align-items: baseline;
-  gap: 12px;
+  gap: 8px 14px;
+  margin: 10px 0 14px;
   font-size: var(--gm-text-sm);
   color: var(--gm-fg);
 }
 
+/* 行元素只作语义分组：键位与说明直接成为网格项，跨行共享列宽 */
+.gm-shortcuts-row {
+  display: contents;
+}
+
 .gm-shortcuts-keys {
-  flex: 0 0 auto;
-  padding: 1px 6px;
+  justify-self: start;
+  padding: 2px 7px;
   border-radius: var(--gm-small-radius);
   background: var(--gm-surface-2);
   box-shadow: var(--gm-edge);
-  color: var(--gm-muted);
+  color: var(--gm-fg);
   font-family: var(--gm-mono);
   font-size: var(--gm-text-2xs);
+  line-height: 1.4;
   white-space: nowrap;
 }
 
 .gm-shortcuts-label {
   min-width: 0;
+  line-height: 1.5;
   color: var(--gm-muted);
+  overflow-wrap: anywhere;
 }
 
 /* ============ command palette ============ */
@@ -3598,7 +3601,7 @@ body.gm-resizing-v {
 .gm-dialog-label {
   font-size: var(--gm-text-xs);
   color: var(--gm-subtle);
-  margin: 8px 0 4px;
+  margin: 8px 0 6px;
 }
 
 /* Kit 控件挂载槽（dialogs 内部表单控件改用 SDK UI Kit，见 components/dialogs.ts） */
@@ -3609,6 +3612,13 @@ body.gm-resizing-v {
 /* 槽位下边距修饰 */
 .gm-dialog-slot--mb8 { margin-bottom: 8px; }
 .gm-dialog-slot--mb12 { margin-bottom: 12px; }
+
+/* 并列选项组（复选框等）：统一 8px 纵向节奏，避免紧贴上一个输入框 */
+.gm-dialog-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
 
 /* 文本/日期输入框（date 类型 Kit 不支持，保留自绘） */
 .gm-dialog-input {
@@ -3696,16 +3706,17 @@ body.gm-resizing-v {
   margin-bottom: 12px;
 }
 
-/* 按钮行 */
+/* 按钮行：与内容区保持统一的 16px 间距 */
 .gm-dialog-actions {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+  margin-top: 16px;
 }
 
 /* 按钮行上边距修饰（路径树/提示对话框） */
 .gm-dialog-actions--top {
-  margin-top: 12px;
+  margin-top: 16px;
 }
 
 /* 合并冲突对话框：冲突文件列表（可滚动，单行省略完整路径见 title） */
@@ -4506,10 +4517,20 @@ body.gm-resizing-v {
 .gm-worktree-error {
   display: flex;
   align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
   padding: 6px 10px 6px 64px;
   font-size: var(--gm-text-xs);
+  line-height: 1.5;
   color: var(--gm-subtle);
+}
+
+/* 贮藏空态：窄栏下说明与入口分成两行，避免文字与链接互相挤压换行 */
+.gm-stash-empty {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 8px 10px 8px 64px;
 }
 
 .gm-worktree-error {
@@ -4517,11 +4538,15 @@ body.gm-resizing-v {
 }
 
 .gm-worktree-link {
+  flex: 0 0 auto;
   padding: 0;
   border: none;
   background: none;
   color: var(--gm-primary-text);
+  font-family: var(--gm-font);
   font-size: var(--gm-text-xs);
+  line-height: 1.5;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -7003,7 +7028,7 @@ body.gm-resizing-h {
   margin: 1px 6px;
   padding: 5px 10px;
   border-radius: var(--gm-small-radius);
-  font-size: var(--gm-text-label);
+  font-size: var(--gm-text-sm);
   color: var(--gm-fg);
   cursor: pointer;
   user-select: none;

@@ -296,7 +296,7 @@ export function createStashGroup(
     }
     if (items.length === 0) {
       const row = html`
-        <div class="gm-worktree-empty" role="status">
+        <div class="gm-worktree-empty gm-stash-empty" role="status">
           <span>${t('stash.empty')}</span>
           <button type="button" class="gm-worktree-link" data-action="stash-empty-create">${t('stash.create')}</button>
         </div>

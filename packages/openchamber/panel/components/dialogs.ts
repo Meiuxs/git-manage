@@ -1117,7 +1117,7 @@ export function showPathFilterDialog(
       <div class="gm-dialog-panel gm-dialog-panel--w320">
         <div class="gm-dialog-title">${t('filter.path')}</div>
         <div class="gm-dialog-note">${t('filter.editPaths')}</div>
-        <div data-pathfilter-input class="gm-dialog-slot"></div>
+        <div data-pathfilter-input class="gm-dialog-slot gm-dialog-slot--mb8"></div>
         <div data-pathfilter-hint class="gm-dialog-slot"></div>
         <div class="gm-dialog-actions">
           <div data-pathfilter-ok class="gm-dialog-slot"></div>
@@ -1878,7 +1878,7 @@ export function showRewordCommitDialog(
     <div class="gm-dialog-overlay">
       <div class="gm-dialog-panel gm-dialog-panel--w420">
         <div class="gm-dialog-title">${t('commit.rewordTitle')}</div>
-        <div data-reword-input class="gm-dialog-slot"></div>
+        <div data-reword-input class="gm-dialog-slot gm-dialog-slot--mb8"></div>
         <div data-reword-error class="gm-dialog-slot gm-dialog-slot--mb8"></div>
         <div class="gm-dialog-actions">
           <div data-reword-cancel class="gm-dialog-slot"></div>
@@ -2603,9 +2603,11 @@ export function showStashDialog(options: StashDialogOptions): void {
       <div class="gm-dialog-panel gm-dialog-panel--w360">
         <div class="gm-dialog-title">${t('stash.create')}</div>
         <div class="gm-dialog-label">${t('stash.messageLabel')}</div>
-        <div data-stash-message class="gm-dialog-slot"></div>
-        <div data-stash-untracked class="gm-dialog-slot gm-dialog-slot--mb8"></div>
-        <div data-stash-keep class="gm-dialog-slot gm-dialog-slot--mb8"></div>
+        <div data-stash-message class="gm-dialog-slot gm-dialog-slot--mb12"></div>
+        <div class="gm-dialog-options">
+          <div data-stash-untracked class="gm-dialog-slot"></div>
+          <div data-stash-keep class="gm-dialog-slot"></div>
+        </div>
         <div class="gm-dialog-actions">
           <div data-stash-cancel class="gm-dialog-slot"></div>
           <div data-stash-ok class="gm-dialog-slot"></div>
