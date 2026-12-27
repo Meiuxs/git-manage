@@ -15,6 +15,8 @@
 - 全历史搜索与跳转：空态提供「在全部历史中搜索」，服务端按 `--grep`（字面/正则/大小写）、`--author`、`--since/--until` 过滤并统计总数，结果顶部显示横幅与「返回」；`Ctrl/Cmd+L` 跳转经服务端解析任意提交哈希/标签并分页定位（上限 2000 条）
 - 历史视图体验：首次加载/切换仓库自动选中 HEAD；刷新保留已加载页数与滚动位置；滚动接近底部自动加载下一页（按钮保留兜底）；「与本地比较」自动切到「变更文件」页签并显示来源标识与清除入口
 - Reset 对话框统一为带壳实现：hard 模式显示警告并二次确认、按钮文案本地化、焦点陷阱与 Esc 关闭
+- 共享 tooltip 原语（`components/tooltip.ts`）：文档级事件委托接管 `[data-tooltip]` 与原生 `title`，悬停 320ms 延迟显示、键盘聚焦立即显示；显示期间临时移除原生 title 并用 `role="tooltip"` + `aria-describedby` 关联，Esc / pointerdown / 滚动自动隐藏
+- 自绘菜单 APG 补全：容器 `role="menu"`、项 `menuitem`/`menuitemcheckbox` + `aria-checked`、禁用项 `aria-disabled`、分隔线 `role="separator"`；打开时焦点移入首个可用项（方向键/Home/End 同步真实焦点），Enter/Space 激活，Tab 关闭并归还焦点；下拉触发器同步 `aria-haspopup="menu"` / `aria-expanded`，选中 / Esc / toggle 关闭后焦点回到触发器
 
 ### 变更
 
@@ -25,6 +27,9 @@
 - 状态栏 Pull / Push / Fetch / 刷新纳入全局进行中操作状态（期间其它写操作置灰并播报）；分离 HEAD 在状态栏与窄宽分支按钮显示「HEAD（分离）」并在 tooltip 给出下一步；≤720px 状态栏同步按钮收敛为图标
 - 侧栏「只显示我的分支」改用人像图标，禁用态补 `aria-disabled`；状态栏刷新时间使用 `--gm-subtle` 提升对比度；对话框输入框焦点环与其它输入控件统一
 - 错误归类：service 互斥锁的「Another git operation is already running」归为操作进行中；HTTP 401/403 认证判定要求带边界，路径中的 403 字样不再误判为认证失败；德/日安全确认文案补「无法撤销」后果句并统一 revert 术语
+- 设计系统 token 与原语：新增 `--gm-z-*` 层级刻度（菜单 / 遮罩 / 下拉 / 通知 / tooltip）与 rem 尺寸 token（`--gm-control-h` 等）；新增 `.gm-menu` 菜单玻璃浮层原语（下拉 / 设置 / 右键 / 文件右键 / 工作区右键 / 项目菜单共享）与 `.gm-icon-btn` 紧凑图标按钮原语（行菜单 / 复制 / 差异图标按钮共享）
+- 控件高度、图标按钮尺寸与详情字段标签列改 rem / `min-height` / `max-content`，支持 200% 文本缩放
+- 侧栏图标栏精简为 10 项：移除与状态栏重复的「刷新 / 获取远程更新」；「删除分支」独立成组（分隔线 + 悬停错误色）；禁用态补 `aria-disabled`
 
 ### 修复
 
