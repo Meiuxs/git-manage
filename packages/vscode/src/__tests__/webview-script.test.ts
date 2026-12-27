@@ -134,7 +134,7 @@ function boot(options: {
   // 主进程会注入图标映射，测试中提供最小可用集合
   (window as unknown as { __ICONS__: Record<string, string> }).__ICONS__ = {
     hideBranches: '<svg></svg>', newBranch: '<svg></svg>', updateSelected: '<svg></svg>',
-    deleteBranch: '<svg></svg>', compareBranch: '<svg></svg>', search: '<svg></svg>',
+    deleteBranch: '<svg></svg>', compareBranch: '<svg></svg>', user: '<svg></svg>', search: '<svg></svg>',
     fetch: '<svg></svg>', favoriteOutline: '<svg></svg>', locate: '<svg></svg>',
     settings: '<svg></svg>', expandAll: '<svg></svg>', collapseAll: '<svg></svg>',
     refresh: '<svg></svg>', cherryPick: '<svg></svg>', sort: '<svg></svg>',
@@ -252,15 +252,15 @@ async function ensureExpanded() {
     expect(env.document.getElementById('branches')!.textContent).not.toContain('feat');
   });
 
-  it('左侧图标列应渲染 12 个图标按钮', () => {
+  it('左侧图标列应渲染 10 个图标按钮', () => {
     const buttons = env.document.querySelectorAll('#sidebar .icon-btn');
-    expect(buttons.length).toBe(12);
+    expect(buttons.length).toBe(10);
   });
 
   it('删除按钮在未选中分支时禁用，选中后可用', async () => {
     // 该用例依赖未选中的初始状态，先刷新一次重置
     const reload = [...env.document.querySelectorAll('#sidebar .icon-btn')] as HTMLElement[];
-    expect(reload[3]!.title).toBe('删除分支');
+    expect(reload[2]!.title).toBe('删除分支');
 
     // 前序用例可能折叠了分组，先展开全部保证分支可见
     const icons = [...env.document.querySelectorAll('#sidebar .icon-btn')] as HTMLElement[];
@@ -274,7 +274,7 @@ async function ensureExpanded() {
     await settle(30);
 
     const after = [...env.document.querySelectorAll('#sidebar .icon-btn')] as HTMLButtonElement[];
-    expect(after[3]!.disabled).toBe(false);
+    expect(after[2]!.disabled).toBe(false);
   });
 
   it('顶部工具栏应渲染搜索框与过滤按钮', () => {
@@ -284,6 +284,17 @@ async function ensureExpanded() {
     for (const label of ['分支', '用户', '日期', '路径']) {
       expect(text).toContain(label);
     }
+  });
+
+  it('顶部工具栏应保留获取远程更新入口（侧栏不再承载 Fetch）', async () => {
+    const toolbar = env.document.getElementById('toolbar')!;
+    const fetchBtn = [...toolbar.querySelectorAll<HTMLButtonElement>('.icon-btn')]
+      .find(b => b.title === '获取远程更新');
+    expect(fetchBtn).toBeTruthy();
+    const before = env.sent.filter(m => m.method === 'fetch').length;
+    fetchBtn!.click();
+    await settle(40);
+    expect(env.sent.filter(m => m.method === 'fetch').length).toBe(before + 1);
   });
 
   it('点击收起分支面板应隐藏分支区', () => {
@@ -369,8 +380,8 @@ async function ensureExpanded() {
   it('只显示我的分支应过滤掉非我的分支', async () => {
     await ensureExpanded();
     const icons = [...env.document.querySelectorAll('#sidebar .icon-btn')] as HTMLButtonElement[];
-    // 第 6 个是「只显示我的分支」
-    icons[5]!.click();
+    // 第 5 个（下标 4）是「只显示我的分支」
+    icons[4]!.click();
     await settle(30);
 
     const text = env.document.getElementById('branch-list')!.textContent ?? '';
@@ -380,7 +391,7 @@ async function ensureExpanded() {
 
     // 再点一次关闭
     const again = [...env.document.querySelectorAll('#sidebar .icon-btn')] as HTMLButtonElement[];
-    again[5]!.click();
+    again[4]!.click();
     await settle(30);
   });
 
@@ -461,8 +472,8 @@ async function ensureExpanded() {
 
   it('视图选项应可关闭图线', async () => {
     const icons = [...env.document.querySelectorAll('#sidebar .icon-btn')] as HTMLButtonElement[];
-    // 倒数第 4 个是设置（视图选项）
-    icons[9]!.click();
+    // 第 8 个（下标 7）是设置（视图选项）
+    icons[7]!.click();
     await settle(30);
 
     const panel = env.document.getElementById('view-options');
@@ -480,7 +491,7 @@ async function ensureExpanded() {
   it('视图选项应可隐藏作者列', async () => {
     // 重新打开视图选项
     const icons = [...env.document.querySelectorAll('#sidebar .icon-btn')] as HTMLButtonElement[];
-    icons[9]!.click();
+    icons[7]!.click();
     await settle(30);
 
     const panel = env.document.getElementById('view-options')!;
@@ -493,7 +504,7 @@ async function ensureExpanded() {
 
   it('排序切换应改变提交顺序', async () => {
     const icons = [...env.document.querySelectorAll('#sidebar .icon-btn')] as HTMLButtonElement[];
-    icons[9]!.click();
+    icons[7]!.click();
     await settle(30);
 
     const panel = env.document.getElementById('view-options')!;
@@ -511,7 +522,7 @@ async function ensureExpanded() {
   it('图线宽度应按行计算，不应挤压提交信息（回归）', async () => {
     // 前序用例可能关闭了图线，先通过视图选项重新打开
     const icons = [...env.document.querySelectorAll('#sidebar .icon-btn')] as HTMLButtonElement[];
-    icons[9]!.click();
+    icons[7]!.click();
     await settle(30);
     const panel = env.document.getElementById('view-options');
     if (panel) {
@@ -544,7 +555,7 @@ async function ensureExpanded() {
 
   it('视图选项菜单应定位在触发按钮附近', async () => {
     const icons = [...env.document.querySelectorAll('#sidebar .icon-btn')] as HTMLButtonElement[];
-    const settingsBtn = icons[9]!;
+    const settingsBtn = icons[7]!;
     // jsdom 不做真实布局，这里模拟按钮位置
     settingsBtn.getBoundingClientRect = () => ({
       bottom: 200, left: 40, top: 170, right: 68, width: 28, height: 30, x: 40, y: 170,
@@ -623,7 +634,7 @@ async function ensureExpanded() {
     // 未合并分支会弹确认，测试中直接确认强制删除
     (env.window as unknown as { confirm: () => boolean }).confirm = () => true;
     const icons = [...env.document.querySelectorAll('#sidebar .icon-btn')] as HTMLButtonElement[];
-    icons[3]!.click();
+    icons[2]!.click();
     await settle(120);
 
     const deleted = env.sent.filter(m => m.method === 'deleteBranch').slice(before)
@@ -648,7 +659,7 @@ async function ensureExpanded() {
 
     // 回归：删除按钮此前因判定条件写错（'delete' vs 'deleteBranch'）从不置灰
     const icons = [...env.document.querySelectorAll('#sidebar .icon-btn')] as HTMLButtonElement[];
-    expect(icons[3]!.disabled).toBe(true);
+    expect(icons[2]!.disabled).toBe(true);
   });
 
   it('切换正则选项后搜索框应保留输入与焦点（回归）', async () => {
@@ -948,7 +959,7 @@ describe('工具栏过滤下拉', () => {
 
     // 回归：删除按钮此前因判定条件写错（'delete' vs 'deleteBranch'）从不置灰
     const icons = [...local.document.querySelectorAll('#sidebar .icon-btn')] as HTMLButtonElement[];
-    expect(icons[3]!.disabled).toBe(true);
+    expect(icons[2]!.disabled).toBe(true);
   });
 });
 

@@ -304,14 +304,13 @@ export const PANEL_SCRIPT = `
 
   // ---- 渲染：左侧图标列 ----
   // 与现有面板一致：12 个图标，顺序对齐 IDEA 分支面板工具栏
+  // 对齐 OpenChamber：侧栏只保留分支作用域动作；刷新与获取远程由工具栏承载
   const SIDEBAR_ITEMS = [
     { key: 'hideBranches', icon: 'hideBranches', title: '收起分支面板', action: 'toggleBranchPanel' },
     { key: 'newBranch', icon: 'newBranch', title: '新建分支', action: 'newBranch' },
-    { key: 'update', icon: 'refresh', title: '刷新', action: 'updateSelected' },
     { key: 'delete', icon: 'deleteBranch', title: '删除分支', action: 'deleteBranch' },
     { key: 'compare', icon: 'compareBranch', title: '分支比较', action: 'compareBranch' },
-    { key: 'myBranches', icon: 'search', title: '只显示我的分支', action: 'toggleMyBranches' },
-    { key: 'fetch', icon: 'fetch', title: '获取远程更新', action: 'fetch' },
+    { key: 'myBranches', icon: 'user', title: '只显示我的分支', action: 'toggleMyBranches' },
     { key: 'favorite', icon: 'favoriteOutline', title: '收藏分支', action: 'toggleFavorite' },
     { key: 'locate', icon: 'locate', title: '定位当前分支', action: 'locateCurrent' },
     { key: 'settings', icon: 'settings', title: '设置', action: 'settings' },
@@ -490,8 +489,9 @@ export const PANEL_SCRIPT = `
 
     box.appendChild(el('span', 'tb-sep'));
 
-    // 右侧操作：图标与顺序对齐 OpenChamber 面板的工具栏
+    // 右侧操作：图标与顺序对齐 OpenChamber 面板的工具栏（VS Code 无状态栏，Fetch 收在工具栏）
     box.appendChild(iconButton('refresh', '刷新', function () { void loadAll(); }));
+    box.appendChild(iconButton('fetch', '获取远程更新', function () { void remoteAction('fetch'); }));
     box.appendChild(iconButton('cherryPick', 'Cherry-pick 选中提交', function () {
       if (!state.selectedCommit) { toast('请先选择提交', true); return; }
       void runCommitAction('cherryPick');
@@ -1068,12 +1068,6 @@ export const PANEL_SCRIPT = `
         return;
       case 'deleteBranch':
         await deleteBranchFlow();
-        return;
-      case 'fetch':
-        await remoteAction('fetch');
-        return;
-      case 'updateSelected':
-        await remoteAction('pull');
         return;
       case 'toggleFavorite':
         await toggleFavorite();
