@@ -44,7 +44,8 @@ import {
   sameDirectory,
 } from './components';
 import type { ProjectMenuOptions, WorktreeInfo } from './components';
-import { showAlertDialog, showConfirmDialog, showCreateBranchDialog, closeAllDialogs, showShortcutsDialog } from './components/dialogs';
+import { showAlertDialog, showConfirmDialog, showCreateBranchDialog, closeAllDialogs, showShortcutsDialog, showStashDialog } from './components/dialogs';
+import { STASHES_REFRESH_EVENT } from './components/stash-group';
 import { showCommandPalette, type CommandPaletteItem } from './components/command-palette';
 import { showSettingsMenu } from './components/settings-menu';
 import { bindResizer } from './components/resizer';
@@ -143,6 +144,7 @@ function persistableStateSignature(): string {
     state.diffViewMode,
     state.sortMode,
     state.displaySettings,
+    state.logOptions,
   ]);
 }
 
@@ -162,6 +164,7 @@ function collectPanelPreferences(): PanelPreferences {
     diffViewMode: state.diffViewMode,
     sortMode: state.sortMode,
     displaySettings: { ...state.displaySettings },
+    logOptions: { ...state.logOptions },
   };
 }
 
@@ -217,6 +220,7 @@ async function hydratePreferences(): Promise<void> {
     s.diffViewMode = prefs.diffViewMode;
     s.sortMode = prefs.sortMode;
     s.displaySettings = { ...prefs.displaySettings };
+    s.logOptions = { ...prefs.logOptions };
   });
   preferenceStateSignature = persistableStateSignature();
   preferencesHydrated = true;
@@ -648,9 +652,11 @@ async function render(): Promise<void> {
       const state = getState();
       const current = state.branches.find(b => b.isCurrent);
       const ws = state.workspace.status;
-      const branchName = current?.name ?? ws?.currentBranch ?? 'HEAD';
+      // 分离 HEAD：没有当前分支且工作区报告 HEAD，用明确文案而非字面 HEAD 提示用户
+      const detached = !current && ws?.currentBranch === 'HEAD';
+      const branchName = detached ? t('status.detachedHead') : (current?.name ?? ws?.currentBranch ?? 'HEAD');
       statusBranchName.textContent = branchName;
-      statusBranchName.title = branchName;
+      statusBranchName.title = detached ? t('workspace.detachedHead') : branchName;
       const upstream = current?.upstream ?? ws?.upstream ?? '';
       statusUpstream.hidden = !upstream;
       statusUpstream.textContent = upstream ? `→ ${upstream}` : '';
@@ -682,6 +688,15 @@ async function render(): Promise<void> {
       statusBusy = true;
       syncStatusButtons();
       if (kind !== 'fetch') progress.start();
+      // 纳入全局进行中状态：期间其它写操作置灰并播报，避免与状态栏同步操作并发
+      const labelKey = kind === 'pull'
+        ? 'branch.pull'
+        : kind === 'push'
+          ? 'branch.push'
+          : kind === 'fetch'
+            ? 'sidebar.fetch'
+            : 'sidebar.refresh';
+      const endOperation = beginOperation(t('op.inProgress', { action: t(labelKey) }));
       try {
         await action();
         if (successKey) {
@@ -690,6 +705,7 @@ async function render(): Promise<void> {
       } catch (e) {
         showOperationError(e, 'op.failed', '[status-bar]', `${kind}_error`);
       } finally {
+        endOperation();
         if (kind !== 'fetch') progress.done();
         statusBusy = false;
         syncStatusButtons();
@@ -747,6 +763,15 @@ async function render(): Promise<void> {
         if (selected) void loadCommitDetail(selected.hash);
       }),
     });
+    // 清除「与本地比较」来源标识时重新加载当前所选提交的差异
+    const onClearDiffsSource = (): void => {
+      const selected = getState().selectedCommit;
+      if (selected) void loadCommitDetail(selected.hash);
+    };
+    window.addEventListener('gm:clear-diffs-source', onClearDiffsSource);
+    disposables.push({
+      dispose: () => window.removeEventListener('gm:clear-diffs-source', onClearDiffsSource),
+    });
     syncStatusBar();
 
     // 左侧图标工具栏 (IntelliJ 风格)：先占位保证三栏顺序，handlers 待依赖面板就绪后接线
@@ -778,7 +803,10 @@ async function render(): Promise<void> {
     /** 同步窄宽分支按钮：当前分支名 + 展开态（与侧栏切换按钮的 aria-expanded 保持一致） */
     const syncBranchChip = (): void => {
       const state = getState();
-      const currentName = state.branches.find(b => b.isCurrent)?.name ?? 'HEAD';
+      const current = state.branches.find(b => b.isCurrent);
+      const ws = state.workspace.status;
+      const detached = !current && ws?.currentBranch === 'HEAD';
+      const currentName = detached ? t('status.detachedHead') : (current?.name ?? 'HEAD');
       const label = t('branch.currentLabel', { name: currentName });
       branchChip.setAttribute('aria-expanded', state.branchPanelHidden ? 'false' : 'true');
       branchChip.setAttribute('aria-label', label);
@@ -1504,6 +1532,21 @@ async function render(): Promise<void> {
       void workspaceComp.refreshNow();
     };
 
+    // 冲突对话框等外部入口请求打开本地更改中的指定文件：切视图、刷新状态并选中该文件
+    const onOpenWorkspaceFile = (event: Event): void => {
+      const path = (event as CustomEvent<{ path?: string }>).detail?.path;
+      if (!path) return;
+      setView('workspace');
+      void (async () => {
+        await workspaceComp.refreshNow();
+        workspaceComp.selectFile(path);
+      })();
+    };
+    window.addEventListener('gm:open-workspace-file', onOpenWorkspaceFile);
+    disposables.push({
+      dispose: () => window.removeEventListener('gm:open-workspace-file', onOpenWorkspaceFile),
+    });
+
     /** 切换右侧页签（本次会话内记忆） */
     const setDetailTab = (tab: 'changes' | 'details'): void => {
       if (activeDetailTab !== tab) schedulePersistPreferences();
@@ -1771,6 +1814,25 @@ async function render(): Promise<void> {
           run: refreshCurrentView,
         },
         {
+          id: 'stash-create',
+          category: 'repository',
+          label: t('stash.create'),
+          keywords: ['stash', 'shelve', '贮藏', '暂存'],
+          disabledReason: busyReason,
+          run: () => {
+            showStashDialog({
+              service,
+              directory: getDir(),
+              onDone: async () => {
+                window.dispatchEvent(new Event(STASHES_REFRESH_EVENT));
+                await loadBranches();
+                await refreshCommits(service, getDir());
+                window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
+              },
+            });
+          },
+        },
+        {
           id: 'fetch',
           category: 'repository',
           label: t('sidebar.fetch'),
@@ -1882,6 +1944,15 @@ async function render(): Promise<void> {
         return;
       }
       if (mod && event.key.toLowerCase() === 'f') {
+        // 对话框 / 大窗口等可见遮罩打开时，不把焦点抢到遮罩背后的搜索框
+        const blockingOverlay = Array.from(document.querySelectorAll<HTMLElement>(
+          '.gm-dialog-overlay, .gm-filediff-overlay, .gm-compare-overlay, .gm-textview-overlay',
+        )).find((element) => (
+          !element.classList.contains('gm-command-overlay')
+          && !element.hidden
+          && element.getAttribute('aria-hidden') !== 'true'
+        ));
+        if (blockingOverlay) return;
         event.preventDefault();
         focusCurrentSearch();
         return;
@@ -2302,6 +2373,8 @@ async function loadCommitDetail(hash: string): Promise<void> {
     setState(s => {
       s.commitDetail = detail;
       s.diffs = diffs;
+      // 选择/刷新提交详情时清除「与本地比较」来源标识
+      s.diffsSource = null;
     });
   } catch (e) {
     if (seq !== commitDetailSeq) return;
@@ -2557,6 +2630,8 @@ async function loadData(options: { reset?: boolean } = {}): Promise<void> {
         s.filteredCommits = [];
         s.commitsHasMore = false;
         s.commitsError = false;
+        s.historySearchActive = false;
+        s.historySearchCount = null;
         s.logBranch = null;
         s.selectedBranch = null;
         s.selectedCommit = null;
@@ -2640,6 +2715,17 @@ async function loadData(options: { reset?: boolean } = {}): Promise<void> {
       });
       // 重应用活动过滤与排序（reset 场景过滤条件已清空，等价于按当前排序模式输出）
       filterCommits();
+      // 首次加载 / 切换仓库后若尚未选中任何提交，自动选中最新的 HEAD，避免右栏大片空态
+      if (reset && !getState().selectedCommit) {
+        const head = commits[0];
+        if (head) {
+          setState(s => {
+            s.selectedCommit = head;
+            s.selectedCommits = new Set([head.hash]);
+          });
+          void loadCommitDetail(head.hash);
+        }
+      }
     }
     console.debug(JSON.stringify({
       prefix: '[main]',

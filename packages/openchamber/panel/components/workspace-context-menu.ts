@@ -25,6 +25,12 @@ export interface WorkspaceMenuActions {
   canEditSource?: boolean;
   /** 当前文件是否为可编辑的文本源文件（二进制/已删除为 false，直接不显示该菜单项） */
   sourceEditable?: boolean;
+  /** 冲突文件：使用当前版本（ours）并标记已解决 */
+  onUseOurs?: () => void;
+  /** 冲突文件：使用传入版本（theirs）并标记已解决 */
+  onUseTheirs?: () => void;
+  /** 冲突文件：保留工作区内容并标记已解决（git add） */
+  onMarkResolved?: () => void;
 }
 
 /** 当前打开的菜单 */
@@ -77,7 +83,38 @@ export function showWorkspaceContextMenu(
   }
   items.push({ action: 'show-diff', label: t('file.showDiff'), run: actions.onShowDiff });
   if (status === 'conflicted') {
-    items.push({ action: 'conflict-hint', label: t('workspace.conflictStageHint'), disabled: true });
+    // 冲突文件提供逐文件解决动作；调用方未提供回调时退回原提示项
+    const hasResolveActions = Boolean(
+      actions.onUseOurs || actions.onUseTheirs || actions.onMarkResolved,
+    );
+    if (hasResolveActions) {
+      if (actions.onUseOurs) {
+        items.push({
+          action: 'use-ours',
+          label: t('workspace.useOurs'),
+          title: t('workspace.useOursTitle'),
+          run: actions.onUseOurs,
+        });
+      }
+      if (actions.onUseTheirs) {
+        items.push({
+          action: 'use-theirs',
+          label: t('workspace.useTheirs'),
+          title: t('workspace.useTheirsTitle'),
+          run: actions.onUseTheirs,
+        });
+      }
+      if (actions.onMarkResolved) {
+        items.push({
+          action: 'mark-resolved',
+          label: t('workspace.markResolved'),
+          title: t('workspace.markResolvedTitle'),
+          run: actions.onMarkResolved,
+        });
+      }
+    } else {
+      items.push({ action: 'conflict-hint', label: t('workspace.conflictStageHint'), disabled: true });
+    }
   }
   items.push({ action: 'copy-path', label: t('workspace.copyPath'), run: actions.onCopyPath });
   const canEditSource = actions.canEditSource !== false;

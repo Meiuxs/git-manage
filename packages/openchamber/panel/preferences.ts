@@ -7,7 +7,7 @@
  */
 
 import type { HostClient, JsonValue } from '@openchamber/sdk';
-import type { DiffViewMode, PanelState } from './state';
+import type { DiffViewMode, LogDisplayOptions, PanelState } from './state';
 
 /** 扩展存储键（全局，不按仓库区分） */
 export const PANEL_PREFERENCES_KEY = 'preferences:panel:v1';
@@ -30,6 +30,8 @@ export interface PanelPreferences {
   diffViewMode: DiffViewMode;
   sortMode: PanelState['sortMode'];
   displaySettings: PanelState['displaySettings'];
+  /** 提交日志选项：排序方式 / 仅第一父 / 隐藏合并提交 */
+  logOptions: LogDisplayOptions;
 }
 
 /** 默认偏好（每次返回新对象，调用方可以安全修改） */
@@ -55,6 +57,7 @@ export function defaultPanelPreferences(): PanelPreferences {
       preferCommitDate: false,
       referencesOnLeft: false,
     },
+    logOptions: { order: 'date', firstParent: false, noMerges: false },
   };
 }
 
@@ -81,6 +84,9 @@ export function normalizePanelPreferences(raw: unknown): PanelPreferences {
 
   const display = data.displaySettings && typeof data.displaySettings === 'object'
     ? data.displaySettings as Record<string, unknown>
+    : {};
+  const logOptions = data.logOptions && typeof data.logOptions === 'object'
+    ? data.logOptions as Record<string, unknown>
     : {};
   const booleanOr = (value: unknown, fallback: boolean): boolean => (
     typeof value === 'boolean' ? value : fallback
@@ -117,6 +123,12 @@ export function normalizePanelPreferences(raw: unknown): PanelPreferences {
       compactReferences: booleanOr(display.compactReferences, defaults.displaySettings.compactReferences),
       preferCommitDate: booleanOr(display.preferCommitDate, defaults.displaySettings.preferCommitDate),
       referencesOnLeft: booleanOr(display.referencesOnLeft, defaults.displaySettings.referencesOnLeft),
+    },
+    // 日志选项：排序方式只认 topo，其余（缺失 / 旧值 / 损坏）一律回退默认的提交日期顺序
+    logOptions: {
+      order: logOptions.order === 'topo' ? 'topo' : defaults.logOptions.order,
+      firstParent: booleanOr(logOptions.firstParent, defaults.logOptions.firstParent),
+      noMerges: booleanOr(logOptions.noMerges, defaults.logOptions.noMerges),
     },
   };
 }

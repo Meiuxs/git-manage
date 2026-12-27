@@ -57,6 +57,27 @@ export interface DiffLine {
 /** 变更文件列表视图模式：auto 按文件集合大小/目录结构自动选择 */
 export type DiffViewMode = 'auto' | 'tree' | 'flat';
 
+/** 提交日志排序方式：date=按提交日期（git 默认顺序），topo=拓扑顺序（--topo-order） */
+export type LogOrder = 'date' | 'topo';
+
+/** 提交日志选项（图选项）：随每次 git log 请求下发，跨会话持久化 */
+export interface LogDisplayOptions {
+  /** 排序方式 */
+  order: LogOrder;
+  /** 仅显示第一父提交（--first-parent） */
+  firstParent: boolean;
+  /** 隐藏合并提交（--no-merges） */
+  noMerges: boolean;
+}
+
+/** 右侧「变更文件」列表的数据来源标识（非 null 时表示不是所选提交自身的改动） */
+export interface DiffsSource {
+  /** local = 与本地（工作区）比较的结果 */
+  kind: 'local';
+  /** 参与比较的提交完整哈希 */
+  hash: string;
+}
+
 /** 文件差异 */
 export interface FileDiff {
   path: string;
@@ -101,6 +122,37 @@ export type WorkspaceSection = 'staged' | 'unstaged';
 /** 差异请求的 section：未跟踪文件单独取值 */
 export type WorkspaceDiffSection = WorkspaceSection | 'untracked';
 
+/** 进行中的操作类型（与 core OperationState 去掉 null 对齐） */
+export type SequenceOperation = 'merge' | 'rebase' | 'cherry-pick' | 'revert';
+
+/** 当前进行中的可续操作；无进行中操作为 null */
+export type OperationState = SequenceOperation | null;
+
+/** 进行中操作的进度（与 core OperationProgress 对齐） */
+export interface OperationProgress {
+  operation: SequenceOperation;
+  /** 变基：当前处理到的提交序号（从 1 开始）；无法得知时为 null */
+  step: number | null;
+  /** 变基：本次变基的提交总数；无法得知时为 null */
+  total: number | null;
+  /** 变基：停在 edit 动作，需要修改后继续 */
+  edit: boolean;
+  /** cherry-pick / revert：序列剩余提交数（含当前停在的提交）；无法得知时为 null */
+  remaining: number | null;
+}
+
+/** 冲突文件差异视图：含冲突标记的工作区文件 / 当前版本 / 传入版本 */
+export type ConflictDiffSide = 'working' | 'ours' | 'theirs';
+
+/** 冲突文件的差异（在 FileDiff 上附带视图、冲突类型与不可用原因） */
+export interface ConflictDiff extends FileDiff {
+  side: ConflictDiffSide;
+  /** 冲突类型：双方修改 / 双方新增 / 当前版本删除 / 传入版本删除 */
+  conflictType?: 'both-modified' | 'both-added' | 'deleted-by-us' | 'deleted-by-them';
+  /** 无法呈现差异的原因：该版本中文件不存在，或文件已不在冲突状态 */
+  unavailable?: 'side-missing' | 'not-conflicted';
+}
+
 /** 工作区文件条目（某侧） */
 export interface WorkspaceFileEntry {
   path: string;
@@ -118,8 +170,10 @@ export interface WorkspaceStatus {
   currentBranch: string;
   /** 是否已有 HEAD（空仓库为 false，Amend 需禁用） */
   hasCommits: boolean;
-  /** 当前进行中的合并/变基操作（无则为 null） */
-  operation?: 'merge' | 'rebase' | null;
+  /** 当前进行中的合并/变基/cherry-pick/revert 操作（无则为 null） */
+  operation?: OperationState;
+  /** 进行中操作的进度（仅 operation 非 null 时由 service 附带） */
+  operationProgress?: OperationProgress | null;
   /** 当前分支的 upstream，如 origin/main；没有则为 null */
   upstream: string | null;
   /** 已配置的远程名，用于无 upstream 时选择推送目标 */
@@ -181,6 +235,10 @@ export interface PanelState {
   commitsHasMore: boolean;
   /** 最近一次提交列表加载是否失败（与「暂无提交」空态区分，视图展示错误条与重试） */
   commitsError: boolean;
+  /** 全历史搜索模式：true 时 allCommits 为服务端按当前搜索/过滤条件查询的结果 */
+  historySearchActive: boolean;
+  /** 全历史搜索命中的提交总数（null 表示未知） */
+  historySearchCount: number | null;
   selectedCommit: CommitInfo | null;
   /** 多选提交哈希集合（不可变替换） */
   selectedCommits: Set<string>;
@@ -230,6 +288,10 @@ export interface PanelState {
   searchRegex: boolean;
   /** 搜索是否大小写敏感 */
   searchCaseSensitive: boolean;
+  /** 提交日志选项：排序方式 / 仅第一父 / 隐藏合并提交（服务端 git log 参数，跨会话持久化） */
+  logOptions: LogDisplayOptions;
+  /** 右侧「变更文件」列表的来源：null = 所选提交自身的改动；否则为比较结果的来源标识 */
+  diffsSource: DiffsSource | null;
 }
 
 /** 创建初始状态 */
@@ -259,6 +321,8 @@ export function createInitialState(): PanelState {
     filteredCommits: [],
     commitsHasMore: false,
     commitsError: false,
+    historySearchActive: false,
+    historySearchCount: null,
     selectedCommit: null,
     selectedCommits: new Set<string>(),
     selectedBranch: null,
@@ -292,7 +356,14 @@ export function createInitialState(): PanelState {
     },
     searchRegex: false,
     searchCaseSensitive: false,
+    logOptions: defaultLogOptions(),
+    diffsSource: null,
   };
+}
+
+/** 默认提交日志选项：按提交日期、包含合并提交与全部父链（即此前的默认行为） */
+export function defaultLogOptions(): LogDisplayOptions {
+  return { order: 'date', firstParent: false, noMerges: false };
 }
 
 /** 状态变更回调 */

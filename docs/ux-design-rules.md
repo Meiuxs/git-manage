@@ -217,3 +217,15 @@
 - `docs/spec-coverage.md`：规格覆盖盘点。
 - `docs/git-version-compat.md`：最低 Git 2.20.0 兼容性约束。
 - `packages/openchamber/I18N.md`：多语言机制与 key 约定。
+
+## 12. 2026-12-28 补充规则（实现已落地）
+
+- **冲突与进行中操作**：merge / rebase / cherry-pick / revert 的继续进行中状态必须在工作区横幅与冲突对话框中可见；对话框按钮语义固定为「继续 / 跳过（rebase、cherry-pick）/ 放弃」，放弃一律二次确认；冲突文件行提供「使用当前版本 / 使用传入版本 / 标记为已解决」三个动作，路径可点击跳转到本地更改并选中；横幅显示变基第 n / m 个提交与 edit 停步提示，序列操作显示剩余提交数。
+- **Reset 对话框**：唯一实现为 `dialogs.ts` 的 `showResetDialog`（带壳、hard 警告 + 二次确认、本地化按钮）；禁止在右键菜单里另写无壳实现。
+- **全历史搜索**：当前已加载列表内无匹配且服务端还有更多提交时，空态提供「在全部历史中搜索」；结果列表上方以独立横幅（位于 listbox 之外）显示总数与「返回」；横幅与空态按钮不得写入 `role="listbox"` 容器内部。
+- **Stashes 分组**：位于左栏 Worktrees 分组下方；空态给出一句用途说明与「贮藏更改…」入口；删除贮藏必须二次确认；进行中操作期间应用 / 弹出 / 删除禁用并以 tooltip 说明原因；折叠状态同步 `aria-expanded` 与 caret。
+- **分离 HEAD**：状态栏与窄宽分支按钮显示「HEAD（分离）」，tooltip 说明下一步处理方式；不得只显示字面 `HEAD`。
+- **可点击文字对比度**：`--gm-faint` 只允许用于纯装饰性文字，禁止用于按钮、链接、空态正文；状态栏刷新时间等可点击文字至少使用 `--gm-subtle`。
+- **窄宽状态栏**：`≤720px` 时 Pull / Push / Fetch 收敛为纯图标（保留 `title` 与 `aria-label`）。
+- **强推安全**：强制推送统一使用 `--force-with-lease`，不得裸用 `--force`。
+- **错误归类**：HTTP 401/403 认证判定必须带边界（`returned error:` / `status` / `HTTP/x.y` 等上下文），禁止裸子串匹配。

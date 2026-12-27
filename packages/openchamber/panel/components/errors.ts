@@ -52,6 +52,20 @@ export function classifyGitError(message: string): string | null {
     || text.includes('本地修改將被檢出操作覆蓋')
   ) return 'op.localChangesOverwritten';
 
+  // 继续/放弃/跳过进行中操作时的状态类错误（先于通用冲突判断，给出更具体的下一步）
+  if (text.includes('没有进行中的')) return 'op.operationNotInProgress';
+  if (text.includes('文件不在冲突状态')) return 'op.fileNotConflicted';
+  if (
+    text.includes('because you have unmerged files')
+    || text.includes('exiting because of an unresolved conflict')
+    || text.includes('you must edit all merge conflicts')
+    || text.includes('fix them up in the work tree')
+  ) return 'op.resolveConflictsFirst';
+  if (text.includes('is now empty, possibly due to conflict resolution')) return 'op.sequenceEmptyCommit';
+  if (text.includes('does not have our version') || text.includes('does not have their version')) {
+    return 'op.fileNotConflicted';
+  }
+
   // 冲突 / 进行中操作
   if (text.includes('conflict') || text.includes('merge conflict')) return 'op.conflict';
   if (
@@ -62,7 +76,11 @@ export function classifyGitError(message: string): string | null {
     || text.includes('merge_head exists')
   ) return 'op.resolveConflictsFirst';
 
-  if (text.includes('update_in_progress') || text.includes('another branch update is already running')) {
+  if (
+    text.includes('update_in_progress')
+    || text.includes('another branch update is already running')
+    || text.includes('operation is already running')
+  ) {
     return 'op.updateInProgress';
   }
 
@@ -106,8 +124,10 @@ export function classifyGitError(message: string): string | null {
     || text.includes('permission denied (publickey')
     || text.includes('access denied')
     || text.includes('host key verification failed')
-    || text.includes('401')
-    || text.includes('403')
+    // 只把带边界的 HTTP 401/403 视为认证失败，避免路径里含 401/403（如 403.html）被误判
+    || /returned error:\s*(?:401|403)\b/.test(text)
+    || /\b(?:401|403)\s+(?:unauthorized|forbidden)\b/.test(text)
+    || /\b(?:status(?:\s+code)?|http(?:\/[\d.]+)?)\s*:?\s*(?:401|403)\b/.test(text)
   ) return 'op.authFailed';
 
   // SSL 证书

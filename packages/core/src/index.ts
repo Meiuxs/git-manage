@@ -57,6 +57,21 @@ export { checkoutSmart } from './git/smart-checkout.js';
 export { listTags, createTag, deleteTag, checkoutTag } from './git/tags.js';
 export type { TagInfo } from './git/tags.js';
 
+// 贮藏（stash）管理：按索引应用 / 弹出 / 删除，支持 --index 与未跟踪文件。
+// staging.ts 的旧 stashPop / stashDrop 只操作最近一条且已占用同名导出，这里以 *At 别名导出。
+export {
+  listStashes,
+  stashCreate,
+  stashApply,
+  stashPop as stashPopAt,
+  stashDrop as stashDropAt,
+  getStashFiles,
+  stashRef,
+  parseStashLine,
+  parseNameStatusZ,
+} from './git/stash.js';
+export type { StashCreateInput, StashCreateResult, StashApplyInput, StashFileEntry } from './git/stash.js';
+
 // worktree 管理
 export {
   listWorktrees,
@@ -141,6 +156,11 @@ export {
   getBlame,
   getCommitRange,
   getGraphLog,
+  buildLogArgs,
+  escapeLogPattern,
+  toGitDate,
+  countLog,
+  resolveRevision,
 } from './git/log.js';
 
 // 文件列表
@@ -179,6 +199,12 @@ export {
   isMerging,
   isRebasing,
   getOperationState,
+  getOperationProgress,
+  continueOperation,
+  abortOperation,
+  skipOperation,
+  isSequenceOperation,
+  getConflictDiff,
 } from './git/conflict.js';
 
 // 分支更新（对齐 IDEA Update Branch / Pull into Current）
@@ -202,6 +228,10 @@ export type {
 // 类型定义
 export type {
   OperationState,
+  SequenceOperation,
+  OperationProgress,
+  ConflictDiff,
+  ConflictDiffSide,
   GitResult,
   GitCommandOptions,
   Branch,
@@ -216,11 +246,14 @@ export type {
   Remote,
   Conflict,
   LogOptions,
+  LogOrder,
+  LogGrepMode,
   WorkspaceSection,
   WorkspaceDiffSection,
   WorkspaceFileEntry,
   WorkspaceStatus,
   SmartCheckoutResult,
+  StashInfo,
 } from './git/types.js';
 
 export { GitError } from './git/types.js';

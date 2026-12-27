@@ -40,7 +40,11 @@ describe('fetchCommitPage', () => {
 
     const page = await fetchCommitPage(service, '/repo', { branch: 'dev', paths: ['src'] });
 
-    expect(getLog).toHaveBeenCalledWith('/repo', 'dev', ['src'], COMMIT_PAGE_SIZE + 1, 0);
+    expect(getLog).toHaveBeenCalledWith('/repo', 'dev', ['src'], COMMIT_PAGE_SIZE + 1, 0, {
+      order: 'date',
+      firstParent: false,
+      noMerges: false,
+    });
     expect(page.commits).toHaveLength(COMMIT_PAGE_SIZE);
     expect(page.hasMore).toBe(true);
   });
@@ -59,6 +63,10 @@ describe('fetchCommitPage', () => {
 
     await fetchCommitPage(service, '/repo', { skip: 100 });
 
-    expect(getLog).toHaveBeenCalledWith('/repo', undefined, undefined, COMMIT_PAGE_SIZE + 1, 100);
+    expect(getLog).toHaveBeenCalledWith('/repo', undefined, undefined, COMMIT_PAGE_SIZE + 1, 100, {
+      order: 'date',
+      firstParent: false,
+      noMerges: false,
+    });
   });
 });

@@ -12,7 +12,7 @@
  */
 
 import { html } from '../html';
-import { getState, setState, Branch, WORKSPACE_REFRESH_EVENT } from '../state';
+import { getState, setState, Branch, WORKSPACE_REFRESH_EVENT, type SequenceOperation } from '../state';
 import { ServiceClient } from '../service';
 import { t } from '../i18n';
 import {
@@ -700,8 +700,16 @@ export function showDateFilterDialog(): void {
   });
 }
 
-/** 显示重置对话框 */
-export function showResetDialog(hash: string, service: ServiceClient, directory: string): void {
+/**
+ * 显示重置对话框
+ * @param onDone 重置成功并刷新分支后的回调（例如刷新提交列表）
+ */
+export function showResetDialog(
+  hash: string,
+  service: ServiceClient,
+  directory: string,
+  onDone?: () => void | Promise<void>,
+): void {
   // 重置模式限定为 git reset 的三种模式字面量，与 service.reset 的 mode 参数联合类型对齐
   let selectedMode: 'soft' | 'mixed' | 'hard' = 'mixed';
 
@@ -781,6 +789,8 @@ export function showResetDialog(hash: string, service: ServiceClient, directory:
         const branches = await service.getBranches(directory);
         if (!overlay.isConnected) return;
         setState(s => { s.branches = branches; });
+        // 重置会移动分支指针，通知调用方刷新提交列表等派生视图
+        if (onDone) await onDone();
       } catch (e) {
         // 失败时保持对话框打开并提示，用户可换模式重试
         showOperationError(e, 'op.resetFailed', '[dialog]', 'reset_branch_error');
@@ -820,10 +830,11 @@ export function showResetDialog(hash: string, service: ServiceClient, directory:
 /**
  * 显示"跳转到引用"对话框
  * 跳转逻辑由调用方通过 onSubmit 注入，本函数只负责输入收集与结果反馈：
- * onSubmit 返回 true 关闭对话框；返回 false 在对话框内显示未找到提示且保持打开
- * @param onSubmit 提交查询的回调，入参为去除首尾空白后的查询串，返回是否跳转成功
+ * onSubmit 返回 true 关闭对话框；返回 false 在对话框内显示未找到提示且保持打开；
+ * 返回 Promise 时等待其完成（期间显示「查找中」并禁用确定按钮，防止重复提交）
+ * @param onSubmit 提交查询的回调，入参为去除首尾空白后的查询串，返回是否跳转成功（可异步）
  */
-export function showGotoDialog(onSubmit: (query: string) => boolean): void {
+export function showGotoDialog(onSubmit: (query: string) => boolean | Promise<boolean>): void {
   const kit = new KitHandles();
   const overlay = html`
     <div class="gm-dialog-overlay">
@@ -844,23 +855,25 @@ export function showGotoDialog(onSubmit: (query: string) => boolean): void {
   const inputHost = overlay.querySelector('[data-goto-input]') as HTMLElement;
   const errorHost = overlay.querySelector('[data-goto-error]') as HTMLElement;
 
-  // 当前输入值与错误提示（Kit 单向受控 + Banner update 联动）
+  // 当前输入值与提示（Kit 单向受控 + Banner update 联动）
   let value = '';
-  let errorText = '';
+  let noticeText = '';
+  // 提示色调：未找到为 error，异步查找进行中为 info
+  let noticeTone: 'error' | 'info' = 'error';
 
-  // 错误提示用 Kit Banner（tone=error），errorText 为空时移除节点、非空时重新挂载
-  let errorBanner: BannerHandle | null = null;
-  const renderError = (): void => {
-    if (!errorText) {
-      errorBanner?.dispose();
-      errorBanner = null;
+  // 提示用 Kit Banner，noticeText 为空时移除节点、非空时重新挂载
+  let noticeBanner: BannerHandle | null = null;
+  const renderNotice = (): void => {
+    if (!noticeText) {
+      noticeBanner?.dispose();
+      noticeBanner = null;
       errorHost.replaceChildren();
       return;
     }
-    if (errorBanner) {
-      errorBanner.update({ title: errorText });
+    if (noticeBanner) {
+      noticeBanner.update({ tone: noticeTone, title: noticeText });
     } else {
-      errorBanner = mountErrorBanner(kit, errorHost, { tone: 'error', title: errorText });
+      noticeBanner = mountErrorBanner(kit, errorHost, { tone: noticeTone, title: noticeText });
     }
   };
 
@@ -869,9 +882,10 @@ export function showGotoDialog(onSubmit: (query: string) => boolean): void {
     placeholder: t('goto.placeholder'),
     onChange: (next) => {
       value = next;
-      // 输入变化后清除上一次的失败提示
-      errorText = '';
-      renderError();
+      // 输入变化后清除上一次的失败提示（查找进行中除外）
+      if (pending) return;
+      noticeText = '';
+      renderNotice();
     },
   });
 
@@ -881,6 +895,8 @@ export function showGotoDialog(onSubmit: (query: string) => boolean): void {
   let untrack: (() => void) | null = null;
   let shell: DialogShellHandle | null = null;
   let closed = false;
+  /** 异步查找进行中：期间禁用确定按钮并忽略重复提交 */
+  let pending = false;
   const close = () => {
     if (closed) return;
     closed = true;
@@ -893,16 +909,52 @@ export function showGotoDialog(onSubmit: (query: string) => boolean): void {
   };
   untrack = registerDialogClose(close);
 
-  /** 确认跳转：空输入不提交，失败时显示提示且不关闭 */
+  /** 显示「未找到」并保持对话框打开 */
+  const showNotFound = (): void => {
+    noticeTone = 'error';
+    noticeText = t('goto.notFound');
+    renderNotice();
+  };
+
+  /** 确认跳转：空输入不提交，失败时显示提示且不关闭；异步结果出来前保持打开 */
   const submit = () => {
     const query = value.trim();
-    if (!query) return;
-    if (onSubmit(query)) {
-      close();
+    if (!query || pending) return;
+    let result: boolean | Promise<boolean>;
+    try {
+      result = onSubmit(query);
+    } catch {
+      showNotFound();
       return;
     }
-    errorText = t('goto.notFound');
-    renderError();
+    if (typeof result === 'boolean') {
+      if (result) close();
+      else showNotFound();
+      return;
+    }
+    pending = true;
+    okButton.update({ disabled: true, loading: true });
+    noticeTone = 'info';
+    noticeText = t('goto.searching');
+    renderNotice();
+    result.then(
+      (ok) => {
+        pending = false;
+        if (closed) return;
+        okButton.update({ disabled: false, loading: false });
+        noticeText = '';
+        renderNotice();
+        if (ok) close();
+        else showNotFound();
+      },
+      () => {
+        pending = false;
+        if (closed) return;
+        okButton.update({ disabled: false, loading: false });
+        noticeText = '';
+        showNotFound();
+      },
+    );
   };
 
   mountBtn(kit, overlay.querySelector('[data-goto-cancel]') as HTMLElement, {
@@ -910,7 +962,7 @@ export function showGotoDialog(onSubmit: (query: string) => boolean): void {
     variant: 'secondary',
     onClick: close,
   });
-  mountBtn(kit, overlay.querySelector('[data-goto-ok]') as HTMLElement, {
+  const okButton = mountBtn(kit, overlay.querySelector('[data-goto-ok]') as HTMLElement, {
     label: t('goto.ok'),
     onClick: submit,
   });
@@ -2094,33 +2146,94 @@ export function showAlertDialog(message: string, titleKey = 'dialog.error', copy
   });
 }
 
-/** 合并/变基冲突对话框参数 */
+/** 每种进行中操作在冲突对话框里的文案与提示键 */
+const CONFLICT_MODE_TEXT: Record<SequenceOperation, {
+  title: string;
+  desc: string;
+  hint: string;
+  abort: string;
+  aborted: string;
+  abortFailed: string;
+  continueLabel?: string;
+  continued?: string;
+  continueFailed?: string;
+}> = {
+  merge: {
+    title: 'conflict.title',
+    desc: 'conflict.desc',
+    hint: 'conflict.resolveHint',
+    abort: 'conflict.abort',
+    aborted: 'conflict.aborted',
+    abortFailed: 'conflict.abortFailed',
+  },
+  rebase: {
+    title: 'conflict.rebaseTitle',
+    desc: 'conflict.rebaseDesc',
+    hint: 'conflict.rebaseHint',
+    abort: 'conflict.abortRebase',
+    aborted: 'conflict.abortedRebase',
+    abortFailed: 'conflict.abortRebaseFailed',
+    continueLabel: 'conflict.continueRebase',
+    continued: 'conflict.continuedRebase',
+    continueFailed: 'conflict.continueRebaseFailed',
+  },
+  'cherry-pick': {
+    title: 'conflict.cherryPickTitle',
+    desc: 'conflict.cherryPickDesc',
+    hint: 'conflict.sequenceHint',
+    abort: 'conflict.abortCherryPick',
+    aborted: 'conflict.abortedCherryPick',
+    abortFailed: 'conflict.abortCherryPickFailed',
+    continueLabel: 'conflict.continueCherryPick',
+    continued: 'conflict.continuedCherryPick',
+    continueFailed: 'conflict.continueCherryPickFailed',
+  },
+  revert: {
+    title: 'conflict.revertTitle',
+    desc: 'conflict.revertDesc',
+    hint: 'conflict.sequenceHint',
+    abort: 'conflict.abortRevert',
+    aborted: 'conflict.abortedRevert',
+    abortFailed: 'conflict.abortRevertFailed',
+    continueLabel: 'conflict.continueRevert',
+    continued: 'conflict.continuedRevert',
+    continueFailed: 'conflict.continueRevertFailed',
+  },
+};
+
+/** 合并/变基/cherry-pick/revert 冲突对话框参数 */
 export interface MergeConflictDialogOptions {
   /** 冲突文件路径列表（仓库相对路径） */
   conflicts: string[];
-  /** 冲突来源操作：merge（默认，兼容旧调用）或 rebase */
-  mode?: 'merge' | 'rebase';
-  /** 放弃合并/变基回调：执行 git merge --abort / rebase --abort 并刷新界面；失败时抛出异常由对话框提示 */
+  /** 冲突来源操作：merge（默认，兼容旧调用）、rebase、cherry-pick 或 revert */
+  mode?: SequenceOperation;
+  /** 放弃操作回调：执行对应 --abort 并刷新界面；失败时抛出异常由对话框提示 */
   onAbort: () => Promise<void>;
-  /** 继续变基回调：仅 rebase 模式且传入时显示「Continue Rebase」按钮 */
+  /** 继续操作回调：传入时显示继续按钮（等价于各子命令的 --continue） */
   onContinue?: () => Promise<void>;
+  /** 跳过当前提交回调：仅 rebase / cherry-pick 传入时显示跳过按钮 */
+  onSkip?: () => Promise<void>;
+  /** 点击冲突文件路径的回调（通常是切到本地更改视图并选中该文件） */
+  onOpenFile?: (path: string) => void;
+  /** 逐文件解决回调（当前版本 / 传入版本 / 标记已解决）；成功后该行从列表移除 */
+  onResolve?: (path: string, action: 'ours' | 'theirs' | 'mark-resolved') => Promise<void>;
 }
 
 /**
- * 合并/变基冲突对话框
- * 对齐 IDEA 的冲突提示：列出具体冲突文件，引导用户解决后提交/继续变基，
- * 或直接放弃合并/变基恢复到操作前状态。
- * @param options 冲突文件、模式与放弃/继续回调
+ * 合并/变基/cherry-pick/revert 冲突对话框
+ * 对齐 IDEA 的冲突提示：列出具体冲突文件，引导用户解决后提交/继续操作，
+ * 或直接放弃恢复到操作前状态。
+ * @param options 冲突文件、模式与放弃/继续/跳过/逐文件解决回调
  */
 export function showMergeConflictDialog(options: MergeConflictDialogOptions): void {
-  const mode = options.mode ?? 'merge';
-  const isRebase = mode === 'rebase';
-  const titleKey = isRebase ? 'conflict.rebaseTitle' : 'conflict.title';
-  const descKey = isRebase ? 'conflict.rebaseDesc' : 'conflict.desc';
-  const hintKey = isRebase ? 'conflict.rebaseHint' : 'conflict.resolveHint';
-  const abortLabelKey = isRebase ? 'conflict.abortRebase' : 'conflict.abort';
-  const abortedKey = isRebase ? 'conflict.abortedRebase' : 'conflict.aborted';
-  const abortFailedKey = isRebase ? 'conflict.abortRebaseFailed' : 'conflict.abortFailed';
+  const mode: SequenceOperation = options.mode ?? 'merge';
+  const text = CONFLICT_MODE_TEXT[mode];
+  const titleKey = text.title;
+  const descKey = text.desc;
+  const hintKey = text.hint;
+  const abortLabelKey = text.abort;
+  const abortedKey = text.aborted;
+  const abortFailedKey = text.abortFailed;
 
   const kit = new KitHandles();
   const overlay = html`
@@ -2141,15 +2254,65 @@ export function showMergeConflictDialog(options: MergeConflictDialogOptions): vo
     count: options.conflicts.length,
   });
   const list = overlay.querySelector('[data-conflict-list]') as HTMLElement;
+  const resolveRow = async (
+    row: HTMLElement,
+    file: string,
+    action: 'ours' | 'theirs' | 'mark-resolved',
+  ): Promise<void> => {
+    if (!options.onResolve) return;
+    const buttons = Array.from(row.querySelectorAll<HTMLButtonElement>('.gm-conflict-action'));
+    for (const button of buttons) button.disabled = true;
+    try {
+      await options.onResolve(file, action);
+      row.remove();
+      if (list.querySelector('.gm-conflict-row') === null) list.hidden = true;
+    } catch (e: unknown) {
+      const message = errorText(e);
+      const payload = formatOperationError(message, 'workspace.resolveFailed');
+      void host.toast({ kind: 'error', ...payload, dismiss: true }).catch(() => {});
+      for (const button of buttons) button.disabled = false;
+    }
+  };
   if (options.conflicts.length > 0) {
     for (const file of options.conflicts) {
       const row = document.createElement('div');
       row.className = 'gm-conflict-row';
-      const pathEl = document.createElement('span');
-      pathEl.className = 'gm-conflict-path';
+      row.dataset.path = file;
+      // 路径可点击时用按钮语义，键盘与读屏都能到达
+      const pathEl = options.onOpenFile
+        ? document.createElement('button')
+        : document.createElement('span');
+      pathEl.className = options.onOpenFile
+        ? 'gm-conflict-path gm-conflict-path--link'
+        : 'gm-conflict-path';
+      if (pathEl instanceof HTMLButtonElement) {
+        pathEl.type = 'button';
+        pathEl.addEventListener('click', () => options.onOpenFile?.(file));
+      }
       pathEl.title = file;
       pathEl.textContent = file;
       row.appendChild(pathEl);
+      if (options.onResolve) {
+        const actionsEl = document.createElement('span');
+        actionsEl.className = 'gm-conflict-actions';
+        const actionDefs: Array<{ action: 'ours' | 'theirs' | 'mark-resolved'; labelKey: string }> = [
+          { action: 'ours', labelKey: 'workspace.useOurs' },
+          { action: 'theirs', labelKey: 'workspace.useTheirs' },
+          { action: 'mark-resolved', labelKey: 'workspace.markResolved' },
+        ];
+        for (const def of actionDefs) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'gm-conflict-action';
+          button.dataset.conflictAction = def.action;
+          button.textContent = t(def.labelKey);
+          button.addEventListener('click', () => {
+            void resolveRow(row, file, def.action);
+          });
+          actionsEl.appendChild(button);
+        }
+        row.appendChild(actionsEl);
+      }
       list.appendChild(row);
     }
   } else {
@@ -2157,16 +2320,18 @@ export function showMergeConflictDialog(options: MergeConflictDialogOptions): vo
   }
   document.body.appendChild(overlay);
 
-  // 变基模式且提供了继续回调时，在「放弃」按钮左侧动态插入「继续变基」
-  let continueSlot: HTMLElement | null = null;
-  if (isRebase && options.onContinue) {
+  // 提供了继续/跳过回调时，在「放弃」按钮左侧动态插入对应按钮
+  const addActionSlot = (datasetKey: string): HTMLElement => {
     const actions = overlay.querySelector('.gm-dialog-actions') as HTMLElement;
     const abortSlot = overlay.querySelector('[data-conflict-abort]') as HTMLElement;
-    continueSlot = document.createElement('div');
-    continueSlot.className = 'gm-dialog-slot';
-    continueSlot.dataset.conflictContinue = '';
-    actions.insertBefore(continueSlot, abortSlot);
-  }
+    const slot = document.createElement('div');
+    slot.className = 'gm-dialog-slot';
+    slot.dataset[datasetKey] = '';
+    actions.insertBefore(slot, abortSlot);
+    return slot;
+  };
+  const continueSlot: HTMLElement | null = options.onContinue ? addActionSlot('conflictContinue') : null;
+  const skipSlot: HTMLElement | null = options.onSkip ? addActionSlot('conflictSkip') : null;
 
   let closed = false;
   let untrack: (() => void) | null = null;
@@ -2203,16 +2368,21 @@ export function showMergeConflictDialog(options: MergeConflictDialogOptions): vo
   let pending = false;
   let abortHandle: ButtonHandle | null = null;
   let continueHandle: ButtonHandle | null = null;
+  let skipHandle: ButtonHandle | null = null;
   const setPending = (value: boolean): void => {
     pending = value;
     abortHandle?.update({ disabled: value });
     continueHandle?.update({ disabled: value });
+    skipHandle?.update({ disabled: value });
   };
 
   if (continueSlot && options.onContinue) {
     const onContinue = options.onContinue;
+    const continueLabel = text.continueLabel ?? 'conflict.continueRebase';
+    const continuedKey = text.continued ?? 'conflict.continuedRebase';
+    const continueFailedKey = text.continueFailed ?? 'conflict.continueRebaseFailed';
     continueHandle = mountBtn(kit, continueSlot, {
-      label: t('conflict.continueRebase'),
+      label: t(continueLabel),
       variant: 'default',
       onClick: () => {
         if (pending) return;
@@ -2220,12 +2390,43 @@ export function showMergeConflictDialog(options: MergeConflictDialogOptions): vo
         void onContinue()
           .then(() => {
             close();
-            void host.toast({ kind: 'success', message: t('conflict.continuedRebase') }).catch(() => {});
+            void host.toast({ kind: 'success', message: t(continuedKey) }).catch(() => {});
           })
           .catch((e: unknown) => {
             const message = errorText(e);
-            console.error(JSON.stringify({ prefix: '[dialog]', event: 'rebase_continue_error', error: message }));
-            const payload = formatOperationError(message, 'conflict.continueRebaseFailed');
+            console.error(JSON.stringify({ prefix: '[dialog]', event: `${mode}_continue_error`, error: message }));
+            const payload = formatOperationError(message, continueFailedKey);
+            void host.toast({
+              kind: 'error',
+              ...payload,
+              dismiss: true,
+            }).catch(() => {});
+          })
+          .finally(() => {
+            if (!closed) setPending(false);
+            else pending = false;
+          });
+      },
+    });
+  }
+
+  if (skipSlot && options.onSkip) {
+    const onSkip = options.onSkip;
+    skipHandle = mountBtn(kit, skipSlot, {
+      label: t('conflict.skip'),
+      variant: 'secondary',
+      onClick: () => {
+        if (pending) return;
+        setPending(true);
+        void onSkip()
+          .then(() => {
+            close();
+            void host.toast({ kind: 'info', message: t('conflict.skipped') }).catch(() => {});
+          })
+          .catch((e: unknown) => {
+            const message = errorText(e);
+            console.error(JSON.stringify({ prefix: '[dialog]', event: `${mode}_skip_error`, error: message }));
+            const payload = formatOperationError(message, 'conflict.skipFailed');
             void host.toast({
               kind: 'error',
               ...payload,
@@ -2246,7 +2447,7 @@ export function showMergeConflictDialog(options: MergeConflictDialogOptions): vo
     onClick: () => {
       if (pending) return;
       setPending(true);
-      const errorEvent = isRebase ? 'rebase_abort_error' : 'merge_abort_error';
+      const errorEvent = `${mode}_abort_error`;
       void options.onAbort()
         .then(() => {
           close();
@@ -2379,6 +2580,119 @@ export function showPromptDialog(
   focusFirstDialogControl(overlay, kitInputOf(fieldsEl));
 }
 
+
+/** 贮藏更改对话框参数 */
+export interface StashDialogOptions {
+  service: ServiceClient;
+  directory: string;
+  /** 创建完成（含工作区无可贮藏内容）后的回调 */
+  onDone?: () => void | Promise<void>;
+}
+
+/**
+ * 「贮藏更改」对话框：消息、包含未跟踪文件、保留已暂存内容
+ * 成功后提示并派发工作区刷新事件；失败保留对话框并给出可读原因。
+ */
+export function showStashDialog(options: StashDialogOptions): void {
+  const kit = new KitHandles();
+  let message = '';
+  let includeUntracked = false;
+  let keepIndex = false;
+  const overlay = html`
+    <div class="gm-dialog-overlay">
+      <div class="gm-dialog-panel gm-dialog-panel--w360">
+        <div class="gm-dialog-title">${t('stash.create')}</div>
+        <div class="gm-dialog-label">${t('stash.messageLabel')}</div>
+        <div data-stash-message class="gm-dialog-slot"></div>
+        <div data-stash-untracked class="gm-dialog-slot gm-dialog-slot--mb8"></div>
+        <div data-stash-keep class="gm-dialog-slot gm-dialog-slot--mb8"></div>
+        <div class="gm-dialog-actions">
+          <div data-stash-cancel class="gm-dialog-slot"></div>
+          <div data-stash-ok class="gm-dialog-slot"></div>
+        </div>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+
+  let closed = false;
+  let untrack: (() => void) | null = null;
+  let shell: DialogShellHandle | null = null;
+  const close = (): void => {
+    if (closed) return;
+    closed = true;
+    untrack?.();
+    untrack = null;
+    shell?.dispose();
+    shell = null;
+    kit.disposeAll();
+    overlay.remove();
+  };
+  untrack = registerDialogClose(close);
+
+  mountField(kit, overlay.querySelector('[data-stash-message]') as HTMLElement, {
+    value: '',
+    placeholder: t('stash.messagePlaceholder'),
+    onChange: (next) => { message = next; },
+  });
+  mountCheck(kit, overlay.querySelector('[data-stash-untracked]') as HTMLElement, {
+    label: t('stash.includeUntracked'),
+    checked: false,
+    onChange: (next) => { includeUntracked = next; },
+  });
+  mountCheck(kit, overlay.querySelector('[data-stash-keep]') as HTMLElement, {
+    label: t('stash.keepIndex'),
+    checked: false,
+    onChange: (next) => { keepIndex = next; },
+  });
+  mountBtn(kit, overlay.querySelector('[data-stash-cancel]') as HTMLElement, {
+    label: t('dialog.cancel'),
+    variant: 'secondary',
+    onClick: close,
+  });
+  let pending = false;
+  const okHandle = mountBtn(kit, overlay.querySelector('[data-stash-ok]') as HTMLElement, {
+    label: t('stash.create'),
+    variant: 'default',
+    onClick: () => {
+      if (pending) return;
+      pending = true;
+      okHandle.update({ disabled: true, loading: true });
+      void (async () => {
+        try {
+          const result = await options.service.createStash(options.directory, {
+            ...(message.trim() ? { message: message.trim() } : {}),
+            ...(includeUntracked ? { includeUntracked: true } : {}),
+            ...(keepIndex ? { keepIndex: true } : {}),
+          });
+          if (!overlay.isConnected) return;
+          close();
+          void host.toast({
+            kind: result.created ? 'success' : 'info',
+            message: t(result.created ? 'stash.created' : 'stash.noneCreated'),
+          }).catch(() => {});
+          window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
+          if (options.onDone) await options.onDone();
+        } catch (e) {
+          const raw = errorText(e);
+          console.error(JSON.stringify({ prefix: '[dialog]', event: 'stash_create_error', error: raw }));
+          const payload = formatOperationError(raw, 'stash.actionFailed');
+          void host.toast({ kind: 'error', ...payload, dismiss: true }).catch(() => {});
+          if (!closed) {
+            pending = false;
+            okHandle.update({ disabled: false, loading: false });
+          }
+        }
+      })();
+    },
+  });
+
+  shell = setupDialogShell(overlay, { onEscape: close });
+  focusFirstDialogControl(overlay, kitInputOf(overlay));
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) close();
+  });
+}
 
 /**
  * 快捷键帮助面板

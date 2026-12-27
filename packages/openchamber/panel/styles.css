@@ -1056,6 +1056,103 @@ select:focus-visible,
   height: 20px;
 }
 
+/* 空态操作区：清除筛选 + 在全部历史中搜索 */
+.gm-commit-empty-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+/* 全历史搜索结果横幅：位于列表上方，说明结果来源并提供返回入口 */
+.gm-commit-history-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 6px 10px;
+  background: var(--gm-accent-tint);
+  color: var(--gm-fg);
+  font-size: var(--gm-text-2xs);
+}
+
+.gm-commit-history-banner[hidden] {
+  display: none;
+}
+
+/* Stashes 分组头部的「贮藏更改」按钮（贴合分组头右侧） */
+.gm-stash-add-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: auto;
+  min-width: 18px;
+  min-height: 18px;
+  padding: 0 4px;
+  border: none;
+  border-radius: var(--gm-control-radius);
+  background: transparent;
+  color: var(--gm-muted);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-sm);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.gm-stash-add-btn:hover {
+  background: var(--gm-hover);
+  color: var(--gm-fg);
+}
+
+.gm-stash-add-btn:focus-visible {
+  outline: 2px solid var(--gm-focus);
+  outline-offset: -2px;
+}
+
+/* 「与本地比较」的来源标识：说明当前变更文件来自哪个提交与工作区的比较 */
+.gm-file-diff-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 0 4px;
+  border-radius: var(--gm-control-radius);
+  background: var(--gm-accent-tint);
+  color: var(--gm-fg);
+  font-size: var(--gm-text-2xs);
+  white-space: nowrap;
+}
+
+.gm-file-diff-source-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gm-file-diff-source-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  min-height: 18px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: var(--gm-text-label);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.gm-file-diff-source-close:hover {
+  color: var(--gm-accent);
+}
+
+.gm-file-diff-source-close:focus-visible {
+  outline: 2px solid var(--gm-focus);
+  outline-offset: -2px;
+}
+
 /* 提交列表加载失败：错误条 + 重试，与「暂无提交」空态明确区分 */
 .gm-commit-error {
   display: flex;
@@ -3529,7 +3626,8 @@ body.gm-resizing-v {
 }
 .gm-dialog-input:focus {
   outline: none;
-  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--gm-fg) 34%, transparent);
+  /* 与其它输入控件统一：1px 焦点色 + 焦点环 */
+  box-shadow: inset 0 0 0 1px var(--gm-focus), var(--gm-focus-ring);
 }
 
 /* 确认消息正文（可换行） */
@@ -3648,6 +3746,60 @@ body.gm-resizing-v {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 冲突文件路径按钮态（可点击跳转到本地更改）：去掉按钮默认外观，保留路径排版 */
+.gm-conflict-path--link {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.gm-conflict-path--link:hover,
+.gm-conflict-path--link:focus-visible {
+  color: var(--gm-accent);
+  text-decoration: underline;
+}
+
+/* 冲突文件逐文件解决动作（接受当前 / 传入版本、标记已解决） */
+.gm-conflict-actions {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 4px;
+}
+
+.gm-conflict-action {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 2px 6px;
+  border: none;
+  border-radius: var(--gm-control-radius);
+  background: transparent;
+  color: var(--gm-muted);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-2xs);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.gm-conflict-action:hover:not(:disabled) {
+  background: var(--gm-hover);
+  color: var(--gm-fg);
+}
+
+.gm-conflict-action:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.gm-conflict-action:focus-visible {
+  outline: 2px solid var(--gm-focus);
+  outline-offset: -2px;
 }
 
 /* 路径树列表容器（运行时 height/overflow 由 CSS 承担） */
@@ -4584,7 +4736,8 @@ body.gm-resizing-v {
   border: none;
   padding: 0 2px;
   background: transparent;
-  color: var(--gm-faint);
+  /* 可点击元素使用 --gm-subtle，保证对比度高于装饰性的 --gm-faint */
+  color: var(--gm-subtle);
   font-family: var(--gm-font);
   font-size: var(--gm-text-2xs);
   font-variant-numeric: tabular-nums;
@@ -4660,6 +4813,17 @@ body.gm-resizing-v {
 
   .gm-status-command-btn span {
     display: none;
+  }
+}
+
+/* 窄栏（侧栏面板）下状态栏的 Pull / Push / Fetch 只留图标，避免换行占满首屏 */
+@media (max-width: 720px) {
+  .gm-status-btn span {
+    display: none;
+  }
+
+  .gm-status-btn {
+    padding: 0 5px;
   }
 }
 

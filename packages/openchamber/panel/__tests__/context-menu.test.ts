@@ -6,7 +6,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { showContextMenu, showCommitContextMenu, showTagContextMenu, hideContextMenu, isMergeConflictFailure, resolveUpdateTargets } from '../components/context-menu';
 import { host } from '../host';
 import { getState, setState, createInitialState, Branch, CommitInfo, FileDiff, WORKSPACE_REFRESH_EVENT } from '../state';
-import { setLocale, t } from '../i18n';
+import { setLocale } from '../i18n';
 import { ServiceClient, DeleteBranchResult } from '../service';
 import { expectThemedClass, expectNoHardcodedHex } from './theme-helpers';
 
@@ -81,6 +81,10 @@ function createMockService(): ServiceClient {
     rebaseBranch: vi.fn().mockResolvedValue(undefined),
     rebaseAbort: vi.fn().mockResolvedValue(undefined),
     rebaseContinue: vi.fn().mockResolvedValue(undefined),
+    continueOperation: vi.fn().mockResolvedValue(undefined),
+    abortOperation: vi.fn().mockResolvedValue({ success: true, status: {} }),
+    skipOperation: vi.fn().mockResolvedValue({ success: true, status: {} }),
+    resolveConflict: vi.fn().mockResolvedValue({ success: true, status: {} }),
     updateBranches: vi.fn().mockResolvedValue({ results: [] }),
     pullIntoCurrent: vi.fn().mockResolvedValue({ results: [] }),
     pull: vi.fn().mockResolvedValue(undefined),
@@ -287,14 +291,14 @@ describe('context-menu', () => {
     return branchInput();
   }
 
-  /** 重置对话框确定按钮（右键菜单自带的 showResetDialog 为自绘 gm-ctx-btn，非 Kit） */
+  /** 重置对话框确定按钮（dialogs.ts 统一实现，Kit mountButton） */
   function resetOkButton(): HTMLElement | null {
-    return document.getElementById('reset-ok');
+    return document.querySelector('[data-reset-ok] .oc-sdk-btn') as HTMLElement | null;
   }
 
-  /** 重置对话框取消按钮（右键菜单自带 showResetDialog 自绘） */
+  /** 重置对话框取消按钮（dialogs.ts 统一实现，Kit mountButton） */
   function resetCancelButton(): HTMLElement | null {
-    return document.getElementById('reset-cancel');
+    return document.querySelector('[data-reset-cancel] .oc-sdk-btn') as HTMLElement | null;
   }
 
   /** 强制删除对话框确定按钮（Kit mountButton，destructive） */
@@ -551,7 +555,7 @@ describe('context-menu', () => {
       findMenuItem(getMenu(), '更新分支')!.click();
       await flush(40);
 
-      const rows = Array.from(document.querySelectorAll('.gm-conflict-row'));
+      const rows = Array.from(document.querySelectorAll('.gm-conflict-row .gm-conflict-path'));
       expect(rows.map(row => row.textContent)).toEqual(['a.ts', 'dir/b.ts']);
 
       const abortButton = document.querySelector('[data-conflict-abort] .oc-sdk-btn') as HTMLButtonElement;
@@ -583,7 +587,7 @@ describe('context-menu', () => {
       await flush(40);
 
       expect(document.querySelectorAll('.gm-conflict-row')).toHaveLength(1);
-      expect(document.querySelector('.gm-conflict-row')?.textContent).toBe('src/x.ts');
+      expect(document.querySelector('.gm-conflict-row .gm-conflict-path')?.textContent).toBe('src/x.ts');
     });
 
     it('工作区状态读取失败时应从 git 错误输出解析冲突文件', async () => {
@@ -597,7 +601,7 @@ describe('context-menu', () => {
       findMenuItem(getMenu(), '变基到此分支')!.click();
       await flush(40);
 
-      expect(document.querySelector('.gm-conflict-row')?.textContent).toBe('package.json');
+      expect(document.querySelector('.gm-conflict-row .gm-conflict-path')?.textContent).toBe('package.json');
     });
 
     it('isMergeConflictFailure 应识别冲突与未合并文件错误', () => {
@@ -1277,7 +1281,7 @@ describe('context-menu', () => {
       expect(document.getElementById('git-context-menu')).toBeNull();
     });
 
-    it('点击重置应打开对话框并按默认 soft 模式执行', async () => {
+    it('点击重置应打开对话框并按默认 mixed 模式执行', async () => {
       const service = createMockService();
       showCommitContextMenu(createContextMenuEvent(), createCommit(), service, DIRECTORY);
 
@@ -1290,7 +1294,7 @@ describe('context-menu', () => {
       okButton!.click();
       await flush();
 
-      expect(service.reset).toHaveBeenCalledWith(DIRECTORY, 'abc123', 'soft');
+      expect(service.reset).toHaveBeenCalledWith(DIRECTORY, 'abc123', 'mixed');
       // 对话框已关闭
       expect(resetOkButton()).toBeNull();
     });
@@ -1577,7 +1581,7 @@ describe('context-menu', () => {
       expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ kind: 'error' }));
     });
 
-    it('Cherry-pick 冲突时应提示冲突而非通用失败', async () => {
+    it('Cherry-pick 冲突时应打开冲突对话框并提供继续/跳过/放弃入口', async () => {
       const err = new Error('error: could not apply abc123... conflict in file.ts');
       const service = createMockService();
       vi.mocked(service.cherryPick).mockRejectedValue(err);
@@ -1586,8 +1590,12 @@ describe('context-menu', () => {
       findMenuItem(getMenu(), 'Cherry-pick')!.click();
       await flush();
 
-      const toastArg = toastMock.mock.calls.at(-1)?.[0] as { message: string } | undefined;
-      expect(toastArg?.message).toContain('冲突');
+      const dialog = document.querySelector('.gm-dialog-overlay');
+      expect(dialog).toBeTruthy();
+      expect(dialog?.textContent).toContain('冲突');
+      expect(dialog?.querySelector('[data-conflict-continue]')).toBeTruthy();
+      expect(dialog?.querySelector('[data-conflict-skip]')).toBeTruthy();
+      expect(dialog?.querySelector('[data-conflict-abort]')).toBeTruthy();
     });
 
     it('单提交 Cherry-pick 成功时应刷新列表并提示成功', async () => {
@@ -1878,10 +1886,9 @@ describe('context-menu', () => {
     it('重置对话框点遮罩层应关闭，点内容区不关闭', async () => {
       const overlay = await openResetDialog(createMockService());
 
-      const title = Array.from(overlay.querySelectorAll('div'))
-        .find(el => el.textContent === t('reset.title'));
-      expect(title).toBeTruthy();
-      title!.click();
+      const title = overlay.querySelector('.gm-dialog-title');
+      expect(title?.textContent).toContain('abc123');
+      (title as HTMLElement).click();
       expect(resetOkButton()).toBeTruthy();
 
       overlay.click();

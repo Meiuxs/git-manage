@@ -72,6 +72,10 @@ function createService() {
     abortMerge: vi.fn().mockResolvedValue(undefined),
     rebaseContinue: vi.fn().mockResolvedValue(undefined),
     rebaseAbort: vi.fn().mockResolvedValue(undefined),
+    continueOperation: vi.fn().mockResolvedValue(undefined),
+    abortOperation: vi.fn().mockResolvedValue({ success: true, status: baseStatus }),
+    skipOperation: vi.fn().mockResolvedValue({ success: true, status: baseStatus }),
+    resolveConflict: vi.fn().mockResolvedValue({ success: true, status: baseStatus }),
     getCommitDetail: vi.fn().mockResolvedValue({ message: '' }),
   };
 }
@@ -775,7 +779,7 @@ describe('createWorkspaceView', () => {
 
     (banner.querySelector('[data-action="op-continue"]') as HTMLButtonElement).click();
     await vi.waitFor(() => {
-      expect(service.continueMerge).toHaveBeenCalledWith('/repo');
+      expect(service.continueOperation).toHaveBeenCalledWith('/repo', 'merge');
     });
     await vi.waitFor(() => {
       expect(getState().workspace.busy).toBe(false);
@@ -783,7 +787,7 @@ describe('createWorkspaceView', () => {
 
     (document.querySelector('[data-action="op-abort"]') as HTMLButtonElement).click();
     await vi.waitFor(() => {
-      expect(service.abortMerge).toHaveBeenCalledWith('/repo');
+      expect(service.abortOperation).toHaveBeenCalledWith('/repo', 'merge');
     });
     expect(options.confirm).toHaveBeenCalledWith(expect.stringContaining('放弃当前操作'), true);
   });
@@ -805,7 +809,7 @@ describe('createWorkspaceView', () => {
 
     (banner.querySelector('[data-action="op-continue"]') as HTMLButtonElement).click();
     await vi.waitFor(() => {
-      expect(service.rebaseContinue).toHaveBeenCalledWith('/repo');
+      expect(service.continueOperation).toHaveBeenCalledWith('/repo', 'rebase');
     });
     await vi.waitFor(() => {
       expect(getState().workspace.busy).toBe(false);
@@ -816,7 +820,7 @@ describe('createWorkspaceView', () => {
     await vi.waitFor(() => {
       expect(options.confirm).toHaveBeenCalledWith(expect.stringContaining('放弃当前操作'), true);
     });
-    expect(service.rebaseAbort).not.toHaveBeenCalled();
+    expect(service.abortOperation).not.toHaveBeenCalled();
   });
 
   it('勾选 Amend 且表单为空时自动回填 HEAD 提交信息', async () => {
