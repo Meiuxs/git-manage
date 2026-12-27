@@ -100,7 +100,8 @@ const ITEMS: readonly SidebarItem[] = [
   { key: 'refresh', icon: 'refresh', titleKey: 'sidebar.refresh', handler: 'onRefresh' },
   { key: 'delete', icon: 'deleteBranch', titleKey: 'sidebar.deleteBranch', handler: 'onDeleteBranch' },
   { key: 'compare', icon: 'compareBranch', titleKey: 'sidebar.compareBranch', handler: 'onCompareBranch' },
-  { key: 'search', icon: 'search', titleKey: 'sidebar.showMyBranches', handler: 'onToggleMyBranches' },
+  // 放大镜容易与搜索混淆：「只显示我的分支」使用用户图标
+  { key: 'search', icon: 'user', titleKey: 'sidebar.showMyBranches', handler: 'onToggleMyBranches' },
   { key: 'fetch', icon: 'fetch', titleKey: 'sidebar.fetch', handler: 'onFetch' },
   { key: 'favorite', icon: 'favorite', titleKey: 'sidebar.favorite', handler: 'onFavorite' },
   { key: 'locate', icon: 'locate', titleKey: 'sidebar.locate', handler: 'onLocateBranch' },
@@ -192,6 +193,8 @@ export function createSidebar(
   ): void => {
     btn.dataset.active = active ? 'true' : 'false';
     btn.dataset.disabled = enabled ? 'false' : 'true';
+    // 读屏可感知禁用态（dataset 仅给脚本用）
+    btn.setAttribute('aria-disabled', enabled ? 'false' : 'true');
     btn.classList.toggle('gm-sidebar-btn-active', active);
     btn.style.cursor = enabled ? 'pointer' : 'not-allowed';
     btn.style.opacity = enabled ? '1' : '0.45';
