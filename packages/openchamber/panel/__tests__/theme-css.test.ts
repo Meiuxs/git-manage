@@ -150,7 +150,11 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
   it('侧栏面板窄宽：≤1040px 上下堆叠，分支树改浮层抽屉，顶部项目条与视图导航常驻', () => {
     // 主区域由三栏 flex 改为「图标栏 + 顶部条 + 上下两行」网格
     expect(css).toMatch(/@media \(max-width: 1040px\)\s*\{[\s\S]*?\.gm-content-area\s*\{[^}]*display:\s*grid/);
-    expect(css).toMatch(/grid-template-areas:\s*"sidebar top"\s*"sidebar main"\s*"sidebar detail"/);
+    expect(css).toMatch(/grid-template-areas:\s*"sidebar top"\s*"sidebar main"\s*"sidebar resizer"\s*"sidebar detail"/);
+    // 窄宽中栏与详情栏之间保留上下拖动分隔条（8–9px 高、横向拖动、键盘 ↑↓ 调高度），宽屏才隐藏横向分支条
+    expect(css).toMatch(/\.gm-detail-resizer\s*\{[^}]*grid-area:\s*resizer/);
+    expect(css).toMatch(/\.gm-detail-resizer\s*\{[^}]*cursor:\s*row-resize/);
+    expect(css).toMatch(/\.gm-detail-resizer\s*\{[^}]*height:\s*9px/);
     // 顶部视图导航横向等分并常驻；窄宽下分支面板「收起」不再隐藏整个左栏
     expect(css).toMatch(/\.gm-view-nav\s*\{[^}]*flex-direction:\s*row/);
     expect(css).toMatch(/\.gm-pane-branch--collapsed\s*\{[^}]*display:\s*flex/);
@@ -165,9 +169,11 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
     expect(css).toMatch(/\.gm-branch-panel-host\s*\{[^}]*position:\s*absolute/);
     expect(css).toMatch(/\.gm-branch-panel-host\s*\{[^}]*height:\s*auto[^}]*max-height:\s*min\(60vh,\s*420px\)/);
     expect(css).toMatch(/\.gm-branch-panel-host\s*>\s*\.gm-branch-list\s*\{[^}]*flex:\s*1 1 auto/);
-    // 中栏与详情栏宽度交给网格，忽略拖动内联宽度；拖动条隐藏
+    // 中栏与详情栏宽度交给网格，忽略拖动内联宽度；横向分支条隐藏
     expect(css).toMatch(/\.gm-pane-detail\s*\{[^}]*width:\s*auto\s*!important/);
-    expect(css).toMatch(/\.gm-branch-resizer,\s*\.gm-detail-resizer\s*\{[^}]*display:\s*none/);
+    expect(css).toMatch(/\.gm-branch-resizer\s*\{[^}]*display:\s*none/);
+    // 工作区视图默认仍保留上下 1.15fr / 1fr 比例，并预留分隔条行
+    expect(css).toMatch(/\.gm-content-area--workspace\s*\{[^}]*grid-template-rows:\s*auto minmax\(0,\s*1\.15fr\) 9px minmax\(0,\s*1fr\)/);
     // 工作区干净隐藏详情栏时不留空行
     expect(css).toMatch(/\.gm-content-area--detail-hidden\s*\{[^}]*grid-template-areas:\s*"sidebar top"\s*"sidebar main"/);
     // 更窄面板隐藏日期与引用徽标，把宽度留给提交信息；工具栏换行避免尾部动作被挤出
@@ -214,12 +220,20 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
     expect(css).toMatch(/\.gm-operation-status:empty\s*\{[^}]*display:\s*none/);
     expect(css).toMatch(/\.gm-commit-hint\s*\{[^}]*color:\s*var\(--gm-subtle\)/);
     expect(css).toMatch(/\.gm-workspace-clean-action--primary\s*\{[^}]*background:\s*var\(--gm-primary\)/);
+    // 提交表单不再常驻：底部只保留一行提交入口，表单按需在对话框中展开
+    expect(css).toMatch(/\.gm-workspace-commit-bar\s*\{[^}]*display:\s*flex/);
+    expect(css).toMatch(/\.gm-workspace-commit-open\s*\{[^}]*background:\s*var\(--gm-primary\)/);
+    expect(css).toMatch(/\.gm-commit-dialog\s*\{[^}]*overflow-y:\s*auto/);
+    expect(css).toMatch(/\.gm-dialog-overlay\[hidden\]\s*\{[^}]*display:\s*none/);
+    expect(css).toMatch(/\.gm-commit-actions\s+\.gm-commit-cancel\s*\{[^}]*color:\s*var\(--gm-muted\)/);
+    // 不可编辑文件（二进制等）隐藏编辑源文件图标按钮
+    expect(css).toMatch(/\.gm-file-diff-iconbtn\[hidden\]\s*\{[^}]*display:\s*none/);
   });
 
-  it('窄宽提交表单折叠：≤480px 折叠 Description/Amend 到「更多选项」，表单限高可滚动', () => {
+  it('窄宽提交表单折叠：≤480px 折叠 Description/Amend 到「更多选项」，对话框限高可滚动', () => {
     expect(css).toMatch(/\.gm-commit-advanced\s*\{[^}]*display:\s*flex/);
     expect(css).toMatch(/\.gm-commit-more\s*\{[^}]*display:\s*none/);
-    expect(css).toMatch(/@media \(max-width: 480px\)\s*\{[\s\S]*?\.gm-workspace-form-host\s*\{[^}]*max-height:\s*42vh[^}]*overflow-y:\s*auto/);
+    expect(css).toMatch(/@media \(max-width: 480px\)\s*\{[\s\S]*?\.gm-commit-dialog-form\s*\{[^}]*max-height:\s*55vh[^}]*overflow-y:\s*auto/);
     expect(css).toMatch(/@media \(max-width: 480px\)\s*\{[\s\S]*?\.gm-commit-form:not\(\.gm-commit-form--expanded\)\s+\.gm-commit-advanced\s*\{[^}]*display:\s*none/);
     expect(css).toMatch(/@media \(max-width: 480px\)\s*\{[\s\S]*?\.gm-commit-more\s*\{[^}]*display:\s*inline-flex/);
     expect(css).toMatch(/@media \(max-width: 480px\)\s*\{[\s\S]*?\.gm-commit-actions\s+\.gm-commit-btn\s*\{[^}]*flex:\s*1 1 auto/);

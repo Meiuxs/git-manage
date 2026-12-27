@@ -279,6 +279,26 @@ describe('file-diff', () => {
       expectThemedClass(deleteLine, 'gm-diff-line-delete');
     });
 
+    it('二进制与已删除文件不显示编辑源文件入口', () => {
+      const { container } = createPanel();
+      setState(s => {
+        s.diffs = [
+          { path: 'assets/logo.png', binary: true, additions: 0, deletions: 0, lines: [] },
+          { path: 'src/gone.ts', status: 'deleted', additions: 0, deletions: 1, lines: [] },
+          { path: 'src/ok.ts', status: 'modified', additions: 1, deletions: 0, lines: [] },
+        ];
+      });
+      const list = getListContainer(container);
+      const preview = getPreviewContainer(container);
+
+      (list.querySelector('[data-path="assets/logo.png"]') as HTMLElement).click();
+      expect(preview.querySelector('[data-action="edit-source"]')).toBeNull();
+      (list.querySelector('[data-path="src/gone.ts"]') as HTMLElement).click();
+      expect(preview.querySelector('[data-action="edit-source"]')).toBeNull();
+      (list.querySelector('[data-path="src/ok.ts"]') as HTMLElement).click();
+      expect(preview.querySelector('[data-action="edit-source"]')).not.toBeNull();
+    });
+
     it('差异文件没有行内容时应该显示无差异内容', () => {
       const { container } = createPanel();
       setState(s => {

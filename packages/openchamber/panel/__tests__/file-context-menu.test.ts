@@ -224,6 +224,41 @@ describe('file-context-menu', () => {
       expectThemedClass(findMenuItem(menu, '显示差异')!, 'gm-filectx-item');
     });
 
+    it('二进制与已删除文件不显示编辑源文件入口', () => {
+      showFileContextMenu(
+        createContextMenuEvent(),
+        { ...fileDiff, path: 'assets/logo.png', binary: true },
+        service,
+        DIRECTORY,
+        { commitHash: COMMIT, baseHash: BASE },
+      );
+      expect(findMenuItem(getMenu(), '编辑源文件')).toBeUndefined();
+      expect(findMenuItem(getMenu(), '打开仓库版本')).toBeTruthy();
+      hideFileContextMenu();
+
+      showFileContextMenu(
+        createContextMenuEvent(),
+        { ...fileDiff, path: 'src/gone.ts', status: 'deleted' },
+        service,
+        DIRECTORY,
+        { commitHash: COMMIT, baseHash: BASE },
+      );
+      expect(findMenuItem(getMenu(), '编辑源文件')).toBeUndefined();
+    });
+
+    it('读取到含 NUL 的二进制内容时不打开文本编辑器', async () => {
+      vi.mocked(host.readFile).mockResolvedValueOnce({ content: 'PK\u0000\u0001' });
+      showWithContext(service);
+
+      findMenuItem(getMenu(), '编辑源文件')!.click();
+      await flush();
+
+      expect(document.querySelector('#git-file-text-dialog')).toBeNull();
+      expect(host.toast).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: 'error', message: '二进制文件无法以文本显示' }),
+      );
+    });
+
     it('手动切到其他项目时禁用源文件编辑，并提示原因', async () => {
       showWithContext(service, { allowHostFiles: false });
 

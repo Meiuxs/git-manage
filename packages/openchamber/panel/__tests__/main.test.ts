@@ -270,35 +270,85 @@ describe('main 底部页签（Kit mountTabs）', () => {
   });
 
   it('详情栏拖动后的像素宽度会在窄窗口被夹取，双击恢复自适应', async () => {
-    hostHooks.onDirectory?.('/repo');
-    await flush();
-
-    const resizer = root.querySelector('.gm-detail-resizer') as HTMLElement;
-    const panel = root.querySelector('.gm-pane-detail') as HTMLElement;
     const originalWidth = window.innerWidth;
 
     try {
+      // 宽屏下分隔条才按横向拖动调宽度
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1400 });
+      hostHooks.onDirectory?.('/repo');
+      await flush();
+
+      const resizer = root.querySelector('.gm-detail-resizer') as HTMLElement;
+      const panel = root.querySelector('.gm-pane-detail') as HTMLElement;
+      expect(resizer.getAttribute('aria-orientation')).toBe('vertical');
+      expect(resizer.title).toContain('宽度');
       resizer.dispatchEvent(new MouseEvent('pointerdown', { button: 0, clientX: 500, bubbles: true }));
       resizer.dispatchEvent(new MouseEvent('pointermove', { clientX: 100, bubbles: true }));
       expect(panel.style.width).toBe('400px');
       resizer.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
 
-      // 800px 窗口拖满时给左侧分支栏与提交列表留空间（800 - 220 - 266 = 314）
-      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 800 });
+      // 1050px 仍是宽屏：拖满时给左侧分支栏与提交列表留空间（1050 - 220 - 266 = 564）
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1050 });
       resizer.dispatchEvent(new MouseEvent('pointerdown', { button: 0, clientX: 500, bubbles: true }));
-      resizer.dispatchEvent(new MouseEvent('pointermove', { clientX: 0, bubbles: true }));
-      expect(panel.style.width).toBe('314px');
+      resizer.dispatchEvent(new MouseEvent('pointermove', { clientX: -100, bubbles: true }));
+      expect(panel.style.width).toBe('564px');
+      resizer.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
 
-      // 窄窗口下夹取到可用上限，避免详情栏挤占列表
-      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 500 });
+      // 窄窗（≤1040）不再用像素宽度，单位交给网格，分隔条改竖向方向
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 900 });
       window.dispatchEvent(new Event('resize'));
-      expect(panel.style.width).toBe('280px');
+      expect(resizer.getAttribute('aria-orientation')).toBe('horizontal');
 
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1400 });
+      window.dispatchEvent(new Event('resize'));
       resizer.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
       expect(panel.style.width).toBe('');
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+    }
+  });
+
+  it('窄宽堆叠时详情分隔条改为上下拖动调整高度，键盘/双击复位并夹取最小高度', async () => {
+    const originalWidth = window.innerWidth;
+    const originalHeight = window.innerHeight;
+    try {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 900 });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 });
+      hostHooks.onDirectory?.('/repo');
+      await flush();
+
+      const resizer = root.querySelector('.gm-detail-resizer') as HTMLElement;
+      const contentArea = root.querySelector('.gm-content-area') as HTMLElement;
+      expect(resizer.getAttribute('aria-orientation')).toBe('horizontal');
+      expect(resizer.title).toContain('高度');
+
+      // 无布局尺寸时按窗口高度估算堆叠区：900 - 120 top - 9 = 771；历史视图详情默认一半（385.5）
+      resizer.dispatchEvent(new MouseEvent('pointerdown', { button: 0, clientY: 500, bubbles: true }));
+      resizer.dispatchEvent(new MouseEvent('pointermove', { clientY: 400, bubbles: true }));
+      expect(contentArea.style.gridTemplateRows).toBe('auto minmax(0, 1fr) 9px 486px');
+      resizer.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+
+      // 双击恢复默认比例：清除内联行定义交回 CSS
+      resizer.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      expect(contentArea.style.gridTemplateRows).toBe('');
+
+      // 键盘 Home 复位（同双击）
+      resizer.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+      expect(contentArea.style.gridTemplateRows).toBe('auto minmax(0, 1fr) 9px 402px');
+      resizer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+      expect(contentArea.style.gridTemplateRows).toBe('');
+
+      resizer.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+      expect(contentArea.style.gridTemplateRows).toBe('auto minmax(0, 1fr) 9px 402px');
+
+      // 向下拖到极短：夹取到详情区最小 160px
+      resizer.dispatchEvent(new MouseEvent('pointerdown', { button: 0, clientY: 300, bubbles: true }));
+      resizer.dispatchEvent(new MouseEvent('pointermove', { clientY: 1000, bubbles: true }));
+      expect(contentArea.style.gridTemplateRows).toBe('auto minmax(0, 1fr) 9px 160px');
+      resizer.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalHeight });
     }
   });
 
@@ -456,6 +506,9 @@ describe('main 底部页签（Kit mountTabs）', () => {
       workspaceOptions.current?.onCleanChange?.(true);
       expect(contentArea.classList.contains('gm-content-area--detail-hidden')).toBe(true);
       expect((root.querySelector('.gm-pane-detail') as HTMLElement).hidden).toBe(true);
+      const resizer = root.querySelector('.gm-detail-resizer') as HTMLElement;
+      expect(resizer.hidden).toBe(true);
+      expect(contentArea.style.gridTemplateRows).toBe('');
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
     }

@@ -248,6 +248,27 @@ describe('file-diff-window', () => {
     expect(resizer.getAttribute('aria-valuenow')).toBe('320');
   });
 
+  it('二进制与已删除文件隐藏编辑源文件按钮，切回文本文件后恢复', () => {
+    openWindow({
+      diffs: [
+        { path: 'a.txt', additions: 1, deletions: 0, lines: [] },
+        { path: 'logo.png', binary: true, additions: 0, deletions: 0, lines: [] },
+        { path: 'gone.ts', status: 'deleted', additions: 0, deletions: 1, lines: [] },
+      ],
+      selectedPath: 'a.txt',
+    });
+    const overlay = document.getElementById('git-file-diff-window')!;
+    const editButton = overlay.querySelector('[data-action="edit-source"]') as HTMLButtonElement;
+    expect(editButton.hidden).toBe(false);
+
+    (overlay.querySelector('[data-path="logo.png"]') as HTMLElement).click();
+    expect(editButton.hidden).toBe(true);
+    (overlay.querySelector('[data-path="gone.ts"]') as HTMLElement).click();
+    expect(editButton.hidden).toBe(true);
+    (overlay.querySelector('[data-path="a.txt"]') as HTMLElement).click();
+    expect(editButton.hidden).toBe(false);
+  });
+
   it('右键文件回调携带选中函数，关闭按钮与 Escape 都能关闭', () => {
     const onFileContextMenu = vi.fn();
     openWindow({ onFileContextMenu });

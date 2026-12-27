@@ -17,6 +17,7 @@ import {
   type DiffOptionsControlHandle,
 } from './diff-layout-toggle';
 import { getStatusClass, type FileStatusLabel } from './file-status';
+import { canEditSource } from './file-diff-actions';
 
 /** 未选中时的统计合计（可选）：已知增删行数合计；存在未知统计的未跟踪文件时 unknown=true */
 export interface WorkspaceDiffEmptyStats {
@@ -297,7 +298,7 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
       copyButton.addEventListener('click', () => state.onCopyPath?.());
       actions.appendChild(copyButton);
     }
-    if (state.onEditSource) {
+    if (state.onEditSource && diff && canEditSource(diff)) {
       const editButton = html`
         <button type="button" class="gm-file-diff-iconbtn" data-action="edit-source"
           title="${t('file.editSource')}" aria-label="${t('file.editSource')}">${getIcon('editSource')}</button>

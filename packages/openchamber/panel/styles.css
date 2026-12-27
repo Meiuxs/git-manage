@@ -2902,6 +2902,11 @@ body.gm-resizing-v {
   z-index: 1001;
 }
 
+/* 作者样式 display:flex 会覆盖 [hidden]，必须显式隐藏 */
+.gm-dialog-overlay[hidden] {
+  display: none;
+}
+
 /* 遮罩层层级提升（确认/提示对话框叠在其他对话框之上） */
 .gm-dialog-overlay--top {
   z-index: 1002;
@@ -6195,9 +6200,9 @@ body.gm-resizing-h {
   text-align: center;
 }
 
-/* 工作区整体干净：隐藏空分区与表单，改为居中的干净态 */
+/* 工作区整体干净：隐藏空分区与底部提交入口，改为居中的干净态 */
 .gm-workspace--clean .gm-workspace-lists,
-.gm-workspace--clean .gm-workspace-form-host {
+.gm-workspace--clean .gm-workspace-commit-bar {
   display: none;
 }
 
@@ -6443,12 +6448,63 @@ body.gm-resizing-h {
   cursor: default;
 }
 
-/* 提交表单：底部固定编辑区，输入下沉、主操作明确 */
-.gm-workspace-form-host {
+/* 提交入口条：底部常驻只保留一行暂存计数与「提交」入口，表单按需在对话框中打开 */
+.gm-workspace-commit-bar {
   flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
   border-top: 1px solid var(--gm-hairline);
-  padding: 10px 12px 12px;
   background: var(--gm-panel-bg);
+}
+
+.gm-workspace-commit-bar[hidden] {
+  display: none;
+}
+
+.gm-workspace-commit-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--gm-muted);
+  font-size: var(--gm-text-2xs);
+}
+
+.gm-workspace-commit-open {
+  margin-left: auto;
+  height: 30px;
+  padding: 0 14px;
+  border: none;
+  border-radius: var(--gm-control-radius);
+  background: var(--gm-primary);
+  color: var(--gm-primary-fg);
+  box-shadow: inset 0 1px 0 0 rgb(255 255 255 / 0.16);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-label);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--gm-dur-fast) ease-out;
+}
+
+.gm-workspace-commit-open:hover {
+  background: color-mix(in srgb, var(--gm-primary) 88%, var(--gm-fg));
+}
+
+.gm-workspace-commit-open:focus-visible {
+  outline: 2px solid var(--gm-focus);
+  outline-offset: -2px;
+}
+
+/* 提交对话框：沿用通用遮罩/面板壳，宽度随窄面板收缩，内容超高时面板内滚动 */
+.gm-commit-dialog {
+  width: min(480px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+}
+
+.gm-commit-dialog-form {
+  min-width: 0;
 }
 
 .gm-commit-form {
@@ -6567,6 +6623,16 @@ body.gm-resizing-h {
   color: var(--gm-fg);
 }
 
+.gm-commit-actions .gm-commit-cancel {
+  background: transparent;
+  color: var(--gm-muted);
+}
+
+.gm-commit-actions .gm-commit-cancel:hover:not(:disabled) {
+  background: var(--gm-hover);
+  color: var(--gm-fg);
+}
+
 .gm-commit-actions [data-action="commit-push"] {
   background: var(--gm-primary);
   color: var(--gm-primary-fg);
@@ -6626,10 +6692,11 @@ body.gm-resizing-h {
   .gm-content-area {
     display: grid;
     grid-template-columns: 44px minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) 9px minmax(0, 1fr);
     grid-template-areas:
       "sidebar top"
       "sidebar main"
+      "sidebar resizer"
       "sidebar detail";
   }
 
@@ -6821,22 +6888,40 @@ body.gm-resizing-h {
 
   /* 本地更改视图：给带固定提交表单的文件列表多留一些高度 */
   .gm-content-area--workspace {
-    grid-template-rows: auto minmax(0, 1.15fr) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1.15fr) 9px minmax(0, 1fr);
   }
 
   .gm-content-area--workspace.gm-content-area--detail-hidden {
     grid-template-rows: auto minmax(0, 1fr);
   }
 
-  /* 窄宽下不再需要横向拖动条 */
-  .gm-branch-resizer,
-  .gm-detail-resizer {
+  /* 窄宽下分支栏改抽屉，不再需要横向拖动条 */
+  .gm-branch-resizer {
     display: none;
   }
 
-  /* 窄宽提交表单：压缩外边距与间距，把更多高度留给上方列表/详情 */
-  .gm-workspace-form-host {
-    padding: 8px 10px 10px;
+  /* 中栏与详情栏之间改为上下拖动分隔条（与宽屏共用同一个元素，仅切换方向与位置） */
+  .gm-detail-resizer {
+    grid-area: resizer;
+    display: block;
+    flex: none;
+    width: auto;
+    height: 9px;
+    cursor: row-resize;
+  }
+
+  .gm-detail-resizer::before {
+    top: 4px;
+    bottom: auto;
+    left: 0;
+    right: 0;
+    width: auto;
+    height: 1px;
+  }
+
+  /* 窄宽提交入口条：压缩内边距，把更多高度留给上方列表/详情 */
+  .gm-workspace-commit-bar {
+    padding: 6px 10px;
   }
 
   .gm-commit-form,
@@ -6845,11 +6930,11 @@ body.gm-resizing-h {
   }
 }
 
-/* 窄宽侧栏（提交区曾固定 198px）：Description/Amend 折叠到「更多选项」，
- * 默认只保留标题与提交按钮；展开后限制表单高度并可内部滚动，避免挤占列表与详情。 */
+/* 窄宽侧栏（提交表单在对话框内）：Description/Amend 折叠到「更多选项」，
+ * 默认只保留标题与提交按钮；展开后限制表单高度并可内部滚动，避免按钮被挤出视野。 */
 @media (max-width: 480px) {
-  .gm-workspace-form-host {
-    max-height: 42vh;
+  .gm-commit-dialog-form {
+    max-height: 55vh;
     overflow-y: auto;
   }
 
@@ -7335,6 +7420,10 @@ body.gm-resizing-h {
 .gm-file-diff-iconbtn:hover {
   background: var(--gm-hover);
   color: var(--gm-fg);
+}
+
+.gm-file-diff-iconbtn[hidden] {
+  display: none;
 }
 
 /* 提交表单：可见标签与禁用原因提示 */

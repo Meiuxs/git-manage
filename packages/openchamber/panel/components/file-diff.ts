@@ -25,7 +25,7 @@ import { createFileDiffRow } from './file-row';
 import { renderFileTree } from './file-tree';
 import { getStatusClass, getStatusLabel } from './file-status';
 import { bindResizer, type ResizerHandle } from './resizer';
-import { copyDiffPath, editDiffSource } from './file-diff-actions';
+import { copyDiffPath, editDiffSource, canEditSource } from './file-diff-actions';
 
 /** 变更文件列表默认占差异区的比例 */
 const DEFAULT_LIST_RATIO = 0.34;
@@ -225,8 +225,10 @@ export function createFileDiffPanel(
         <span class="gm-file-diff-preview-actions">
           <button type="button" class="gm-file-diff-iconbtn" data-action="copy-path"
             title="${t('workspace.copyPath')}" aria-label="${t('workspace.copyPath')}">${getIcon('copy')}</button>
-          <button type="button" class="gm-file-diff-iconbtn" data-action="edit-source"
-            title="${t('file.editSource')}" aria-label="${t('file.editSource')}">${getIcon('editSource')}</button>
+          ${canEditSource(diff)
+            ? html`<button type="button" class="gm-file-diff-iconbtn" data-action="edit-source"
+                title="${t('file.editSource')}" aria-label="${t('file.editSource')}">${getIcon('editSource')}</button>`
+            : ''}
           <button type="button" class="gm-file-diff-wrap" data-action="prev-file"
             title="${t('file.prevFile')}" aria-label="${t('file.prevFile')}">↑</button>
           <button type="button" class="gm-file-diff-wrap" data-action="next-file"

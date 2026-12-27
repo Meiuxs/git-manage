@@ -23,6 +23,8 @@ export interface WorkspaceMenuActions {
   onEditSource: () => void;
   /** 手动切到其他项目时为 false：宿主文件能力仍指向会话项目 */
   canEditSource?: boolean;
+  /** 当前文件是否为可编辑的文本源文件（二进制/已删除为 false，直接不显示该菜单项） */
+  sourceEditable?: boolean;
 }
 
 /** 当前打开的菜单 */
@@ -79,13 +81,15 @@ export function showWorkspaceContextMenu(
   }
   items.push({ action: 'copy-path', label: t('workspace.copyPath'), run: actions.onCopyPath });
   const canEditSource = actions.canEditSource !== false;
-  items.push({
-    action: 'edit-source',
-    label: t('file.editSource'),
-    disabled: !canEditSource,
-    title: canEditSource ? undefined : t('project.editSourceSessionOnly'),
-    run: actions.onEditSource,
-  });
+  if (actions.sourceEditable !== false) {
+    items.push({
+      action: 'edit-source',
+      label: t('file.editSource'),
+      disabled: !canEditSource,
+      title: canEditSource ? undefined : t('project.editSourceSessionOnly'),
+      run: actions.onEditSource,
+    });
+  }
 
   const menu = html`
     <div class="gm-ctx-menu gm-workspace-menu" role="menu" id="gm-workspace-menu"></div>

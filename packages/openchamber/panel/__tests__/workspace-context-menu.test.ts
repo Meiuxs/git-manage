@@ -48,6 +48,14 @@ describe('showWorkspaceContextMenu', () => {
     expect(callbacks.onEditSource).not.toHaveBeenCalled();
   });
 
+  it('二进制/已删除文件不显示编辑源文件菜单项', () => {
+    showWorkspaceContextMenu(new MouseEvent('contextmenu'), 'unstaged', 'untracked', {
+      ...actions(),
+      sourceEditable: false,
+    });
+    expect(document.querySelector('[data-action="edit-source"]')).toBeNull();
+  });
+
   it('点击菜单项执行动作并关闭菜单', () => {
     const callbacks = actions();
     showWorkspaceContextMenu(new MouseEvent('contextmenu'), 'unstaged', 'modified', callbacks);

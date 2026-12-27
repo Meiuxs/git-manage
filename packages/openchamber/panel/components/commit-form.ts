@@ -51,6 +51,8 @@ export interface CommitFormOptions {
   onChange: (values: CommitFormValues) => void;
   /** 提交回调；push=true 表示「提交并推送」 */
   onSubmit: (push: boolean) => void;
+  /** 取消回调（提供时在操作行左侧/提交按钮前显示「取消」按钮） */
+  onCancel?: () => void;
 }
 
 /** 可增量更新的状态 */
@@ -141,6 +143,9 @@ export function createCommitForm(
       <div class="gm-commit-actions">
         <button type="button" class="gm-commit-more" data-action="more"
           aria-expanded="false" aria-controls="${advancedId}">${t('workspace.moreOptions')}</button>
+        ${options.onCancel
+          ? html`<button type="button" class="gm-commit-btn gm-commit-cancel" data-action="cancel">${t('dialog.cancel')}</button>`
+          : ''}
         <button type="button" class="gm-commit-btn gm-file-diff-viewbtn" data-action="commit">${t('workspace.commit')}</button>
         <button type="button" class="gm-commit-btn gm-file-diff-viewbtn" data-action="commit-push">${t('workspace.commitAndPush')}</button>
       </div>
@@ -154,6 +159,7 @@ export function createCommitForm(
   const warning = form.querySelector<HTMLElement>('.gm-commit-amend-warning')!;
   const commitButton = form.querySelector<HTMLButtonElement>('[data-action="commit"]')!;
   const commitPushButton = form.querySelector<HTMLButtonElement>('[data-action="commit-push"]')!;
+  const cancelButton = form.querySelector<HTMLButtonElement>('[data-action="cancel"]');
   const hint = form.querySelector<HTMLElement>('[data-role="hint"]')!;
   const formEl = form;
   const moreButton = form.querySelector<HTMLButtonElement>('[data-action="more"]')!;
@@ -220,6 +226,7 @@ export function createCommitForm(
     amend.disabled = !flags.canAmend || flags.busy;
     amend.title = !flags.canAmend ? t('workspace.noCommitsToAmend') : '';
     warning.hidden = !values.amend;
+    if (cancelButton) cancelButton.disabled = flags.busy;
 
     // 可见提示行：优先说明提交按钮被禁用的原因；表单可提交但无法推送时说明推送条件
     let hintText = '';
@@ -295,6 +302,10 @@ export function createCommitForm(
 
   commitButton.addEventListener('click', () => submit(false));
   commitPushButton.addEventListener('click', () => submit(true));
+  cancelButton?.addEventListener('click', () => {
+    if (disposed || flags.busy) return;
+    options.onCancel?.();
+  });
 
   syncValues();
   syncDisabled();

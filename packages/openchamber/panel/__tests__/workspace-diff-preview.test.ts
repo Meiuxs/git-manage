@@ -488,6 +488,31 @@ describe('createWorkspaceDiffPreview', () => {
     expect(onEditSource).toHaveBeenCalledTimes(1);
   });
 
+  it('二进制与已删除文件即使提供回调也不显示编辑源文件入口', () => {
+    const onEditSource = vi.fn();
+    const { container, handle } = setup({ ...sampleUpdate, onEditSource });
+    expect(container.querySelector('[data-action="edit-source"]')).not.toBeNull();
+
+    update(handle, {
+      ...sampleUpdate,
+      onEditSource,
+      selection: { path: 'a.png', section: 'unstaged' },
+      pathLabel: 'a.png',
+      diff: { path: 'a.png', additions: 0, deletions: 0, lines: [], binary: true },
+    });
+    expect(container.querySelector('[data-action="edit-source"]')).toBeNull();
+
+    update(handle, {
+      ...sampleUpdate,
+      onEditSource,
+      selection: { path: 'gone.ts', section: 'unstaged' },
+      pathLabel: 'gone.ts',
+      statusLabel: 'D',
+      diff: { ...sampleDiff, path: 'gone.ts', status: 'deleted' },
+    });
+    expect(container.querySelector('[data-action="edit-source"]')).toBeNull();
+  });
+
   it('未提供编辑回调时不渲染编辑按钮', () => {
     const { container } = setup({
       ...sampleUpdate,

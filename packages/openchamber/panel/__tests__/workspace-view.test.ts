@@ -1022,4 +1022,98 @@ describe('createWorkspaceView', () => {
     });
   });
 
+  it('未跟踪二进制文件加载差异后隐藏编辑源文件入口，右键菜单也不再出现', async () => {
+    const service = createService();
+    service.getWorkspaceStatus.mockResolvedValue({
+      ...baseStatus,
+      staged: [],
+      unstaged: [{ path: 'logo.zip', status: 'untracked' }],
+    });
+    service.getWorkspaceDiff.mockResolvedValue({
+      path: 'logo.zip',
+      status: 'untracked',
+      additions: 0,
+      deletions: 0,
+      lines: [],
+      binary: true,
+    });
+    const { view } = setup(service);
+    await view.refreshNow();
+    await vi.waitFor(() => {
+      expect(getState().workspace.diff?.binary).toBe(true);
+    });
+    expect(document.querySelector('.gm-file-diff-preview-title [data-action="edit-source"]')).toBeNull();
+    expect(getState().workspace.status?.unstaged[0]?.binary).toBe(true);
+
+    const row = document.querySelector('[data-path="logo.zip"]') as HTMLElement;
+    row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+    expect(document.querySelector('#gm-workspace-menu')).not.toBeNull();
+    expect(document.querySelector('#gm-workspace-menu [data-action="edit-source"]')).toBeNull();
+  });
+
+  it('已删除文件不显示编辑源文件入口', async () => {
+    const service = createService();
+    service.getWorkspaceStatus.mockResolvedValue({
+      ...baseStatus,
+      staged: [],
+      unstaged: [{ path: 'gone.ts', status: 'deleted', additions: 0, deletions: 3 }],
+    });
+    service.getWorkspaceDiff.mockResolvedValue({
+      path: 'gone.ts',
+      status: 'deleted',
+      additions: 0,
+      deletions: 3,
+      lines: [],
+    });
+    const { view } = setup(service);
+    await view.refreshNow();
+    expect(document.querySelector('.gm-file-diff-preview-title [data-action="edit-source"]')).toBeNull();
+  });
+
+  it('提交表单默认收起，点击底部提交入口后在对话框中打开，可取消或 Esc 关闭并归还焦点', async () => {
+    const service = createService();
+    const { view } = setup(service);
+    await view.refreshNow();
+    const trigger = document.querySelector('[data-action="open-commit"]') as HTMLButtonElement;
+    const overlay = document.querySelector('.gm-commit-dialog-overlay') as HTMLElement;
+    expect(document.querySelector('.gm-workspace-commit-bar')).not.toBeNull();
+    expect(trigger).not.toBeNull();
+    expect(overlay).not.toBeNull();
+    // 默认收起：表单不占据列表与预览高度
+    expect(overlay.hidden).toBe(true);
+
+    trigger.focus();
+    trigger.click();
+    expect(overlay.hidden).toBe(false);
+    expect(overlay.getAttribute('role')).toBe('dialog');
+    expect(overlay.getAttribute('aria-modal')).toBe('true');
+    expect(document.activeElement).toBe(document.querySelector('[data-role="subject"]'));
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(overlay.hidden).toBe(true);
+    expect(document.activeElement).toBe(trigger);
+
+    trigger.click();
+    expect(overlay.hidden).toBe(false);
+    (overlay.querySelector('[data-action="cancel"]') as HTMLButtonElement).click();
+    expect(overlay.hidden).toBe(true);
+  });
+
+  it('提交成功后自动关闭提交对话框', async () => {
+    const service = createService();
+    const { view, options } = setup(service);
+    await view.refreshNow();
+    (document.querySelector('[data-action="open-commit"]') as HTMLButtonElement).click();
+    const overlay = document.querySelector('.gm-commit-dialog-overlay') as HTMLElement;
+    expect(overlay.hidden).toBe(false);
+
+    fillSubject('标题');
+    (document.querySelector('[data-action="commit"]') as HTMLElement).click();
+    await vi.waitFor(() => {
+      expect(options.onCommitted).toHaveBeenCalled();
+    });
+    expect(overlay.hidden).toBe(true);
+    expect(getState().workspace.form).toEqual({ subject: '', body: '', amend: false });
+  });
+
 });

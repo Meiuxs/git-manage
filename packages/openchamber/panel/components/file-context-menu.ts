@@ -20,6 +20,7 @@ import { showOperationError } from './errors';
 import { showFileDiffWindow } from './file-diff-window';
 import { showFileHistoryDialog, showTextDialog } from './file-dialogs';
 import { bindMenuKeyboard } from './menu-keyboard';
+import { canEditSource, looksBinaryContent } from './file-diff-actions';
 
 /** 菜单项类型 */
 interface MenuItem {
@@ -197,7 +198,7 @@ export function showFileContextMenu(
       },
     },
     { type: 'separator' },
-    {
+    ...(canEditSource(fileDiff) ? [{
       label: t('file.editSource'),
       disabled: !allowHostFiles,
       title: allowHostFiles ? undefined : t('project.editSourceSessionOnly'),
@@ -206,6 +207,11 @@ export function showFileContextMenu(
         try {
           // 通过宿主 files 能力读取工作区文件；路径相对当前打开的项目
           const file = await host.readFile(fileDiff.path);
+          // 兜底：二进制内容不进入文本编辑器
+          if (looksBinaryContent(file.content)) {
+            void host.toast({ kind: 'error', message: t('file.binaryFile') }).catch(() => {});
+            return;
+          }
           showTextDialog({
             title: t('file.editSource'),
             subtitle: fileDiff.path,
@@ -219,7 +225,7 @@ export function showFileContextMenu(
           showOperationError(error, 'file.editFailed', '[file-context-menu]', 'edit_source_error');
         }
       },
-    },
+    }] : []),
     {
       label: t('file.openRepoVersion'),
       disabled: !commit,

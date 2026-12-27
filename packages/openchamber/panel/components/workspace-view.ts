@@ -25,6 +25,11 @@ import { classifyCommitError, errorText, formatOperationError } from './errors';
 import { host } from '../host';
 import { showTextDialog } from './file-dialogs';
 import { createCommitForm, splitCommitMessage } from './commit-form';
+import {
+  setupDialogShell,
+  focusFirstDialogControl,
+  type DialogShellHandle,
+} from './dialogs';
 import { showCommitNotify } from './notify';
 import { beginOperation, isOperationActive } from '../operation-status';
 import { createWorkspaceFileList, type WorkspaceFileListMode } from './workspace-file-list';
@@ -32,6 +37,7 @@ import { createWorkspaceDiffPreview } from './workspace-diff-preview';
 import { hideWorkspaceContextMenu, showWorkspaceContextMenu } from './workspace-context-menu';
 import { bindResizer } from './resizer';
 import { getStatusLabel } from './file-status';
+import { canEditSource, looksBinaryContent } from './file-diff-actions';
 
 /** 轮询基础间隔 */
 const POLL_INTERVAL_MS = 3000;
@@ -204,7 +210,26 @@ export function createWorkspaceView(
         title="${t('sidebar.refresh')}" aria-label="${t('sidebar.refresh')}">${getIcon('refresh')}</button>
     </div>
   `;
-  const formHost = html`<div class="gm-workspace-form-host"></div>`;
+  const formHost = html`<div class="gm-commit-dialog-form"></div>`;
+  const commitBar = html`
+    <div class="gm-workspace-commit-bar">
+      <span class="gm-workspace-commit-summary">
+        <span>${t('workspace.staged')}</span>
+        <span class="gm-workspace-section-count" data-role="staged-count">0</span>
+      </span>
+      <button type="button" class="gm-workspace-commit-open" data-action="open-commit"
+        title="${t('workspace.commitTitle')}">${t('workspace.commit')}</button>
+    </div>
+  `;
+  const commitOverlay = html`
+    <div class="gm-dialog-overlay gm-commit-dialog-overlay" hidden>
+      <div class="gm-dialog-panel gm-commit-dialog">
+        <div class="gm-dialog-title">${t('workspace.commitTitle')}</div>
+        ${formHost}
+      </div>
+    </div>
+  `;
+  document.body.appendChild(commitOverlay);
   const refreshError = html`
     <div class="gm-workspace-refresh-error" role="alert" hidden>
       <span>${t('workspace.refreshFailed')}</span>
@@ -246,7 +271,7 @@ export function createWorkspaceView(
     </div>
   `;
   const root = html`<div class="gm-workspace"></div>`;
-  root.append(toolbar, operationBanner, refreshError, listsHost, cleanState, formHost);
+  root.append(toolbar, operationBanner, refreshError, listsHost, cleanState, commitBar);
   center.appendChild(root);
 
   refreshError.querySelector('[data-action="retry"]')?.addEventListener('click', () => {
@@ -266,6 +291,12 @@ export function createWorkspaceView(
   });
   operationBanner.querySelector('[data-action="op-abort"]')?.addEventListener('click', () => {
     void abortOperation();
+  });
+  commitBar.querySelector('[data-action="open-commit"]')?.addEventListener('click', () => {
+    openCommitDialog();
+  });
+  commitOverlay.addEventListener('click', (event) => {
+    if (event.target === commitOverlay) closeCommitDialog();
   });
 
   const previewHandle = createWorkspaceDiffPreview(preview);
@@ -409,6 +440,9 @@ export function createWorkspaceView(
       // 提交成功后表单状态已被清空：把值同步回输入框（值相同时组件不会回环触发 onChange）
       values: getState().workspace.form,
     });
+    commitBar.hidden = workspaceClean;
+    const stagedCount = commitBar.querySelector<HTMLElement>('[data-role="staged-count"]');
+    if (stagedCount) stagedCount.textContent = String(staged.length);
     refreshError.hidden = !refreshFailed;
 
     const entry = status && selected ? findEntry(status, selected) : null;
@@ -432,6 +466,10 @@ export function createWorkspaceView(
           unknown: knownEntries.length !== allEntries.length,
         }
       : null;
+    const sourceEditable = Boolean(entry) && canEditSource({
+      binary: entry?.binary === true || diff?.binary === true,
+      status: entry?.status,
+    });
     previewHandle.update({
       selection: status ? selected : null,
       pathLabel: entry ? (entry.oldPath ? `${entry.oldPath} → ${entry.path}` : entry.path) : null,
@@ -445,7 +483,9 @@ export function createWorkspaceView(
       error: diffError,
       onRetry: retryDiff,
       onCopyPath: entry ? () => { void copyPath(entry.path); } : undefined,
-      onEditSource: entry && options.allowHostFiles !== false ? () => { void editSource(entry.path); } : undefined,
+      onEditSource: entry && sourceEditable && options.allowHostFiles !== false
+        ? () => { void editSource(entry.path); }
+        : undefined,
       emptyStats,
       onPrevFile: () => navigateFile(-1),
       onNextFile: () => navigateFile(1),
@@ -558,7 +598,12 @@ export function createWorkspaceView(
             status: {
               ...statusNow,
               [sectionKey]: targetList.map(item => item.path === selection.path
-                ? { ...item, additions: diff.additions, deletions: diff.deletions }
+                ? {
+                    ...item,
+                    additions: diff.additions,
+                    deletions: diff.deletions,
+                    ...(diff.binary ? { binary: true } : {}),
+                  }
                 : item),
             },
             diff,
@@ -604,20 +649,37 @@ export function createWorkspaceView(
       incomingList: WorkspaceFileEntry[],
       previousList: WorkspaceFileEntry[],
     ): { list: WorkspaceFileEntry[]; changed: boolean } => {
-      const known = new Map<string, { additions: number; deletions: number }>();
+      const known = new Map<string, { additions?: number; deletions?: number; binary?: boolean }>();
       for (const entry of previousList) {
-        if (entry.additions !== undefined && entry.deletions !== undefined) {
-          known.set(entry.path, { additions: entry.additions, deletions: entry.deletions });
+        if (
+          (entry.additions !== undefined && entry.deletions !== undefined)
+          || entry.binary !== undefined
+        ) {
+          known.set(entry.path, {
+            additions: entry.additions,
+            deletions: entry.deletions,
+            binary: entry.binary,
+          });
         }
       }
       if (known.size === 0) return { list: incomingList, changed: false };
       let changed = false;
       const list = incomingList.map((entry) => {
-        if (entry.additions !== undefined && entry.deletions !== undefined) return entry;
         const cached = known.get(entry.path);
         if (!cached) return entry;
-        changed = true;
-        return { ...entry, additions: cached.additions, deletions: cached.deletions };
+        let next = entry;
+        if (
+          (next.additions === undefined || next.deletions === undefined)
+          && cached.additions !== undefined
+          && cached.deletions !== undefined
+        ) {
+          next = { ...next, additions: cached.additions, deletions: cached.deletions };
+        }
+        if (next.binary === undefined && cached.binary !== undefined) {
+          next = { ...next, binary: cached.binary };
+        }
+        if (next !== entry) changed = true;
+        return next;
       });
       return { list, changed };
     };
@@ -843,6 +905,11 @@ export function createWorkspaceView(
     }
     try {
       const file = await host.readFile(path);
+      // 兜底：二进制内容不进入文本编辑器（正常入口已在文件不可编辑时不显示）
+      if (looksBinaryContent(file.content)) {
+        options.toast('error', t('file.binaryFile'));
+        return;
+      }
       showTextDialog({
         title: t('file.editSource'),
         subtitle: path,
@@ -861,6 +928,13 @@ export function createWorkspaceView(
     const status = currentStatus();
     const entry = status ? findEntry(status, { path, section }) : null;
     if (!entry) return;
+    const workspace = getState().workspace;
+    const selected = workspace.selected;
+    const selectedDiff = selected?.path === path && selected.section === section ? workspace.diff : null;
+    const sourceEditable = canEditSource({
+      binary: entry.binary === true || selectedDiff?.binary === true,
+      status: entry.status,
+    });
     showWorkspaceContextMenu(event, section, entry.status, {
       onStage: () => { void runAction('stage', path, section); },
       onUnstage: () => { void runAction('unstage', path, section); },
@@ -869,6 +943,7 @@ export function createWorkspaceView(
       onCopyPath: () => { void copyPath(path); },
       onEditSource: () => { void editSource(path); },
       canEditSource: options.allowHostFiles !== false,
+      sourceEditable,
     });
   };
 
@@ -1078,11 +1153,36 @@ export function createWorkspaceView(
   };
   void loadDraft();
 
+  let commitDialogOpen = false;
+  let commitDialogShell: DialogShellHandle | null = null;
+
+  /** 打开提交对话框（独立浮层，不再常驻占据文件列表高度） */
+  function openCommitDialog(): void {
+    if (disposed || commitDialogOpen) return;
+    sync();
+    commitDialogOpen = true;
+    commitOverlay.hidden = false;
+    commitDialogShell = setupDialogShell(commitOverlay, { onEscape: closeCommitDialog });
+    const subject = formHost.querySelector<HTMLInputElement>('[data-role="subject"]');
+    focusFirstDialogControl(commitOverlay, subject);
+    subject?.select();
+  }
+
+  /** 关闭提交对话框并归还焦点 */
+  function closeCommitDialog(): void {
+    if (!commitDialogOpen) return;
+    commitDialogOpen = false;
+    commitDialogShell?.dispose();
+    commitDialogShell = null;
+    commitOverlay.hidden = true;
+  }
+
   const form = createCommitForm(formHost, {
     initial: getState().workspace.form,
     hasStaged: false,
     canAmend: false,
     busy: false,
+    onCancel: () => closeCommitDialog(),
     onChange: (values) => {
       patchWorkspace({ form: values });
       scheduleDraftSave(values);
@@ -1125,6 +1225,7 @@ export function createWorkspaceView(
       clearDraft();
       patchWorkspace({ form: { subject: '', body: '', amend: false } });
       sync();
+      closeCommitDialog();
       options.toast('success', t('workspace.commitSuccess', { hash: result.hash.slice(0, 7) }));
       // 提交成功通知卡片附带「撤销提交」动作（失败时保留卡片可重试）
       showCommitNotify({
@@ -1330,6 +1431,7 @@ export function createWorkspaceView(
       if (!recentlyRefreshed) void refreshNow();
       startPolling();
     } else {
+      closeCommitDialog();
       stopPolling();
     }
   };
@@ -1356,6 +1458,8 @@ export function createWorkspaceView(
       splitResizer.dispose();
       unstagedList.dispose();
       stagedList.dispose();
+      closeCommitDialog();
+      commitOverlay.remove();
       form.dispose();
       previewHandle.dispose();
       center.innerHTML = '';

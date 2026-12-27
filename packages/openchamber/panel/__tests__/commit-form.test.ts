@@ -24,8 +24,9 @@ function setup(overrides: Partial<CommitFormOptions> = {}) {
   const amend = container.querySelector('[data-role="amend"]') as HTMLInputElement;
   const commit = container.querySelector('[data-action="commit"]') as HTMLButtonElement;
   const commitPush = container.querySelector('[data-action="commit-push"]') as HTMLButtonElement;
+  const cancel = container.querySelector('[data-action="cancel"]') as HTMLButtonElement | null;
   const warning = container.querySelector('.gm-commit-amend-warning') as HTMLElement;
-  return { container, form, options, submits, changes, subject, body, amend, commit, commitPush, warning };
+  return { container, form, options, submits, changes, subject, body, amend, commit, commitPush, cancel, warning };
 }
 
 /** 在输入框里输入并派发 input 事件（模拟用户键入） */
@@ -173,6 +174,23 @@ describe('createCommitForm', () => {
     expect(commit.disabled).toBe(true);
 
     amend.click();
+    expect(commit.disabled).toBe(false);
+  });
+
+  it('传入 onCancel 时渲染取消按钮，点击触发回调且 busy 时禁用', () => {
+    let cancelled = 0;
+    const { form, subject, cancel, commit } = setup({ onCancel: () => { cancelled += 1; } });
+    expect(cancel).not.toBeNull();
+    expect(cancel!.textContent).toBe('Cancel');
+    cancel!.click();
+    expect(cancelled).toBe(1);
+
+    form.update({ busy: true });
+    expect(cancel!.disabled).toBe(true);
+    cancel!.click();
+    expect(cancelled).toBe(1);
+    form.update({ busy: false });
+    typeInto(subject, 'x');
     expect(commit.disabled).toBe(false);
   });
 

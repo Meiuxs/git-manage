@@ -70,6 +70,8 @@ let activeDetailTab: 'changes' | 'details' = 'changes';
 let branchWidth: number | null = null;
 /** 右侧详情栏宽度（拖动后本次会话内保持；null 表示使用 CSS 自适应宽度） */
 let detailWidth: number | null = null;
+/** 窄宽上下堆叠时详情区高度（拖动后本次会话内保持；null 表示使用 CSS 自适应比例） */
+let narrowDetailHeight: number | null = null;
 /** 首次加载是否已决定默认视图（有改动 → 本地更改；干净 → 所有提交） */
 let viewInitialized = false;
 /** 打开工作树后强制落在「本地更改」视图（即使工作区干净）；由 render 消费 */
@@ -1177,6 +1179,47 @@ async function render(): Promise<void> {
     };
     applyDetailWidth();
 
+    /** 窄宽上下堆叠：详情区最小高度、中栏最小高度与分隔条高度 */
+    const NARROW_DETAIL_MIN_HEIGHT = 160;
+    const NARROW_MAIN_MIN_HEIGHT = 160;
+    const NARROW_RESIZER_HEIGHT = 9;
+    /** 窄宽堆叠区（中栏 + 详情栏）可分配的总高度；隐藏/测试环境无布局尺寸时按窗口高度估算 */
+    const narrowStackHeight = (): number => {
+      const areaHeight = contentArea.getBoundingClientRect().height;
+      const topHeight = branchPanel.getBoundingClientRect().height;
+      if (areaHeight > 0) return Math.max(0, areaHeight - topHeight - NARROW_RESIZER_HEIGHT);
+      return Math.max(0, window.innerHeight - (topHeight || 120) - NARROW_RESIZER_HEIGHT);
+    };
+    const defaultNarrowDetailHeight = (): number => {
+      const ratio = detailPanel.classList.contains('gm-pane-detail--workspace') ? 1 / 2.15 : 0.5;
+      return narrowStackHeight() * ratio;
+    };
+    const narrowDetailHeightBounds = (): { min: number; max: number } => {
+      const stack = narrowStackHeight();
+      const min = Math.min(NARROW_DETAIL_MIN_HEIGHT, Math.max(0, stack * 0.3));
+      return { min, max: Math.max(min, stack - NARROW_MAIN_MIN_HEIGHT) };
+    };
+    const clampNarrowDetailHeight = (height: number): number => {
+      const { min, max } = narrowDetailHeightBounds();
+      return Math.min(max, Math.max(min, height));
+    };
+    const currentNarrowDetailHeight = (): number => {
+      const measured = detailPanel.getBoundingClientRect().height;
+      if (measured > 0) return measured;
+      if (narrowDetailHeight !== null) return narrowDetailHeight;
+      return defaultNarrowDetailHeight();
+    };
+    /** 应用窄宽上下堆叠的详情区高度；宽屏或详情栏隐藏时交回 CSS 默认比例 */
+    const applyNarrowSplit = (): void => {
+      if (!isNarrowLayout() || detailPanel.hidden || narrowDetailHeight === null) {
+        contentArea.style.gridTemplateRows = '';
+        return;
+      }
+      const detailPx = Math.round(clampNarrowDetailHeight(narrowDetailHeight));
+      contentArea.style.gridTemplateRows = `auto minmax(0, 1fr) ${NARROW_RESIZER_HEIGHT}px ${detailPx}px`;
+    };
+    applyNarrowSplit();
+
     /** 宽窄布局切换时同步分支抽屉：窄宽自动收起，回到宽屏时恢复自动收起前的状态 */
     const syncBranchDrawerWithViewport = (): void => {
       if (isNarrowLayout()) {
@@ -1193,12 +1236,80 @@ async function render(): Promise<void> {
       applyBranchPanelVisibility();
     };
 
-    // 窗口尺寸变化后重新夹取人为设置的宽度，避免溢出
+    // 详情栏分隔条：宽屏拖动调宽度（纵向分隔条），窄宽堆叠时改为上下拖动调高度
+    let resizeStartWidth = 0;
+    let resizeStartNarrowHeight = 0;
+    let detailResizerHandle: ReturnType<typeof bindResizer> | null = null;
+    let detailResizerNarrow = false;
+    const bindDetailResizer = (): void => {
+      const narrow = isNarrowLayout();
+      if (detailResizerHandle && detailResizerNarrow === narrow) return;
+      detailResizerHandle?.dispose();
+      detailResizerHandle = null;
+      detailResizerNarrow = narrow;
+      if (narrow) {
+        detailResizer.setAttribute('aria-orientation', 'horizontal');
+        detailResizer.setAttribute('aria-label', t('detail.resizeHeight'));
+        detailResizer.title = t('detail.resizeHeight');
+        detailResizerHandle = bindResizer(detailResizer, {
+          axis: 'y',
+          activeClass: 'gm-resizing-v',
+          min: NARROW_DETAIL_MIN_HEIGHT,
+          max: () => narrowDetailHeightBounds().max,
+          getValue: () => narrowDetailHeight ?? currentNarrowDetailHeight(),
+          onStart: () => {
+            resizeStartNarrowHeight = currentNarrowDetailHeight();
+          },
+          onDrag: (delta) => {
+            narrowDetailHeight = clampNarrowDetailHeight(resizeStartNarrowHeight - delta);
+            applyNarrowSplit();
+          },
+          onReset: () => {
+            narrowDetailHeight = null;
+            applyNarrowSplit();
+          },
+        });
+      } else {
+        detailResizer.setAttribute('aria-orientation', 'vertical');
+        detailResizer.setAttribute('aria-label', t('detail.resizePanel'));
+        detailResizer.title = t('detail.resizePanel');
+        detailResizerHandle = bindResizer(detailResizer, {
+          axis: 'x',
+          activeClass: 'gm-resizing-h',
+          min: DETAIL_MIN_WIDTH,
+          max: detailMaxWidth,
+          getValue: () => detailWidth ?? detailPanel.getBoundingClientRect().width,
+          onStart: () => {
+            resizeStartWidth = detailPanel.getBoundingClientRect().width;
+          },
+          onDrag: (delta) => {
+            detailWidth = clampDetailWidth(resizeStartWidth - delta);
+            applyDetailWidth();
+          },
+          onReset: () => {
+            detailWidth = null;
+            applyDetailWidth();
+          },
+        });
+      }
+    };
+    bindDetailResizer();
+    disposables.push({
+      dispose: () => {
+        detailResizerHandle?.dispose();
+        detailResizerHandle = null;
+      },
+    });
+
+    // 窗口尺寸变化后重新夹取人为设置的宽高，避免溢出；窄宽下同步切换分隔条拖动方向
     const onWindowResize = (): void => {
       if (branchWidth !== null) branchWidth = clampBranchWidth(branchWidth);
       if (detailWidth !== null) detailWidth = clampDetailWidth(detailWidth);
+      if (narrowDetailHeight !== null) narrowDetailHeight = clampNarrowDetailHeight(narrowDetailHeight);
       applyBranchWidth();
       applyDetailWidth();
+      applyNarrowSplit();
+      bindDetailResizer();
       syncBranchDrawerWithViewport();
     };
     window.addEventListener('resize', onWindowResize);
@@ -1227,27 +1338,6 @@ async function render(): Promise<void> {
       onReset: () => {
         branchWidth = null;
         applyBranchWidth();
-      },
-    }));
-
-    // 详情栏宽度拖动：向左拖变宽；双击复位；键盘 ←/→ 每次 16px
-    let resizeStartWidth = 0;
-    disposables.push(bindResizer(detailResizer, {
-      axis: 'x',
-      activeClass: 'gm-resizing-h',
-      min: DETAIL_MIN_WIDTH,
-      max: detailMaxWidth,
-      getValue: () => detailWidth ?? detailPanel.getBoundingClientRect().width,
-      onStart: () => {
-        resizeStartWidth = detailPanel.getBoundingClientRect().width;
-      },
-      onDrag: (delta) => {
-        detailWidth = clampDetailWidth(resizeStartWidth - delta);
-        applyDetailWidth();
-      },
-      onReset: () => {
-        detailWidth = null;
-        applyDetailWidth();
       },
     }));
 
@@ -1343,6 +1433,8 @@ async function render(): Promise<void> {
       contentArea.classList.toggle('gm-content-area--detail-hidden', cleanWorkspace);
       contentArea.classList.toggle('gm-content-area--workspace', view === 'workspace');
       detailResizer.hidden = cleanWorkspace;
+      applyNarrowSplit();
+      bindDetailResizer();
       workspaceComp.setActive(view === 'workspace');
     };
     setViewRef = setView;

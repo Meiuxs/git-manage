@@ -22,7 +22,7 @@ import { renderFileTree } from './file-tree';
 import { getStatusClass, getStatusLabel } from './file-status';
 import { isTopmostOverlay } from './overlay-stack';
 import { bindResizer, type ResizerHandle } from './resizer';
-import { copyDiffPath, editDiffSource } from './file-diff-actions';
+import { copyDiffPath, editDiffSource, canEditSource } from './file-diff-actions';
 
 /** 大窗口覆盖层 id（单例，重复打开先关闭旧的） */
 const OVERLAY_ID = 'git-file-diff-window';
@@ -161,6 +161,7 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
   const pathEl = overlay.querySelector('[data-role="preview-path"]') as HTMLElement;
   const previewStatsEl = overlay.querySelector('[data-role="preview-stats"]') as HTMLElement;
   const previewStatusEl = overlay.querySelector('[data-role="preview-status"]') as HTMLElement;
+  const editSourceBtn = overlay.querySelector<HTMLButtonElement>('[data-action="edit-source"]');
   const windowStatsEl = overlay.querySelector('[data-role="stats"]') as HTMLElement;
   const filterEl = overlay.querySelector('[data-role="filter"]') as HTMLInputElement;
 
@@ -267,6 +268,8 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
 
   const renderPreview = (): void => {
     const diff = diffs.find(item => item.path === selectedPath) ?? null;
+    // 二进制/已删除文件不显示编辑入口，切换文件时同步显隐
+    if (editSourceBtn) editSourceBtn.hidden = !diff || !canEditSource(diff);
     if (!diff) {
       previewStatusEl.textContent = '';
       previewStatusEl.className = 'gm-file-diff-status';
@@ -397,7 +400,7 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
   });
   overlay.querySelector('[data-action="edit-source"]')?.addEventListener('click', () => {
     const diff = diffs.find(item => item.path === selectedPath) ?? null;
-    if (diff) void editDiffSource(diff.path, allowHostFiles);
+    if (diff && canEditSource(diff)) void editDiffSource(diff.path, allowHostFiles);
   });
 
   // 显示选项图标菜单：并排/统一、自动换行、忽略空白（与内联预览一致）
