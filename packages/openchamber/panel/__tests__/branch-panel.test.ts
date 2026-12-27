@@ -47,6 +47,7 @@ function createServiceMock(): ServiceClient {
   return {
     getBranches: vi.fn().mockResolvedValue([]),
     listWorktrees: vi.fn().mockResolvedValue([]),
+    listStashes: vi.fn().mockResolvedValue([]),
     checkoutBranch: vi.fn().mockResolvedValue(undefined),
     mergeBranch: vi.fn().mockResolvedValue(undefined),
     rebaseBranch: vi.fn().mockResolvedValue(undefined),
@@ -1209,8 +1210,8 @@ describe('branch-panel', () => {
     setState(s => { s.branches = makeBranches(); });
 
     const panel = createPanel();
-    // 分支列表 + Worktrees 分组各订阅一次状态
-    expect(listenerCount()).toBe(before + 2);
+    // 分支列表 + Worktrees 分组 + Stashes 分组各订阅一次状态
+    expect(listenerCount()).toBe(before + 3);
 
     panel.dispose();
     expect(listenerCount()).toBe(before);
@@ -1496,8 +1497,11 @@ describe('branch-panel', () => {
     expect(header.getAttribute('aria-expanded')).toBe('false');
     expect(list.hidden).toBe(true);
 
-    // 折叠后按 ↓ 直接到「本地」分组头，跳过隐藏的工作树行
+    // 折叠后按 ↓ 跳到 Stashes 分组头（跳过隐藏的工作树行），再按 ↓ 到「本地」分组头
     header.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    const stashHeader = container.querySelector('[data-stash-header]') as HTMLElement;
+    expect(document.activeElement).toBe(stashHeader);
+    stashHeader.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
     expect(document.activeElement).toBe(groupHeader('本地'));
 
     // 回到头部按 Space 重新展开

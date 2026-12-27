@@ -14,6 +14,8 @@ export { createConsolePanel } from './console-panel';
 export type { ConsolePanelHandle } from './console-panel';
 export { createWorktreesGroup } from './worktrees-group';
 export type { WorktreesGroupHandle, WorktreeInfo } from './worktrees-group';
+export { createStashGroup, STASHES_REFRESH_EVENT } from './stash-group';
+export type { StashGroupHandle } from './stash-group';
 export { createSidebar } from './sidebar';
 export type { SidebarHandlers } from './sidebar';
 export { showCompareBranchesView } from './compare-view';
