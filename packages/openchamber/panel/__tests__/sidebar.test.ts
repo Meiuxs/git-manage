@@ -264,6 +264,8 @@ describe('sidebar', () => {
       delete: 'deleteBranch',
       compare: 'compareBranch',
       favorite: 'favoriteOutline',
+      // 「只显示我的分支」使用用户图标（避免与搜索混淆）
+      search: 'user',
     };
     for (const key of KEYS) {
       if (key === 'refresh') continue;

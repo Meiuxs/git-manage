@@ -28,9 +28,23 @@ export interface GraphColumn {
   column: number;
   /** 语义色 token（如 'primary'），由 CSS 映射为 --gm-* 变量色 */
   color: string;
+  /**
+   * 悬空车道：该列在本行之下没有任何真实出现在列表中的提交（父提交被过滤掉或在分页之外）。
+   * 悬空列不得画延续到下一行的连线，否则会把相邻两行里毫不相干的提交连成一条线
+   */
+  dangling?: true;
 }
 
-/** 计算图线布局，返回每行的列信息 */
+/** 读取父提交列表（旧数据或外部来源可能缺失 parents 字段） */
+function parentsOf(commit: CommitInfo): string[] {
+  return Array.isArray(commit.parents) ? commit.parents : [];
+}
+
+/**
+ * 计算图线布局，返回每行的列信息
+ * 过滤（搜索 / 作者 / 日期 / 仅第一父 / 隐藏合并）之后父提交可能不在列表中：
+ * 这类列标记为 dangling，由 generateRowGraphSVG 按「父不在列表」处理（不画跨行连线）
+ */
 export function calculateGraphRows(commits: CommitInfo[]): GraphColumn[][] {
   const rows: GraphColumn[][] = [];
   const columnMap = new Map<string, number>(); // hash -> column
@@ -42,7 +56,8 @@ export function calculateGraphRows(commits: CommitInfo[]): GraphColumn[][] {
     commitMap.set(commit.hash, commit);
   }
 
-  for (const commit of commits) {
+  for (let index = 0; index < commits.length; index += 1) {
+    const commit = commits[index]!;
     let column: number;
 
     // 如果已经有列分配，使用它
@@ -53,12 +68,13 @@ export function calculateGraphRows(commits: CommitInfo[]): GraphColumn[][] {
       columnMap.set(commit.hash, column);
     }
 
-    // 当前行的列信息
+    // 当前列信息
     const rowColumns: GraphColumn[] = [];
 
     // 为父提交分配列
-    for (let i = 0; i < commit.parents.length; i++) {
-      const parentHash = commit.parents[i];
+    const parents = parentsOf(commit);
+    for (let i = 0; i < parents.length; i++) {
+      const parentHash = parents[i];
       if (!columnMap.has(parentHash)) {
         if (i === 0) {
           columnMap.set(parentHash, column);
@@ -85,7 +101,12 @@ export function calculateGraphRows(commits: CommitInfo[]): GraphColumn[][] {
         }
       }
       const color = LANE_TOKENS[col % LANE_TOKENS.length];
-      rowColumns.push({ hash, column: col, color });
+      // 该列在本行之下是否还有真实提交：没有则车道悬空（父提交被过滤掉或在分页之外）。
+      // 位于既有列上的后续提交必然已作为父提交预分配了列，此刻查 columnMap 即可判定；
+      // 末行没有下一行可连，不标记（保持末行列信息与原有形状一致）
+      const grounded = index === commits.length - 1
+        || commits.slice(index + 1).some(later => columnMap.get(later.hash) === col);
+      rowColumns.push(grounded ? { hash, column: col, color } : { hash, column: col, color, dangling: true });
     }
 
     rows.push(rowColumns);
@@ -110,8 +131,9 @@ export function generateRowGraphSVG(
   // 找到当前提交的列
   const nodeCol = rowColumns.find(c => c.hash === commit.hash);
   const nodeX = PADDING + (nodeCol ? nodeCol.column : 0) * COL_WIDTH;
+  const parents = parentsOf(commit);
   // 合并提交（多父）节点用 warning 语义色，其余取所在车道 token
-  const isMerge = commit.parents.length > 1;
+  const isMerge = parents.length > 1;
   const nodeToken = isMerge ? 'warning' : (nodeCol ? nodeCol.color : LANE_TOKENS[0]);
   const nodeColor = `var(--gm-${nodeToken})`;
 
@@ -121,8 +143,8 @@ export function generateRowGraphSVG(
   if (nextRowColumns) {
     for (const col of rowColumns) {
       const x = PADDING + col.column * COL_WIDTH;
-      // 找到下一行中对应的列
-      const nextCol = nextRowColumns.find(c => c.column === col.column);
+      // 悬空列（父不在列表）：即使下一行恰好有同号列也不延续，按「列在本行结束」收笔
+      const nextCol = col.dangling ? undefined : nextRowColumns.find(c => c.column === col.column);
       if (nextCol) {
         svg += `<line class="gm-graph-line" x1="${x}" y1="0" x2="${x}" y2="${HEIGHT}" stroke="var(--gm-${col.color})" stroke-width="2"/>`;
       } else {
@@ -131,19 +153,20 @@ export function generateRowGraphSVG(
       }
     }
 
-    // 绘制新开始的列
+    // 绘制新开始的列（悬空列不在下一行冒出新的线头）
     for (const col of nextRowColumns) {
+      if (col.dangling) continue;
       if (!rowColumns.find(c => c.column === col.column)) {
         const x = PADDING + col.column * COL_WIDTH;
         svg += `<line class="gm-graph-line" x1="${x}" y1="${HEIGHT / 2}" x2="${x}" y2="${HEIGHT}" stroke="var(--gm-${col.color})" stroke-width="2"/>`;
       }
     }
 
-    // 绘制合并线（如果有多条线需要水平连接）
+    // 绘制合并线（如果有多条线需要水平连接；两个父提交各自占列时才画）
     const node = rowColumns.find(c => c.hash === commit.hash);
-    if (node && commit.parents.length > 1) {
-      const parent1Col = rowColumns.find(c => c.hash === commit.parents[0]);
-      const parent2Col = rowColumns.find(c => c.hash === commit.parents[1]);
+    if (node && parents.length > 1) {
+      const parent1Col = rowColumns.find(c => c.hash === parents[0]);
+      const parent2Col = rowColumns.find(c => c.hash === parents[1]);
       if (parent1Col && parent2Col) {
         const x1 = PADDING + parent1Col.column * COL_WIDTH;
         const x2 = PADDING + parent2Col.column * COL_WIDTH;

@@ -13,6 +13,7 @@ import type { HostClient } from '@openchamber/sdk';
 import { showContextMenu, showTagContextMenu, performBranchCheckout, performBranchMerge } from './context-menu';
 import { matchesSearch } from '../search-match';
 import { createWorktreesGroup, type WorktreesGroupHandle, type WorktreeInfo } from './worktrees-group';
+import { createStashGroup, type StashGroupHandle } from './stash-group';
 import { treeCaret } from './tree-caret';
 import { mountSearchField } from '@openchamber/sdk/ui';
 import type { SearchFieldHandle } from '@openchamber/sdk/ui';
@@ -52,6 +53,8 @@ export function createBranchPanel(
   let groupsHost: HTMLElement | null = null;
   /** Worktrees 分组句柄 */
   let worktreesGroup: WorktreesGroupHandle | null = null;
+  /** Stashes 分组句柄 */
+  let stashGroup: StashGroupHandle | null = null;
   const expandedGroups = new Set<string>([t('branch.groupLocal')]);
   /** 是否已按当前分支自动展开过文件夹（每个面板实例只做一次） */
   let autoExpandedCurrent = false;
@@ -147,15 +150,19 @@ export function createBranchPanel(
     const worktreesHost = html`
       <div data-worktrees-host role="none"></div>
     `;
+    const stashHost = html`
+      <div data-stashes-host role="none"></div>
+    `;
     groupsHost = html`
       <div data-branch-groups role="none"></div>
     `;
-    listContainer.append(worktreesHost, groupsHost);
+    listContainer.append(worktreesHost, stashHost, groupsHost);
     worktreesGroup = createWorktreesGroup(worktreesHost, service, directory, host, onOpenWorktree);
+    stashGroup = createStashGroup(stashHost, service, directory, host);
 
     listContainer.addEventListener('click', (e) => {
-      // Worktrees 分组自己处理点击（折叠/右键），不能落入下方的空白清除逻辑
-      if ((e.target as HTMLElement).closest('[data-worktrees]')) return;
+      // Worktrees / Stashes 分组自己处理点击（折叠/右键），不能落入下方的空白清除逻辑
+      if ((e.target as HTMLElement).closest('[data-worktrees], [data-stashes]')) return;
       // 搜索空态里的「清除搜索」按钮
       if ((e.target as HTMLElement).closest('[data-action="clear-branch-filter"]')) {
         e.stopPropagation();
@@ -281,8 +288,8 @@ export function createBranchPanel(
     });
 
     listContainer.addEventListener('contextmenu', (e) => {
-      // Worktrees 分组自己处理右键菜单
-      if ((e.target as HTMLElement).closest('[data-worktrees]')) return;
+      // Worktrees / Stashes 分组自己处理右键菜单
+      if ((e.target as HTMLElement).closest('[data-worktrees], [data-stashes]')) return;
       const tagEl = (e.target as HTMLElement).closest<HTMLElement>('[data-tag]');
       if (tagEl) {
         const name = tagEl.getAttribute('data-tag');
@@ -588,6 +595,7 @@ export function createBranchPanel(
       }
     }
     worktreesGroup?.expand();
+    stashGroup?.expand();
     console.debug(JSON.stringify({
       prefix: '[branch-panel]',
       event: 'expand_all',
@@ -598,9 +606,11 @@ export function createBranchPanel(
 
   const dispose = () => {
     disposed = true;
-    // 释放 Worktrees 分组的状态订阅与 DOM
+    // 释放 Worktrees / Stashes 分组的状态订阅与 DOM
     worktreesGroup?.dispose();
     worktreesGroup = null;
+    stashGroup?.dispose();
+    stashGroup = null;
     // 释放 SDK UI Kit 搜索框 handle，避免节点/监听泄漏
     searchHandle?.dispose();
     searchHandle = null;
@@ -617,6 +627,7 @@ export function createBranchPanel(
     if (disposed) return;
     expandedGroups.clear();
     worktreesGroup?.collapse();
+    stashGroup?.collapse();
     console.debug(JSON.stringify({
       prefix: '[branch-panel]',
       event: 'collapse_all',
@@ -630,6 +641,7 @@ export function createBranchPanel(
     collapseAll,
     refreshWorktrees: async () => {
       await worktreesGroup?.refresh();
+      await stashGroup?.refresh();
     },
   };
 

@@ -598,7 +598,11 @@ describe('commit-list', () => {
     await vi.waitFor(() => {
       expect(container.querySelectorAll('[data-hash]').length).toBe(1);
     });
-    expect(getLogMock).toHaveBeenCalledWith('/repo', undefined, undefined, COMMIT_PAGE_SIZE + 1, 0);
+    expect(getLogMock).toHaveBeenCalledWith('/repo', undefined, undefined, COMMIT_PAGE_SIZE + 1, 0, {
+        order: 'date',
+        firstParent: false,
+        noMerges: false,
+      });
     expect(getState().filteredCommits.map(c => prefixOf(c.hash))).toEqual(['h9']);
     expect(row('h9')).toBeTruthy();
   });
@@ -627,6 +631,7 @@ describe('commit-list', () => {
       undefined,
       COMMIT_PAGE_SIZE + 1,
       first.length,
+      { order: 'date', firstParent: false, noMerges: false },
     );
     expect(row('h5')).toBeTruthy();
     expect(getState().commitsHasMore).toBe(false);
@@ -711,7 +716,11 @@ describe('commit-list', () => {
       expect(container.querySelector('.gm-commit-error')).toBeNull();
     });
     expect(getState().commitsError).toBe(false);
-    expect(getLogMock).toHaveBeenLastCalledWith('/repo', undefined, undefined, COMMIT_PAGE_SIZE + 1, 0);
+    expect(getLogMock).toHaveBeenLastCalledWith('/repo', undefined, undefined, COMMIT_PAGE_SIZE + 1, 0, {
+      order: 'date',
+      firstParent: false,
+      noMerges: false,
+    });
   });
 
   it('filteredCommits 变化应该通过订阅局部更新而不重建工具栏', () => {
@@ -747,8 +756,9 @@ describe('commit-list', () => {
     setupCommits();
     createPanel();
 
-    // 顶层只有工具栏、多选操作条与列表三个节点（容器清空逻辑不应残留任何文本）
-    expect(container.childNodes.length).toBe(3);
+    // 顶层为工具栏、多选操作条、全历史搜索横幅（默认隐藏）与列表四个节点（容器清空逻辑不应残留任何文本）
+    expect(container.childNodes.length).toBe(4);
+    expect((container.querySelector('.gm-commit-history-banner') as HTMLElement).hidden).toBe(true);
     expect(container.textContent).not.toContain('Stryker was here!');
 
     // 右侧角三项都应渲染出自绘图标按钮（button+getIcon，含 svg 图标）
@@ -2088,7 +2098,11 @@ describe('commit-list', () => {
       expect(getState().selectedCommits.size).toBe(0); // 多选清空
 
       await vi.waitFor(() => {
-        expect(getLogMock).toHaveBeenCalledWith('/repo', 'dev', undefined, COMMIT_PAGE_SIZE + 1, 0);
+        expect(getLogMock).toHaveBeenCalledWith('/repo', 'dev', undefined, COMMIT_PAGE_SIZE + 1, 0, {
+          order: 'date',
+          firstParent: false,
+          noMerges: false,
+        });
       });
 
       const log = parseDebugLogs(debugSpy).find(p => p.event === 'branch_dropdown_select');
@@ -2117,7 +2131,11 @@ describe('commit-list', () => {
     expect(getState().selectedCommits.size).toBe(0);
 
     await vi.waitFor(() => {
-      expect(getLogMock).toHaveBeenCalledWith('/repo', undefined, undefined, COMMIT_PAGE_SIZE + 1, 0);
+      expect(getLogMock).toHaveBeenCalledWith('/repo', undefined, undefined, COMMIT_PAGE_SIZE + 1, 0, {
+        order: 'date',
+        firstParent: false,
+        noMerges: false,
+      });
     });
   });
 
@@ -2409,7 +2427,11 @@ describe('commit-list', () => {
 
       expect(getState().filterPaths).toEqual([]);
       await vi.waitFor(() => {
-        expect(getLogMock).toHaveBeenCalledWith('/repo', undefined, undefined, COMMIT_PAGE_SIZE + 1, 0);
+        expect(getLogMock).toHaveBeenCalledWith('/repo', undefined, undefined, COMMIT_PAGE_SIZE + 1, 0, {
+        order: 'date',
+        firstParent: false,
+        noMerges: false,
+      });
       });
       expect(toolbarBtn('btn-filter-path').classList.contains(ACTIVE_CLASS)).toBe(false); // 激活态熄灭
 
@@ -2433,7 +2455,11 @@ describe('commit-list', () => {
 
       expect(getState().filterPaths).toEqual(['docs/']); // 其余条目保留
       await vi.waitFor(() => {
-        expect(getLogMock).toHaveBeenCalledWith('/repo', undefined, ['docs/'], COMMIT_PAGE_SIZE + 1, 0);
+        expect(getLogMock).toHaveBeenCalledWith('/repo', undefined, ['docs/'], COMMIT_PAGE_SIZE + 1, 0, {
+          order: 'date',
+          firstParent: false,
+          noMerges: false,
+        });
       });
 
       const log = parseDebugLogs(debugSpy).find(p => p.event === 'path_dropdown_select');
@@ -2454,7 +2480,11 @@ describe('commit-list', () => {
 
     expect(getState().filterPaths).toEqual([]);
     await vi.waitFor(() => {
-      expect(getLogMock).toHaveBeenCalledWith('/repo', undefined, undefined, COMMIT_PAGE_SIZE + 1, 0);
+      expect(getLogMock).toHaveBeenCalledWith('/repo', undefined, undefined, COMMIT_PAGE_SIZE + 1, 0, {
+        order: 'date',
+        firstParent: false,
+        noMerges: false,
+      });
     });
     expect(toolbarBtn('btn-filter-path').classList.contains(ACTIVE_CLASS)).toBe(false); // 激活态熄灭
   });
@@ -2504,7 +2534,11 @@ describe('commit-list', () => {
       expect(getState().filterPaths).toEqual(['src']);
       expect(document.getElementById('pathtree-list')).toBeNull(); // 应用后关闭
       await vi.waitFor(() => {
-        expect(getLogMock).toHaveBeenCalledWith('/repo', undefined, ['src'], COMMIT_PAGE_SIZE + 1, 0);
+        expect(getLogMock).toHaveBeenCalledWith('/repo', undefined, ['src'], COMMIT_PAGE_SIZE + 1, 0, {
+          order: 'date',
+          firstParent: false,
+          noMerges: false,
+        });
       });
       expect(toolbarBtn('btn-filter-path').classList.contains(ACTIVE_CLASS)).toBe(true);
 
@@ -2558,7 +2592,11 @@ describe('commit-list', () => {
     kitBtn('btn-refresh').click();
 
     await vi.waitFor(() => {
-      expect(getLogMock).toHaveBeenCalledWith('/repo', undefined, ['packages/core', 'docs/'], COMMIT_PAGE_SIZE + 1, 0);
+      expect(getLogMock).toHaveBeenCalledWith('/repo', undefined, ['packages/core', 'docs/'], COMMIT_PAGE_SIZE + 1, 0, {
+        order: 'date',
+        firstParent: false,
+        noMerges: false,
+      });
     });
   });
 
@@ -2610,7 +2648,11 @@ describe('commit-list', () => {
     expect(getState().filterPaths).toEqual(['src/', 'docs/core']);
     expect(pathfilterInput()).toBeNull(); // 确定后关闭
     await vi.waitFor(() => {
-      expect(getLogMock).toHaveBeenCalledWith('/repo', undefined, ['src/', 'docs/core'], COMMIT_PAGE_SIZE + 1, 0);
+      expect(getLogMock).toHaveBeenCalledWith('/repo', undefined, ['src/', 'docs/core'], COMMIT_PAGE_SIZE + 1, 0, {
+        order: 'date',
+        firstParent: false,
+        noMerges: false,
+      });
     });
     expect(toolbarBtn('btn-filter-path').classList.contains(ACTIVE_CLASS)).toBe(true); // 激活态点亮
   });
@@ -2643,7 +2685,11 @@ describe('commit-list', () => {
 
     expect(getState().filterPaths).toEqual([]); // trim 后空 → 等价清除
     await vi.waitFor(() => {
-      expect(getLogMock).toHaveBeenCalledWith('/repo', undefined, undefined, COMMIT_PAGE_SIZE + 1, 0);
+      expect(getLogMock).toHaveBeenCalledWith('/repo', undefined, undefined, COMMIT_PAGE_SIZE + 1, 0, {
+        order: 'date',
+        firstParent: false,
+        noMerges: false,
+      });
     });
     expect(windowErrors).toEqual([]); // 全程不抛错
   });
@@ -2786,24 +2832,20 @@ describe('commit-list', () => {
     }));
   });
 
-  it('Cherry-pick 失败时应展示友好错误并把原文保留在复制内容', async () => {
+  it('Cherry-pick 冲突时应打开冲突对话框而不是仅弹一条 toast', async () => {
     const commits = setupCommits();
     createPanel();
     const cherryPickMock = vi.mocked(service.cherryPick);
     cherryPickMock.mockRejectedValue(new Error('conflict in a.ts'));
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    toastMock.mockClear();
 
     setState(s => { s.selectedCommit = commits[0]; s.selectedCommits = new Set([commits[0].hash]); });
     kitBtn('btn-cherry-pick').click();
     await new Promise(r => setTimeout(r, 0));
-
-    // 回归：此前冲突只打 console，界面无任何反馈；现在只展示友好文案，原文放复制内容
-    expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
-      kind: 'error',
-      copy: { text: 'conflict in a.ts' },
-      message: '存在合并冲突',
-    }));
+    await vi.waitFor(() => {
+      expect(document.querySelector('.gm-dialog-overlay')).toBeTruthy();
+    });
+    expect(document.querySelector('.gm-dialog-overlay')?.textContent).toContain('冲突');
   });
 
   /** 读取某行上的引用标签名（去空后） */

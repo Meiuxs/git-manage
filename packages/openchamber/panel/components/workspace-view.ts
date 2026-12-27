@@ -28,8 +28,10 @@ import { createCommitForm, splitCommitMessage } from './commit-form';
 import {
   setupDialogShell,
   focusFirstDialogControl,
+  showStashDialog,
   type DialogShellHandle,
 } from './dialogs';
+import { STASHES_REFRESH_EVENT } from './stash-group';
 import { showCommitNotify } from './notify';
 import { beginOperation, isOperationActive } from '../operation-status';
 import {
@@ -107,6 +109,8 @@ export interface WorkspaceViewHandle {
   refreshNow: () => Promise<WorkspaceStatus | null>;
   /** 聚焦当前有内容的文件列表筛选框（空列表/干净工作区安全无操作） */
   focusFilter: () => void;
+  /** 选中指定文件并加载差异（从冲突对话框等外部入口跳转） */
+  selectFile: (path: string) => void;
 }
 
 /** 选中引用 */
@@ -168,6 +172,7 @@ function statusSignature(status: WorkspaceStatus): string {
     status.currentBranch,
     status.hasCommits,
     status.operation ?? null,
+    status.operationProgress ?? null,
     status.upstream,
     status.remotes,
     status.ahead,
@@ -244,6 +249,8 @@ export function createWorkspaceView(
         aria-label="${t('workspace.pauseAutoRefresh')}">${getIcon('pause')}</button>
       <button type="button" class="gm-workspace-refresh" data-action="workspace-refresh"
         title="${t('sidebar.refresh')}" aria-label="${t('sidebar.refresh')}">${getIcon('refresh')}</button>
+      <button type="button" class="gm-workspace-refresh" data-action="open-stash"
+        title="${t('stash.create')}" aria-label="${t('stash.create')}">${getIcon('stash')}</button>
     </div>
   `;
   const formHost = html`<div class="gm-commit-dialog-form"></div>`;
@@ -284,10 +291,11 @@ export function createWorkspaceView(
   const operationBanner = html`
     <div class="gm-workspace-operation" role="status" hidden>
       <span class="gm-workspace-operation-title" data-role="op-title"></span>
-      <span class="gm-workspace-operation-hint">${t('workspace.operationHint')}</span>
+      <span class="gm-workspace-operation-hint" data-role="op-hint"></span>
       <span class="gm-workspace-operation-actions">
         <button type="button" class="gm-workspace-op-btn gm-workspace-op-btn--primary"
           data-action="op-continue"></button>
+        <button type="button" class="gm-workspace-op-btn" data-action="op-skip" hidden></button>
         <button type="button" class="gm-workspace-op-btn gm-workspace-op-btn--danger"
           data-action="op-abort"></button>
       </span>
@@ -334,6 +342,17 @@ export function createWorkspaceView(
   toolbar.querySelector('[data-action="toggle-auto-refresh"]')?.addEventListener('click', () => {
     toggleAutoRefresh();
   });
+  toolbar.querySelector('[data-action="open-stash"]')?.addEventListener('click', () => {
+    showStashDialog({
+      service: options.service,
+      directory: options.directory,
+      onDone: async () => {
+        window.dispatchEvent(new Event(STASHES_REFRESH_EVENT));
+        await refreshNow();
+        await options.onCommitted();
+      },
+    });
+  });
   selectionBar.querySelector('[data-action="batch-stage"]')?.addEventListener('click', () => {
     void runBatchAction('stage');
   });
@@ -349,6 +368,9 @@ export function createWorkspaceView(
   });
   operationBanner.querySelector('[data-action="op-continue"]')?.addEventListener('click', () => {
     void continueOperation();
+  });
+  operationBanner.querySelector('[data-action="op-skip"]')?.addEventListener('click', () => {
+    void skipOperation();
   });
   operationBanner.querySelector('[data-action="op-abort"]')?.addEventListener('click', () => {
     void abortOperation();
@@ -498,15 +520,60 @@ export function createWorkspaceView(
     const unstagedPaths = new Set(unstaged.map(entry => entry.path));
     const operation = status?.operation ?? null;
     const opTitle = operationBanner.querySelector<HTMLElement>('[data-role="op-title"]');
+    const opHint = operationBanner.querySelector<HTMLElement>('[data-role="op-hint"]');
     const opContinue = operationBanner.querySelector<HTMLButtonElement>('[data-action="op-continue"]');
+    const opSkip = operationBanner.querySelector<HTMLButtonElement>('[data-action="op-skip"]');
     const opAbort = operationBanner.querySelector<HTMLButtonElement>('[data-action="op-abort"]');
     operationBanner.hidden = operation === null;
     operationBanner.dataset.operation = operation ?? '';
-    if (operation && opTitle && opContinue && opAbort) {
+    if (operation && opTitle && opHint && opContinue && opSkip && opAbort) {
       const isRebase = operation === 'rebase';
-      opTitle.textContent = t(isRebase ? 'workspace.rebaseInProgress' : 'workspace.mergeInProgress');
-      opContinue.textContent = t(isRebase ? 'conflict.continueRebase' : 'workspace.continueMerge');
-      opAbort.textContent = t(isRebase ? 'conflict.abortRebase' : 'conflict.abort');
+      const isCherryPick = operation === 'cherry-pick';
+      const isRevert = operation === 'revert';
+      const titleKey = isRebase
+        ? 'workspace.rebaseInProgress'
+        : isCherryPick
+          ? 'workspace.cherryPickInProgress'
+          : isRevert
+            ? 'workspace.revertInProgress'
+            : 'workspace.mergeInProgress';
+      const continueKey = isRebase
+        ? 'conflict.continueRebase'
+        : isCherryPick
+          ? 'conflict.continueCherryPick'
+          : isRevert
+            ? 'conflict.continueRevert'
+            : 'workspace.continueMerge';
+      const abortKey = isRebase
+        ? 'conflict.abortRebase'
+        : isCherryPick
+          ? 'conflict.abortCherryPick'
+          : isRevert
+            ? 'conflict.abortRevert'
+            : 'conflict.abort';
+      // 进行中进度：变基第 n/m 个提交、停在 edit、cherry-pick / revert 剩余提交数
+      const progress = status?.operationProgress ?? null;
+      let hint = t('workspace.operationHint');
+      if (progress) {
+        if (isRebase && progress.edit) {
+          hint = t('conflict.editHint');
+        } else if (isRebase && progress.step !== null && progress.total !== null) {
+          hint = t('conflict.progressRebase', { step: progress.step, total: progress.total });
+        } else if ((isCherryPick || isRevert) && progress.remaining !== null) {
+          hint = t('conflict.progressSequence', { n: progress.remaining });
+        }
+      }
+      if (status && status.conflicted.length > 0) {
+        const conflictHint = t('conflict.unresolvedHint', { n: status.conflicted.length });
+        hint = hint && hint !== t('workspace.operationHint') ? `${hint} · ${conflictHint}` : conflictHint;
+      }
+      opHint.textContent = hint;
+      opTitle.textContent = t(titleKey);
+      opContinue.textContent = t(continueKey);
+      opAbort.textContent = t(abortKey);
+      opSkip.hidden = !(isRebase || isCherryPick);
+      opSkip.textContent = t('conflict.skip');
+      opSkip.disabled = busy;
       opContinue.disabled = busy;
       opAbort.disabled = busy;
     }
@@ -1328,6 +1395,55 @@ export function createWorkspaceView(
     });
   }
 
+  /** 解决冲突文件：使用当前版本 / 传入版本 / 保留工作区内容并标记已解决 */
+  const resolveConflictFile = async (
+    path: string,
+    action: 'ours' | 'theirs' | 'mark-resolved',
+  ): Promise<void> => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const result = await options.service.resolveConflict(options.directory, path, action);
+      statusSeq += 1;
+      const merged = mergeKnownStats(result.status, currentStatus());
+      pruneMultiSelection(merged);
+      // 解决后文件会被 git add 进入已暂存侧；保持选中，找不到时回退到列表首个文件
+      const inStaged = merged.staged.find(entry => entry.path === path);
+      const inUnstaged = merged.unstaged.find(entry => entry.path === path);
+      const next: Selection | null = inStaged
+        ? { path, section: 'staged' }
+        : inUnstaged
+          ? { path, section: 'unstaged' }
+          : merged.unstaged[0]
+            ? { path: merged.unstaged[0].path, section: 'unstaged' }
+            : merged.staged[0]
+              ? { path: merged.staged[0].path, section: 'staged' }
+              : null;
+      patchWorkspace({
+        status: merged,
+        selected: next,
+        diff: null,
+        diffError: false,
+        diffLoading: false,
+      });
+      sync();
+      if (next) void loadDiff(next);
+      const doneKey = action === 'ours'
+        ? 'workspace.useOursDone'
+        : action === 'theirs'
+          ? 'workspace.useTheirsDone'
+          : 'workspace.markResolvedDone';
+      options.toast('success', t(doneKey, { path }));
+    } catch (error) {
+      const payload = formatOperationError(errorText(error), 'workspace.resolveFailed');
+      options.toast('error', payload.message, payload.copy);
+      await refreshNow();
+    } finally {
+      setBusy(false);
+      sync();
+    }
+  };
+
   /** 右键菜单 */
   const openMenu = (
     event: MouseEvent,
@@ -1354,6 +1470,13 @@ export function createWorkspaceView(
       onEditSource: () => { void editSource(path); },
       canEditSource: options.allowHostFiles !== false,
       sourceEditable,
+      ...(entry.status === 'conflicted'
+        ? {
+            onUseOurs: () => { void resolveConflictFile(path, 'ours'); },
+            onUseTheirs: () => { void resolveConflictFile(path, 'theirs'); },
+            onMarkResolved: () => { void resolveConflictFile(path, 'mark-resolved'); },
+          }
+        : {}),
     });
   };
 
@@ -1445,7 +1568,7 @@ export function createWorkspaceView(
     onReset: () => setSplitRatio(DEFAULT_SPLIT_RATIO),
   });
 
-  /** 继续/放弃进行中的合并或变基（重新打开面板后也能恢复操作） */
+  /** 继续进行中的操作（合并 / 变基 / cherry-pick / revert；重新打开面板后也能恢复操作） */
   async function continueOperation(): Promise<void> {
     if (busy) return;
     const operation = currentStatus()?.operation ?? null;
@@ -1453,15 +1576,26 @@ export function createWorkspaceView(
     setBusy(true);
     options.progress.start();
     try {
-      if (operation === 'merge') await options.service.continueMerge(options.directory);
-      else await options.service.rebaseContinue(options.directory);
+      await options.service.continueOperation(options.directory, operation);
+      const doneKey = operation === 'merge'
+        ? 'conflict.continuedMerge'
+        : operation === 'rebase'
+          ? 'conflict.continuedRebase'
+          : operation === 'cherry-pick'
+            ? 'conflict.continuedCherryPick'
+            : 'conflict.continuedRevert';
+      options.toast('success', t(doneKey));
       await refreshNow();
       await options.onCommitted();
     } catch (error) {
       const raw = errorText(error);
       const fallbackKey = operation === 'merge'
         ? 'workspace.continueMergeFailed'
-        : 'conflict.continueRebaseFailed';
+        : operation === 'rebase'
+          ? 'conflict.continueRebaseFailed'
+          : operation === 'cherry-pick'
+            ? 'conflict.continueCherryPickFailed'
+            : 'conflict.continueRevertFailed';
       const payload = formatOperationError(raw, fallbackKey);
       options.toast('error', payload.message, payload.copy);
     } finally {
@@ -1471,6 +1605,7 @@ export function createWorkspaceView(
     }
   }
 
+  /** 放弃进行中的操作（等价于各子命令的 --abort） */
   async function abortOperation(): Promise<void> {
     if (busy) return;
     const operation = currentStatus()?.operation ?? null;
@@ -1480,17 +1615,49 @@ export function createWorkspaceView(
     setBusy(true);
     options.progress.start();
     try {
-      if (operation === 'merge') await options.service.abortMerge(options.directory);
-      else await options.service.rebaseAbort(options.directory);
-      options.toast('info', t(operation === 'merge' ? 'conflict.aborted' : 'conflict.abortedRebase'));
+      await options.service.abortOperation(options.directory, operation);
+      const abortedKey = operation === 'merge'
+        ? 'conflict.aborted'
+        : operation === 'rebase'
+          ? 'conflict.abortedRebase'
+          : operation === 'cherry-pick'
+            ? 'conflict.abortedCherryPick'
+            : 'conflict.abortedRevert';
+      options.toast('info', t(abortedKey));
       await refreshNow();
       await options.onCommitted();
     } catch (error) {
       const raw = errorText(error);
       const fallbackKey = operation === 'merge'
         ? 'conflict.abortFailed'
-        : 'conflict.abortRebaseFailed';
+        : operation === 'rebase'
+          ? 'conflict.abortRebaseFailed'
+          : operation === 'cherry-pick'
+            ? 'conflict.abortCherryPickFailed'
+            : 'conflict.abortRevertFailed';
       const payload = formatOperationError(raw, fallbackKey);
+      options.toast('error', payload.message, payload.copy);
+    } finally {
+      options.progress.done();
+      setBusy(false);
+      sync();
+    }
+  }
+
+  /** 跳过当前提交继续序列（仅变基与 cherry-pick 支持；合并没有跳过语义） */
+  async function skipOperation(): Promise<void> {
+    if (busy) return;
+    const operation = currentStatus()?.operation ?? null;
+    if (!operation || (operation !== 'rebase' && operation !== 'cherry-pick')) return;
+    setBusy(true);
+    options.progress.start();
+    try {
+      await options.service.skipOperation(options.directory, operation);
+      options.toast('info', t('conflict.skipped'));
+      await refreshNow();
+      await options.onCommitted();
+    } catch (error) {
+      const payload = formatOperationError(errorText(error), 'conflict.skipFailed');
       options.toast('error', payload.message, payload.copy);
     } finally {
       options.progress.done();
@@ -1892,6 +2059,14 @@ export function createWorkspaceView(
       }
       const target = targetSection === 'unstaged' ? unstagedList : stagedList;
       target.focusFilter();
+    },
+    selectFile: (path: string) => {
+      const status = currentStatus();
+      if (!status) return;
+      const inStaged = status.staged.some(entry => entry.path === path);
+      const inUnstaged = status.unstaged.some(entry => entry.path === path);
+      if (!inStaged && !inUnstaged) return;
+      select(path, inStaged && !inUnstaged ? 'staged' : 'unstaged');
     },
     dispose: () => {
       disposed = true;

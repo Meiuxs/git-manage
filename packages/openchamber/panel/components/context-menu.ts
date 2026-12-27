@@ -14,7 +14,7 @@ import {
   BranchUpdateResultItem,
   ResolvedUpdateMethod,
 } from '../service';
-import { showRenameDialog, showDeleteBranchDialog, parseDeleteBranchError, showRewordCommitDialog, showConfirmDialog, showCreateBranchDialog, showMergeConflictDialog, showPromptDialog } from './dialogs';
+import { showRenameDialog, showDeleteBranchDialog, parseDeleteBranchError, showRewordCommitDialog, showConfirmDialog, showCreateBranchDialog, showMergeConflictDialog, showPromptDialog, showResetDialog } from './dialogs';
 import { showBranchDeletedNotify } from './notify';
 import { classifyGitError, formatOperationError, isTrackedDirtyCheckoutError, showOperationError } from './errors';
 import { deleteBranches, resolveDeleteTargets } from './batch-delete';
@@ -23,6 +23,7 @@ import { saveFavorites as saveFavoritesToStorage } from '../favorites';
 import { bindMenuKeyboard } from './menu-keyboard';
 import { beginOperation, isOperationActive } from '../operation-status';
 import { ensureFreshRefs, isStaleRefError, refreshRepositoryRefs } from '../stale-recovery';
+import { showSequenceConflictDialog } from './sequence-conflict';
 
 /** 隐藏右键菜单 */
 let disposeKeyboard: (() => void) | null = null;
@@ -878,6 +879,13 @@ function showConflictDialog(
       else await service.abortMerge(directory);
       await refreshAfterBranchUpdate(service, directory);
     },
+    onOpenFile: (path) => {
+      window.dispatchEvent(new CustomEvent('gm:open-workspace-file', { detail: { path } }));
+    },
+    onResolve: async (path, action) => {
+      await service.resolveConflict(directory, path, action);
+      await refreshAfterBranchUpdate(service, directory);
+    },
     ...(mode === 'rebase'
       ? {
           onContinue: async () => {
@@ -1178,12 +1186,14 @@ function buildSingleCommitItems(
             hash: commit.hash,
             error: message,
           }));
-          // cherry-pick 冲突时 git 会留下 CHERRY_PICK_HEAD，需提示用户处理
+          // cherry-pick 冲突时 git 会留下 CHERRY_PICK_HEAD：打开冲突对话框提供继续/跳过/放弃
           const conflict = message.toLowerCase().includes('conflict')
             || message.toLowerCase().includes('cherry-pick is already in progress');
-          const payload = conflict
-            ? { message: t('commit.cherryPickConflict'), copy: { text: message } }
-            : formatOperationError(message, 'commit.cherryPickFailed');
+          if (conflict) {
+            await showSequenceConflictDialog(service, directory, 'cherry-pick', () => reloadCommits(service, directory));
+            return;
+          }
+          const payload = formatOperationError(message, 'commit.cherryPickFailed');
           void host.toast({
             kind: 'error',
             ...payload,
@@ -1197,7 +1207,12 @@ function buildSingleCommitItems(
       action: async () => {
         try {
           const diffs = await service.diffVsLocal(directory, commit.hash);
-          setState(s => { s.diffs = diffs; });
+          setState(s => {
+            s.diffs = diffs;
+            s.diffsSource = { kind: 'local', hash: commit.hash };
+          });
+          // 切到「变更文件」页签，保证比较结果立即可见（页签可能停留在提交详情）
+          document.querySelector<HTMLElement>('[data-tab="changes"]')?.click();
           hideContextMenu();
         } catch (err) {
           // 回归：此前只写 console，用户点「与本地比较」后界面毫无变化
@@ -1209,7 +1224,8 @@ function buildSingleCommitItems(
     {
       label: t('commit.reset'),
       action: () => {
-        showResetDialog(commit, service, directory);
+        // 统一走 dialogs.ts 的带壳版本：含 hard 模式二次确认、焦点陷阱与本地化按钮
+        showResetDialog(commit.hash, service, directory, () => reloadCommits(service, directory));
       },
     },
     {
@@ -1231,12 +1247,14 @@ function buildSingleCommitItems(
             hash: commit.hash,
             error: message,
           }));
-          // 冲突时 git 会留下 REVERT_HEAD，需提示用户处理
+          // 冲突时 git 会留下 REVERT_HEAD：打开冲突对话框提供继续/放弃
           const conflict = message.toLowerCase().includes('conflict')
             || message.toLowerCase().includes('revert is already in progress');
-          const payload = conflict
-            ? { message: t('commit.revertConflict'), copy: { text: message } }
-            : formatOperationError(message, 'commit.revertFailed');
+          if (conflict) {
+            await showSequenceConflictDialog(service, directory, 'revert', () => reloadCommits(service, directory));
+            return;
+          }
+          const payload = formatOperationError(message, 'commit.revertFailed');
           void host.toast({
             kind: 'error',
             ...payload,
@@ -1411,10 +1429,13 @@ function buildBatchCommitItems(
             }));
             // 中断：提示已完成数量与失败原因，并刷新已生效的部分
             await reloadCommits(service, directory);
-            const conflict = message.toLowerCase().includes('conflict');
-            const payload = conflict
-              ? { message: t('commit.cherryPickConflict'), copy: { text: message } }
-              : formatOperationError(message, 'commit.cherryPickFailed');
+            const conflict = message.toLowerCase().includes('conflict')
+              || message.toLowerCase().includes('cherry-pick is already in progress');
+            if (conflict) {
+              await showSequenceConflictDialog(service, directory, 'cherry-pick', () => reloadCommits(service, directory));
+              return;
+            }
+            const payload = formatOperationError(message, 'commit.cherryPickFailed');
             void host.toast({
               kind: 'error',
               ...payload,
@@ -1450,10 +1471,13 @@ function buildBatchCommitItems(
               }));
               // 中断：刷新已生效部分并提示原因
               await reloadCommits(service, directory);
-              const conflict = message.toLowerCase().includes('conflict');
-              const payload = conflict
-                ? { message: t('commit.revertConflict'), copy: { text: message } }
-                : formatOperationError(message, 'commit.revertFailed');
+              const conflict = message.toLowerCase().includes('conflict')
+                || message.toLowerCase().includes('revert is already in progress');
+              if (conflict) {
+                await showSequenceConflictDialog(service, directory, 'revert', () => reloadCommits(service, directory));
+                return;
+              }
+              const payload = formatOperationError(message, 'commit.revertFailed');
               void host.toast({
                 kind: 'error',
                 ...payload,
@@ -1469,63 +1493,6 @@ function buildBatchCommitItems(
     },
   ];
 }
-
-/** 显示 Reset 对话框 */
-function showResetDialog(commit: CommitInfo, service: ServiceClient, directory: string): void {
-  const overlay = html`
-    <div class="gm-ctx-overlay">
-      <div class="gm-ctx-panel">
-        <div class="gm-ctx-title">${t('reset.title')}</div>
-        <div class="gm-ctx-desc">
-          ${commit.shortHash} - ${commit.message}
-        </div>
-        <div class="gm-ctx-modes">
-          <label class="gm-ctx-mode">
-            <input type="radio" name="reset-mode" value="soft" checked />
-            <span><b>--soft</b> ${t('reset.softDesc')}</span>
-          </label>
-          <label class="gm-ctx-mode">
-            <input type="radio" name="reset-mode" value="mixed" />
-            <span><b>--mixed</b> ${t('reset.mixedDesc')}</span>
-          </label>
-          <label class="gm-ctx-mode">
-            <input type="radio" name="reset-mode" value="hard" />
-            <span><b>--hard</b> ${t('reset.hardDesc')}</span>
-          </label>
-        </div>
-        <div class="gm-ctx-actions">
-          <button id="reset-cancel" class="gm-ctx-btn">${t('dialog.cancel')}</button>
-          <button id="reset-ok" class="gm-ctx-btn gm-ctx-btn-danger">Reset</button>
-        </div>
-      </div>
-    </div>
-  `;
-
-  document.body.appendChild(overlay);
-
-  const close = () => overlay.remove();
-
-  overlay.querySelector('#reset-cancel')?.addEventListener('click', close);
-  overlay.addEventListener('click', (ev) => {
-    if (ev.target === overlay) close();
-  });
-
-  overlay.querySelector('#reset-ok')?.addEventListener('click', async () => {
-    const modeInput = overlay.querySelector('input[name="reset-mode"]:checked') as HTMLInputElement;
-    const mode = (modeInput?.value || 'mixed') as 'soft' | 'mixed' | 'hard';
-    try {
-      await service.reset(directory, commit.hash, mode);
-      // 重置会移动分支指针，必须刷新，否则界面仍显示旧提交
-      await reloadCommits(service, directory);
-    } catch (err) {
-      // 回归：此前只写 console，用户点确定后对话框直接关闭，看不出失败
-      showOperationError(err, 'op.resetFailed', '[context-menu]', 'reset_error');
-      return;
-    }
-    close();
-  });
-}
-
 
 /**
  * 标签右键菜单：检出（分离 HEAD）、复制标签名、删除
