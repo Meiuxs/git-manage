@@ -1785,14 +1785,18 @@ body.gm-resizing-v {
   font-size: inherit;
 }
 
-/* 预览头部操作组：复制/编辑 / 上一下一 / 显示选项菜单 / 放大，固定落在第二行右侧 */
+/* 预览头部操作组：更改跳转 / 复制编辑 / 文件步进器 / 内容工具 / 放大，固定落在第二行右侧 */
 .gm-file-diff-preview-actions {
   grid-column: 2 / -1;
   grid-row: 2;
   justify-self: end;
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 2px;
+  row-gap: 2px;
+  min-width: 0;
   flex-shrink: 0;
 }
 
@@ -1827,6 +1831,43 @@ body.gm-resizing-v {
 .gm-file-diff-wrap[aria-pressed="true"] {
   background: var(--gm-selection);
   color: var(--gm-selection-fg);
+}
+.gm-file-diff-wrap:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.gm-file-diff-wrap:disabled:hover {
+  background: transparent;
+  color: var(--gm-muted);
+}
+
+/*
+ * 文件内更改导航（↑/↓）与文件级导航（← 1/2 files →）分开，对齐 IDEA 差异查看器：
+ * 向上/向下跳文件内上一处/下一处修改，向左/向右切换文件。
+ */
+.gm-diff-change-nav,
+.gm-diff-file-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.gm-diff-change-nav[hidden],
+.gm-diff-file-nav[hidden] {
+  display: none;
+}
+
+.gm-diff-file-count {
+  min-width: 56px;
+  padding: 0 2px;
+  text-align: center;
+  color: var(--gm-muted);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-2xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  user-select: none;
 }
 
 /* 差异内容容器 */
@@ -1964,6 +2005,12 @@ body.gm-resizing-v {
 .gm-diff-symbol-target,
 .gm-split-row.gm-diff-symbol-target {
   background: color-mix(in srgb, var(--gm-primary) 14%, var(--gm-bg));
+  box-shadow: inset 2px 0 0 var(--gm-primary);
+}
+
+/* 当前所在变更块：行号列左侧主色竖条，随滚动位置更新 */
+.gm-diff-change-current .gm-diff-line-num:first-child,
+.gm-diff-change-current .gm-split-num:first-child {
   box-shadow: inset 2px 0 0 var(--gm-primary);
 }
 
@@ -8385,6 +8432,7 @@ body.gm-resizing-h {
 /* 触控设备：保持视觉紧凑的同时扩大交互热区 */
 @media (pointer: coarse) {
   .gm-file-diff-iconbtn,
+  .gm-file-diff-wrap,
   .gm-file-diff-expand,
   .gm-filediff-close,
   .gm-workspace-refresh,

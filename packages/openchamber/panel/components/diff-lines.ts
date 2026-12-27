@@ -17,6 +17,11 @@ import {
   type DiffSearchLineMatch,
   type DiffSearchRenderOptions,
 } from './diff-search';
+import {
+  indexDiffChanges,
+  markDiffChangeRow,
+  type DiffChangeMarker,
+} from './diff-changes';
 
 /** 折叠未变更区块时，变更点前后保留的上下文行数 */
 const CONTEXT_LINES = 3;
@@ -210,6 +215,7 @@ function createDiffLine(
   line: DiffLine,
   matches?: DiffSearchLineMatch[],
   activeIndex?: number,
+  changeMarker?: DiffChangeMarker,
 ): HTMLElement {
   let lineClass = 'gm-diff-line gm-diff-line-context';
   let prefix = ' ';
@@ -235,6 +241,7 @@ function createDiffLine(
   `;
   if (line.newLine !== undefined) el.setAttribute('data-new-line', String(line.newLine));
   if (line.oldLine !== undefined) el.setAttribute('data-old-line', String(line.oldLine));
+  markDiffChangeRow(el, changeMarker);
   renderDecoratedContent(
     el.querySelector('.gm-diff-line-content')!,
     line.content,
@@ -363,6 +370,7 @@ function createSplitRow(
   row: SplitDiffRow,
   lineMatches: LineMatchMap = null,
   activeIndex?: number,
+  changeMarker?: DiffChangeMarker,
 ): HTMLElement {
   const el = document.createElement('div');
   el.className = `gm-split-row gm-split-row-${row.kind}`;
@@ -370,6 +378,7 @@ function createSplitRow(
   const oldLine = row.left?.oldLine ?? row.right?.oldLine;
   if (newLine !== undefined) el.setAttribute('data-new-line', String(newLine));
   if (oldLine !== undefined) el.setAttribute('data-old-line', String(oldLine));
+  markDiffChangeRow(el, changeMarker);
 
   const leftCounterpart = row.left?.type === 'delete' && row.right?.type === 'add'
     ? row.right
@@ -531,12 +540,13 @@ function renderUnifiedLines(
   lineMatches: LineMatchMap,
   activeIndex: number | undefined,
   collapseContext: boolean,
+  changeMarkers: Map<DiffLine, DiffChangeMarker>,
 ): void {
   renderCollapsed(
     target,
     lines,
     line => line.type === 'context',
-    line => createDiffLine(line, lineMatches?.get(line), activeIndex),
+    line => createDiffLine(line, lineMatches?.get(line), activeIndex, changeMarkers.get(line)),
     (hidden) => {
       const button = html`
         <button type="button" class="gm-diff-gap">${t('file.expandLines', { n: hidden })}</button>
@@ -565,6 +575,7 @@ function renderSingleSideSplit(
   lineMatches: LineMatchMap,
   activeIndex: number | undefined,
   collapseContext: boolean,
+  changeMarkers: Map<DiffLine, DiffChangeMarker>,
 ): void {
   const head = document.createElement('div');
   head.className = 'gm-split-head';
@@ -585,6 +596,7 @@ function renderSingleSideSplit(
       if (newLine !== undefined) {
         row.setAttribute(side === 'right' ? 'data-new-line' : 'data-old-line', String(newLine));
       }
+      markDiffChangeRow(row, changeMarkers.get(line));
       row.append(
         createSplitNumber(line, side),
         createSplitContent(line, side, undefined, lineMatches?.get(line), activeIndex),
@@ -698,6 +710,7 @@ function renderSplitLines(
   lineMatches: LineMatchMap,
   activeIndex: number | undefined,
   collapseContext: boolean,
+  changeMarkers: Map<DiffLine, DiffChangeMarker>,
 ): void {
   target.classList.add('gm-split-diff');
   applySplitLongestLine(target, lines);
@@ -711,12 +724,12 @@ function renderSplitLines(
   const hasAdditions = lines.some(line => line.type === 'add');
   if (!hasDeletions && hasAdditions) {
     target.classList.add('gm-split-diff-single');
-    renderSingleSideSplit(stage, lines, 'right', lineMatches, activeIndex, collapseContext);
+    renderSingleSideSplit(stage, lines, 'right', lineMatches, activeIndex, collapseContext, changeMarkers);
     return;
   }
   if (!hasAdditions && hasDeletions) {
     target.classList.add('gm-split-diff-single');
-    renderSingleSideSplit(stage, lines, 'left', lineMatches, activeIndex, collapseContext);
+    renderSingleSideSplit(stage, lines, 'left', lineMatches, activeIndex, collapseContext, changeMarkers);
     return;
   }
 
@@ -725,7 +738,15 @@ function renderSplitLines(
     stage,
     buildSplitRows(lines),
     row => row.kind === 'context',
-    row => createSplitRow(row, lineMatches, activeIndex),
+    (row) => {
+      const markerLine = row.left ?? row.right;
+      return createSplitRow(
+        row,
+        lineMatches,
+        activeIndex,
+        markerLine ? changeMarkers.get(markerLine) : undefined,
+      );
+    },
     (hidden) => {
       const element = html`
         <div class="gm-split-gap-row">
@@ -774,9 +795,10 @@ export function renderDiffLines(
     activeIndex = search.activeIndex;
   }
   const collapseContext = options.collapseContext !== false;
+  const changeMarkers = indexDiffChanges(lines);
   if (options.layout === 'split') {
-    renderSplitLines(target, lines, lineMatches, activeIndex, collapseContext);
+    renderSplitLines(target, lines, lineMatches, activeIndex, collapseContext, changeMarkers);
     return;
   }
-  renderUnifiedLines(target, lines, lineMatches, activeIndex, collapseContext);
+  renderUnifiedLines(target, lines, lineMatches, activeIndex, collapseContext, changeMarkers);
 }

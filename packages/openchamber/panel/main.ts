@@ -20,7 +20,7 @@ import type { TabsHandle } from "@openchamber/sdk/ui";
 
 import { html } from './html';
 import { host } from './host';
-import { createInitialState, getState, setState, subscribeFields, subscribeState, WORKSPACE_REFRESH_EVENT, NAV_DIFF_FILE_EVENT } from './state';
+import { createInitialState, getState, setState, subscribeFields, subscribeState, WORKSPACE_REFRESH_EVENT, NAV_DIFF_FILE_EVENT, NAV_DIFF_CHANGE_EVENT } from './state';
 import { getIcon } from './icons';
 import { setLocale, t, getLang } from './i18n';
 import { createServiceClient } from './service';
@@ -1975,6 +1975,16 @@ async function render(): Promise<void> {
         window.dispatchEvent(new CustomEvent(NAV_DIFF_FILE_EVENT, {
           detail: { delta: event.key === 'ArrowDown' ? 1 : -1 },
         }));
+        return;
+      }
+      if (!typing && !mod && !event.altKey && event.key === 'F7') {
+        // F7 / Shift+F7：文件内下一处/上一处更改（对齐 IntelliJ IDEA / VS Code 差异查看器）
+        const request = new CustomEvent(NAV_DIFF_CHANGE_EVENT, {
+          detail: { delta: event.shiftKey ? -1 : 1 },
+          cancelable: true,
+        });
+        window.dispatchEvent(request);
+        if (request.defaultPrevented) event.preventDefault();
         return;
       }
       if (!typing && !mod && !event.altKey && event.key === '?') {

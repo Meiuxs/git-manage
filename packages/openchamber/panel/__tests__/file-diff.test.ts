@@ -4,7 +4,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createFileDiffPanel } from '../components/file-diff';
-import { setState, getState, createInitialState, stateManager } from '../state';
+import { setState, getState, createInitialState, stateManager, NAV_DIFF_CHANGE_EVENT } from '../state';
 import type { FileDiff, DiffLine } from '../state';
 import type { ServiceClient } from '../service';
 import { host } from '../host';
@@ -1135,6 +1135,146 @@ describe('file-diff 自动扁平、完整上下文与查找/符号', () => {
     ]);
     items[1]!.click();
     expect(preview.querySelector('[data-new-line="2"]')?.classList.contains('gm-diff-symbol-target')).toBe(true);
+  });
+
+  it('↑/↓ 跳文件内多处更改，← 1/3 files → 负责文件级切换（IDEA 模型）', () => {
+    const container = mountWith(createServiceMock());
+    const multiHunkDiff: FileDiff = {
+      path: 'src/multi.ts',
+      additions: 3,
+      deletions: 1,
+      lines: [
+        { type: 'add', content: 'first-add', newLine: 1 },
+        { type: 'context', content: 'ctx-1', oldLine: 1, newLine: 2 },
+        { type: 'delete', content: 'old-line', oldLine: 2 },
+        { type: 'add', content: 'second-add', newLine: 3 },
+        { type: 'context', content: 'ctx-2', oldLine: 3, newLine: 4 },
+        { type: 'add', content: 'third-add', newLine: 5 },
+      ],
+    };
+    setState(s => {
+      s.diffs = [
+        multiHunkDiff,
+        { path: 'src/empty.ts', additions: 0, deletions: 0, lines: [] },
+        { path: 'src/other.ts', additions: 1, deletions: 0, lines: [{ type: 'add', content: 'other', newLine: 1 }] },
+      ];
+    });
+    (getListContainer(container).querySelector('[data-path="src/multi.ts"]') as HTMLElement).click();
+    const preview = getPreviewContainer(container);
+    const changeNav = preview.querySelector('.gm-diff-change-nav') as HTMLElement;
+    const fileNav = preview.querySelector('.gm-diff-file-nav') as HTMLElement;
+    expect(changeNav).not.toBeNull();
+    expect(fileNav).not.toBeNull();
+    expect(changeNav.hidden).toBe(false);
+    expect(fileNav.hidden).toBe(false);
+    const changePrev = changeNav.querySelector('[data-action="prev-change"]') as HTMLButtonElement;
+    const changeNext = changeNav.querySelector('[data-action="next-change"]') as HTMLButtonElement;
+    expect(changePrev.textContent).toBe('↑');
+    expect(changeNext.textContent).toBe('↓');
+    expect(changeNav.querySelector('[data-role="change-count"]')).toBeNull();
+    const fileCount = () => fileNav.querySelector('[data-role="file-count"]')?.textContent ?? '';
+    const pathText = () => preview.querySelector('.gm-file-diff-preview-path')?.textContent ?? '';
+    expect(pathText()).toContain('src/multi.ts');
+    expect(fileCount()).toContain('1/3');
+    const content = preview.querySelector('.gm-file-diff-content') as HTMLElement;
+    const scrollSpies = Array.from(content.querySelectorAll<HTMLElement>('[data-diff-change-start]')).map((anchor) => {
+      const cell = anchor.firstElementChild as HTMLElement;
+      const spy = vi.fn();
+      cell.scrollIntoView = spy;
+      return spy;
+    });
+
+    changeNext.click();
+    expect(scrollSpies[0]).toHaveBeenCalledWith({ block: 'center', inline: 'nearest' });
+    expect(content.querySelectorAll('.gm-split-row[data-diff-change="0"].gm-diff-change-current')).toHaveLength(1);
+    expect(pathText()).toContain('src/multi.ts');
+    expect(fileCount()).toContain('1/3');
+
+    const nextEvent = new CustomEvent(NAV_DIFF_CHANGE_EVENT, { detail: { delta: 1 }, cancelable: true });
+    window.dispatchEvent(nextEvent);
+    expect(nextEvent.defaultPrevented).toBe(true);
+    expect(scrollSpies[1]).toHaveBeenCalledTimes(1);
+    expect(content.querySelectorAll('.gm-split-row[data-diff-change="1"].gm-diff-change-current')).toHaveLength(1);
+    expect(pathText()).toContain('src/multi.ts');
+    expect(fileCount()).toContain('1/3');
+
+    window.dispatchEvent(new CustomEvent(NAV_DIFF_CHANGE_EVENT, { detail: { delta: -1 }, cancelable: true }));
+    expect(content.querySelectorAll('.gm-split-row[data-diff-change="0"].gm-diff-change-current')).toHaveLength(1);
+
+    // 文件级 ←/→：切到无逐行内容的文件时更改按钮隐藏，位置计数仍更新
+    (fileNav.querySelector('[data-action="next-file"]') as HTMLButtonElement).click();
+    expect(pathText()).toContain('src/empty.ts');
+    expect(fileCount()).toContain('2/3');
+    expect(changeNav.hidden).toBe(true);
+
+    (fileNav.querySelector('[data-action="next-file"]') as HTMLButtonElement).click();
+    expect(pathText()).toContain('src/other.ts');
+    expect(fileCount()).toContain('3/3');
+    expect(preview.querySelector('.gm-diff-change-nav')).toBe(changeNav);
+    expect(changeNav.hidden).toBe(false);
+
+    (fileNav.querySelector('[data-action="next-file"]') as HTMLButtonElement).click();
+    expect(pathText()).toContain('src/multi.ts');
+    expect(fileCount()).toContain('1/3');
+    expect(changeNav.hidden).toBe(false);
+    expect(preview.querySelectorAll('.gm-diff-change-current')).toHaveLength(0);
+  });
+
+  it('到文件最后一处继续 ↓ 切到下一个有更改的文件第一处，第一处继续 ↑ 回到上一个有更改文件最后一处', () => {
+    const container = mountWith(createServiceMock());
+    const twoBlocks = (path: string): FileDiff => ({
+      path,
+      additions: 2,
+      deletions: 0,
+      lines: [
+        { type: 'add', content: `${path}-first`, newLine: 1 },
+        { type: 'context', content: 'ctx', oldLine: 1, newLine: 2 },
+        { type: 'add', content: `${path}-second`, newLine: 3 },
+      ],
+    });
+    setState(s => {
+      s.diffs = [
+        twoBlocks('src/a.ts'),
+        { path: 'src/empty.ts', additions: 0, deletions: 0, lines: [] },
+        twoBlocks('src/c.ts'),
+      ];
+    });
+    (getListContainer(container).querySelector('[data-path="src/a.ts"]') as HTMLElement).click();
+    const preview = getPreviewContainer(container);
+    const pathText = () => preview.querySelector('.gm-file-diff-preview-path')?.textContent ?? '';
+    const currentChange = () => preview.querySelector('.gm-diff-change-current')?.getAttribute('data-diff-change') ?? null;
+    const fileCount = () => preview.querySelector('.gm-diff-file-nav [data-role="file-count"]')?.textContent ?? '';
+    const nextChange = () => (preview.querySelector('[data-action="next-change"]') as HTMLButtonElement).click();
+    const prevChange = () => (preview.querySelector('[data-action="prev-change"]') as HTMLButtonElement).click();
+    expect(pathText()).toContain('src/a.ts');
+    expect(fileCount()).toContain('1/3');
+
+    nextChange();
+    expect(currentChange()).toBe('0');
+    nextChange();
+    expect(currentChange()).toBe('1');
+
+    // 最后一处继续向下：跳过无逐行更改的 empty.ts，切到 c.ts 第一处，文件仍为当前设置
+    nextChange();
+    expect(pathText()).toContain('src/c.ts');
+    expect(currentChange()).toBe('0');
+    expect(fileCount()).toContain('3/3');
+
+    // 第一处继续向上：回到上一个有更改文件 a.ts 的最后一处
+    prevChange();
+    expect(pathText()).toContain('src/a.ts');
+    expect(currentChange()).toBe('1');
+    expect(fileCount()).toContain('1/3');
+
+    // F7 / Shift+F7 事件走同一条跨文件路径
+    window.dispatchEvent(new CustomEvent(NAV_DIFF_CHANGE_EVENT, { detail: { delta: 1 }, cancelable: true }));
+    expect(pathText()).toContain('src/c.ts');
+    expect(currentChange()).toBe('0');
+    const prevEvent = new CustomEvent(NAV_DIFF_CHANGE_EVENT, { detail: { delta: -1 }, cancelable: true });
+    window.dispatchEvent(prevEvent);
+    expect(prevEvent.defaultPrevented).toBe(true);
+    expect(pathText()).toContain('src/a.ts');
+    expect(currentChange()).toBe('1');
   });
 
   it('放大窗口接收 loadFullContext 并在完整文件开启时懒加载当前提交文件', async () => {

@@ -539,6 +539,7 @@ describe('createWorkspaceDiffPreview', () => {
       onEditSource: vi.fn(),
       onPrevFile: vi.fn(),
       onNextFile: vi.fn(),
+      filePosition: { current: 0, total: 2 },
     });
     const title = container.querySelector('.gm-file-diff-preview-title') as HTMLElement;
     const actionGroups = title.querySelectorAll(':scope > .gm-file-diff-preview-actions');
@@ -549,6 +550,9 @@ describe('createWorkspaceDiffPreview', () => {
     for (const action of ['copy-path', 'edit-source', 'prev-file', 'next-file', 'diff-options']) {
       expect(actions.querySelector(`[data-action="${action}"]`)).not.toBeNull();
     }
+    expect(actions.querySelector('[data-action="prev-file"]')?.textContent).toBe('←');
+    expect(actions.querySelector('[data-action="next-file"]')?.textContent).toBe('→');
+    expect(actions.querySelector('[data-role="file-count"]')?.textContent).toContain('1/2');
     const section = title.querySelector('.gm-workspace-diff-section') as HTMLElement;
     expect(section).not.toBeNull();
     expect(section.parentElement).toBe(title);
@@ -640,5 +644,114 @@ describe('workspace-diff-preview 完整上下文、查找与符号', () => {
     expect(container.querySelector('[data-action="symbol-jump"]')).toBeNull();
     expect(container.querySelector('[data-action="diff-options"]')).toBeNull();
     handle.dispose();
+  });
+
+  it('↑/↓ 跳文件内多处更改并同步高亮，文件级 ← 1/2 files → 独立计数与回调', () => {
+    const multiDiff: FileDiff = {
+      path: 'multi.ts',
+      additions: 3,
+      deletions: 1,
+      lines: [
+        { type: 'add', content: 'first-add', newLine: 1 },
+        { type: 'context', content: 'ctx-1', oldLine: 1, newLine: 2 },
+        { type: 'delete', content: 'old-line', oldLine: 2 },
+        { type: 'add', content: 'second-add', newLine: 3 },
+        { type: 'context', content: 'ctx-2', oldLine: 3, newLine: 4 },
+        { type: 'add', content: 'third-add', newLine: 5 },
+      ],
+    };
+    const onPrevFile = vi.fn();
+    const onNextFile = vi.fn();
+    const { container, handle } = setup({
+      ...sampleUpdate,
+      diff: multiDiff,
+      onPrevFile,
+      onNextFile,
+      filePosition: { current: 0, total: 2 },
+    });
+    const nav = container.querySelector('.gm-diff-change-nav') as HTMLElement;
+    const fileNav = container.querySelector('.gm-diff-file-nav') as HTMLElement;
+    expect(nav).not.toBeNull();
+    expect(nav.hidden).toBe(false);
+    expect(fileNav).not.toBeNull();
+    expect(nav.querySelector('[data-role="change-count"]')).toBeNull();
+    expect(nav.querySelector('[data-action="prev-change"]')?.textContent).toBe('↑');
+    expect(nav.querySelector('[data-action="next-change"]')?.textContent).toBe('↓');
+    const fileCount = () => fileNav.querySelector('[data-role="file-count"]')?.textContent ?? '';
+    expect(fileCount()).toContain('1/2');
+
+    expect(handle.navigateChange(1)).toBe('moved');
+    expect(container.querySelectorAll('.gm-split-row[data-diff-change="0"].gm-diff-change-current')).toHaveLength(1);
+    expect(fileCount()).toContain('1/2');
+    expect(onNextFile).not.toHaveBeenCalled();
+
+    (nav.querySelector('[data-action="next-change"]') as HTMLButtonElement).click();
+    expect(container.querySelectorAll('.gm-split-row[data-diff-change="1"].gm-diff-change-current')).toHaveLength(1);
+    expect(fileCount()).toContain('1/2');
+
+    expect(handle.navigateChange(-1)).toBe('moved');
+    expect(container.querySelectorAll('.gm-split-row[data-diff-change="0"].gm-diff-change-current')).toHaveLength(1);
+    // 已在第一处继续向前：返回 before-start 且保持当前高亮，跨文件由父级接管
+    expect(handle.navigateChange(-1)).toBe('before-start');
+    expect(container.querySelectorAll('.gm-split-row[data-diff-change="0"].gm-diff-change-current')).toHaveLength(1);
+    expect(handle.navigateChange(1)).toBe('moved');
+    expect(container.querySelectorAll('.gm-split-row[data-diff-change="1"].gm-diff-change-current')).toHaveLength(1);
+    expect(handle.navigateChange(1)).toBe('moved');
+    expect(container.querySelectorAll('.gm-split-row[data-diff-change="2"].gm-diff-change-current')).toHaveLength(1);
+    expect(handle.navigateChange(1)).toBe('after-end');
+    expect(container.querySelectorAll('.gm-split-row[data-diff-change="2"].gm-diff-change-current')).toHaveLength(1);
+    // reset 后重新从第一处开始（跨文件落点/绕回当前文件时使用）
+    expect(handle.navigateChange(1, true)).toBe('moved');
+    expect(container.querySelectorAll('.gm-split-row[data-diff-change="0"].gm-diff-change-current')).toHaveLength(1);
+
+    // 文件级步进器独立工作：点击 ←/→ 触发父级文件切换回调
+    (fileNav.querySelector('[data-action="next-file"]') as HTMLButtonElement).click();
+    (fileNav.querySelector('[data-action="prev-file"]') as HTMLButtonElement).click();
+    expect(onNextFile).toHaveBeenCalledTimes(1);
+    expect(onPrevFile).toHaveBeenCalledTimes(1);
+
+    // 切换到无逐行内容的文件：更改按钮隐藏且不再可跳转，文件计数仍更新
+    update(handle, {
+      ...sampleUpdate,
+      selection: { path: 'b.ts', section: 'unstaged' },
+      pathLabel: 'b.ts',
+      diff: { path: 'b.ts', additions: 0, deletions: 0, lines: [] },
+      onPrevFile,
+      onNextFile,
+      filePosition: { current: 1, total: 2 },
+    });
+    const hiddenNav = container.querySelector('.gm-diff-change-nav') as HTMLElement;
+    expect(hiddenNav.hidden).toBe(true);
+    expect(container.querySelector('.gm-diff-file-nav [data-role="file-count"]')?.textContent).toContain('2/2');
+    expect(handle.navigateChange(1)).toBe('none');
+    handle.dispose();
+    container.remove();
+  });
+
+  it('传入 onChangeStep 时 ↑/↓ 按钮交给父级跨文件逻辑，预览自身 navigateChange 仍只做文件内移动', () => {
+    const multiDiff: FileDiff = {
+      path: 'multi.ts',
+      additions: 3,
+      deletions: 1,
+      lines: [
+        { type: 'add', content: 'first-add', newLine: 1 },
+        { type: 'context', content: 'ctx-1', oldLine: 1, newLine: 2 },
+        { type: 'add', content: 'second-add', newLine: 3 },
+      ],
+    };
+    const onChangeStep = vi.fn();
+    const { container, handle } = setup({ ...sampleUpdate, diff: multiDiff, onChangeStep });
+    const nav = container.querySelector('.gm-diff-change-nav') as HTMLElement;
+    (nav.querySelector('[data-action="next-change"]') as HTMLButtonElement).click();
+    (nav.querySelector('[data-action="prev-change"]') as HTMLButtonElement).click();
+    expect(onChangeStep.mock.calls).toEqual([[1], [-1]]);
+    // 按钮不直接移动；只有父级回调里调用 navigateChange 才会移动
+    expect(container.querySelectorAll('.gm-diff-change-current')).toHaveLength(0);
+    expect(handle.navigateChange(-1)).toBe('moved');
+    expect(container.querySelectorAll('.gm-split-row[data-diff-change="1"].gm-diff-change-current')).toHaveLength(1);
+    expect(handle.navigateChange(1, true)).toBe('moved');
+    expect(container.querySelectorAll('.gm-split-row[data-diff-change="0"].gm-diff-change-current')).toHaveLength(1);
+    handle.dispose();
+    container.remove();
   });
 });

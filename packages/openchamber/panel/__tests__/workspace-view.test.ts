@@ -2,7 +2,14 @@
  * workspace-view 组件测试：默认选中、操作推进、轮询、提交与推送
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { createInitialState, stateManager, getState, type WorkspaceStatus, NAV_DIFF_FILE_EVENT } from '../state';
+import {
+  createInitialState,
+  stateManager,
+  getState,
+  type WorkspaceStatus,
+  NAV_DIFF_FILE_EVENT,
+  NAV_DIFF_CHANGE_EVENT,
+} from '../state';
 
 vi.mock('../host', () => ({
   host: {
@@ -1027,18 +1034,121 @@ describe('createWorkspaceView', () => {
     await view.refreshNow();
     await vi.waitFor(() => {
       expect(document.querySelector('[data-action="next-file"]')).toBeTruthy();
+      expect(document.querySelector('.gm-workspace-diff-preview [data-role="file-count"]')?.textContent).toContain('1/3');
     });
+    expect(document.querySelector('.gm-workspace-diff-preview [data-action="prev-file"]')?.textContent).toBe('←');
+    expect(document.querySelector('.gm-workspace-diff-preview [data-action="next-file"]')?.textContent).toBe('→');
 
     view.setActive(true);
     (document.querySelector('[data-action="next-file"]') as HTMLButtonElement).click();
     await vi.waitFor(() => {
       expect(getState().workspace.selected).toEqual({ path: 'u2.ts', section: 'unstaged' });
+      expect(document.querySelector('.gm-workspace-diff-preview [data-role="file-count"]')?.textContent).toContain('2/3');
     });
 
     window.dispatchEvent(new CustomEvent(NAV_DIFF_FILE_EVENT, { detail: { delta: -1 } }));
     await vi.waitFor(() => {
       expect(getState().workspace.selected).toEqual({ path: 'u1.ts', section: 'unstaged' });
+      expect(document.querySelector('.gm-workspace-diff-preview [data-role="file-count"]')?.textContent).toContain('1/3');
     });
+  });
+
+  it('↑/↓ 与 F7/Shift+F7 在文件内逐处跳转，首尾越界后切到相邻有更改文件并跳过空差异文件', async () => {
+    const service = createService();
+    const multiLines = [
+      { type: 'add' as const, content: 'first', newLine: 1 },
+      { type: 'context' as const, content: 'ctx', oldLine: 1, newLine: 2 },
+      { type: 'add' as const, content: 'second', newLine: 3 },
+    ];
+    service.getWorkspaceDiff.mockImplementation(async (_dir: string, path: string) => {
+      if (path === 'u2.ts') return { path, additions: 0, deletions: 0, lines: [] };
+      return { path, additions: 2, deletions: 0, lines: multiLines };
+    });
+    const { view } = setup(service);
+    await view.refreshNow();
+    await vi.waitFor(() => {
+      expect(document.querySelector('.gm-workspace-diff-preview [data-action="next-change"]')).toBeTruthy();
+      expect(document.querySelector('.gm-workspace-diff-preview [data-diff-change-start]')).toBeTruthy();
+    });
+    const nav = document.querySelector('.gm-workspace-diff-preview .gm-diff-change-nav') as HTMLElement;
+    const activeChange = (root: ParentNode): string | null => {
+      const current = root.querySelector<HTMLElement>('.gm-diff-change-current');
+      return current ? current.getAttribute('data-diff-change') : null;
+    };
+    // 预览每次整块重绘会更换根节点，断言时始终取当前文档中的节点
+    const previewRoot = () => document.querySelector('.gm-workspace-diff-preview') as HTMLElement;
+    const fileCount = () => previewRoot().querySelector('[data-role="file-count"]')?.textContent ?? '';
+    expect(nav.querySelector('[data-role="change-count"]')).toBeNull();
+    expect(fileCount()).toContain('1/3');
+
+    // 非当前视图不响应全局按键
+    const inactiveEvent = new CustomEvent(NAV_DIFF_CHANGE_EVENT, { detail: { delta: 1 }, cancelable: true });
+    window.dispatchEvent(inactiveEvent);
+    expect(inactiveEvent.defaultPrevented).toBe(false);
+    expect(activeChange(previewRoot())).toBeNull();
+
+    view.setActive(true);
+    const nextEvent = new CustomEvent(NAV_DIFF_CHANGE_EVENT, { detail: { delta: 1 }, cancelable: true });
+    window.dispatchEvent(nextEvent);
+    expect(nextEvent.defaultPrevented).toBe(true);
+    expect(activeChange(previewRoot())).toBe('0');
+    // ↑/↓ 按钮在文件内移动到下一处/上一处
+    (nav.querySelector('[data-action="next-change"]') as HTMLButtonElement).click();
+    expect(activeChange(previewRoot())).toBe('1');
+    const prevEvent = new CustomEvent(NAV_DIFF_CHANGE_EVENT, { detail: { delta: -1 }, cancelable: true });
+    window.dispatchEvent(prevEvent);
+    expect(prevEvent.defaultPrevented).toBe(true);
+    expect(activeChange(previewRoot())).toBe('0');
+    expect(getState().workspace.selected).toEqual({ path: 'u1.ts', section: 'unstaged' });
+
+    // 在第一处继续向上：按 [u1, u2, s] 顺序回到上一个有更改文件 s.ts（已暂存）的最后一处
+    window.dispatchEvent(new CustomEvent(NAV_DIFF_CHANGE_EVENT, { detail: { delta: -1 }, cancelable: true }));
+    await vi.waitFor(() => {
+      expect(getState().workspace.selected).toEqual({ path: 's.ts', section: 'staged' });
+      expect(activeChange(previewRoot())).toBe('1');
+      expect(fileCount()).toContain('3/3');
+    });
+
+    // 在 s.ts 最后一处继续向下：回绕到 u1.ts 第一处
+    window.dispatchEvent(new CustomEvent(NAV_DIFF_CHANGE_EVENT, { detail: { delta: 1 }, cancelable: true }));
+    await vi.waitFor(() => {
+      expect(getState().workspace.selected).toEqual({ path: 'u1.ts', section: 'unstaged' });
+      expect(activeChange(previewRoot())).toBe('0');
+      expect(fileCount()).toContain('1/3');
+    });
+    window.dispatchEvent(new CustomEvent(NAV_DIFF_CHANGE_EVENT, { detail: { delta: 1 }, cancelable: true }));
+    expect(activeChange(previewRoot())).toBe('1');
+
+    // 在 u1.ts 最后一处继续向下：跳过无逐行更改的 u2.ts，落到 s.ts 第一处
+    (nav.querySelector('[data-action="next-change"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(getState().workspace.selected).toEqual({ path: 's.ts', section: 'staged' });
+      expect(activeChange(previewRoot())).toBe('0');
+      expect(fileCount()).toContain('3/3');
+    });
+
+    // 大窗口打开时由大窗口接管，底层预览不再随 F7 前进
+    (document.querySelector('.gm-workspace-diff-preview [data-action="expand"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(document.querySelector('#git-file-diff-window [data-diff-change-start]')).toBeTruthy();
+    });
+    const bigNav = document.querySelector('#git-file-diff-window .gm-diff-change-nav') as HTMLElement;
+    const bigContent = document.querySelector('#git-file-diff-window [data-role="content"]') as HTMLElement;
+    expect(bigNav.querySelector('[data-role="change-count"]')).toBeNull();
+    expect(activeChange(bigContent)).toBeNull();
+    const bigEvent = new CustomEvent(NAV_DIFF_CHANGE_EVENT, { detail: { delta: 1 }, cancelable: true });
+    window.dispatchEvent(bigEvent);
+    expect(bigEvent.defaultPrevented).toBe(true);
+    expect(activeChange(bigContent)).toBe('0');
+    expect(activeChange(previewRoot())).toBe('0');
+
+    // 关闭大窗口后恢复由工作区预览响应（同一文件内从第一处到第二处）
+    (document.querySelector('#git-file-diff-window [data-action="close"]') as HTMLElement).click();
+    expect(document.getElementById('git-file-diff-window')).toBeNull();
+    const afterClose = new CustomEvent(NAV_DIFF_CHANGE_EVENT, { detail: { delta: 1 }, cancelable: true });
+    window.dispatchEvent(afterClose);
+    expect(afterClose.defaultPrevented).toBe(true);
+    expect(activeChange(previewRoot())).toBe('1');
   });
 
 

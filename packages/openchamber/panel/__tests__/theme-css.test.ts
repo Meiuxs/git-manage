@@ -329,4 +329,21 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
     expect(css).toMatch(/@media \(max-width: 1200px\)\s*\{[\s\S]*?\.gm-status-command-btn span\s*\{[^}]*display:\s*none/);
   });
 
+  it('差异工具栏按 IDEA 模型区分 ↑/↓ 文件内更改与 ← 1/2 files → 文件导航，当前变更块高亮', () => {
+    // 标题操作组允许换行，避免新增控件后在窄栏被裁切
+    expect(css).toMatch(/\.gm-file-diff-preview-actions\s*\{[^}]*flex-wrap:\s*wrap/);
+    // 两组箭头共用紧凑按钮样式，禁用态置灰并拦截悬停反馈
+    expect(css).toMatch(/\.gm-file-diff-wrap\s*\{[^}]*height:\s*24px/);
+    expect(css).toMatch(/\.gm-file-diff-wrap:disabled\s*\{[^}]*opacity:/);
+    expect(css).toMatch(/\.gm-file-diff-wrap:disabled:hover\s*\{[^}]*background:\s*transparent/);
+    // 文件内跳转只有 ↑/↓；文件级步进器带 current/total files 计数与隐藏态
+    expect(css).toMatch(/\.gm-diff-change-nav,\s*\.gm-diff-file-nav\s*\{[^}]*display:\s*inline-flex/);
+    expect(css).toMatch(/\.gm-diff-change-nav\[hidden\],\s*\.gm-diff-file-nav\[hidden\]\s*\{[^}]*display:\s*none/);
+    expect(css).toMatch(/\.gm-diff-file-count\s*\{[^}]*font-size:\s*var\(--gm-text-2xs\)[^}]*font-variant-numeric:\s*tabular-nums/);
+    expect(css).not.toContain('.gm-diff-change-count');
+    // 当前变更块：统一视图与并排（单侧/双侧）首列行号都显示主色竖条
+    expect(css).toMatch(/\.gm-diff-change-current \.gm-diff-line-num:first-child,\s*\.gm-diff-change-current \.gm-split-num:first-child\s*\{[^}]*box-shadow:\s*inset 2px 0 0 var\(--gm-primary\)/);
+    expect(css).toMatch(/@media \(pointer: coarse\)\s*\{[\s\S]*?\.gm-file-diff-wrap[\s\S]*?min-width:\s*32px/);
+  });
+
 });
