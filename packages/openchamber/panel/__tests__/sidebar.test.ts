@@ -1,12 +1,14 @@
 /**
  * 左侧图标工具栏组件单元测试
- * 覆盖：12 个图标渲染顺序与 tooltip（中/英）、逐个点击回调分发、
- * 每个按钮的 svg 图标内容（getIcon 分支与 merge 自定义 svg 分支）、
+ * 覆盖：10 个图标渲染顺序与 tooltip（中/英）、逐个点击回调分发、
+ * 每个按钮的 svg 图标内容（getIcon 分支与 user 图标分支）、
  * 首个按钮 title 与箭头图标随 branchPanelHidden 订阅更新、hover 背景切换、
  * 创建时清空容器旧内容、dispose 取消订阅并停用点击（含重复调用幂等）
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { createSidebar, SidebarHandlers } from '../components/sidebar';
 import { createInitialState, setState, stateManager } from '../state';
 import { setLocale } from '../i18n';
@@ -16,21 +18,21 @@ import {
   expectOnlyRuntimeInlineStyles,
 } from './theme-helpers';
 
-/** 12 个图标的 key 顺序（对齐 IDEA 分支面板工具栏） */
+/** 10 个图标的 key 顺序（对齐 IDEA 分支面板工具栏；刷新 / 获取远程由状态栏承载） */
 const KEYS = [
-  'hideBranches', 'newBranch', 'refresh', 'delete', 'compare', 'search', 'fetch',
+  'hideBranches', 'newBranch', 'delete', 'compare', 'search',
   'favorite', 'locate', 'settings', 'expandAll', 'collapseAll',
 ];
 
 /** 简体中文 tooltip */
 const TITLES_ZH = [
-  '隐藏 Git 分支', '新建分支', '刷新', '删除分支', '与当前分支比较', '只显示我的分支', '获取远程更新',
+  '隐藏 Git 分支', '新建分支', '删除分支', '与当前分支比较', '只显示我的分支',
   '收藏', '在 Git 日志中定位', '设置', '展开全部', '折叠全部',
 ];
 
 /** 英文 tooltip */
 const TITLES_EN = [
-  'Hide Git Branches', 'New Branch', 'Refresh', 'Delete Branch', 'Compare with Current', 'Show My Branches', 'Fetch',
+  'Hide Git Branches', 'New Branch', 'Delete Branch', 'Compare with Current', 'Show My Branches',
   'Favorite', 'Select in Git Log', 'Settings', 'Expand All', 'Collapse All',
 ];
 
@@ -38,11 +40,9 @@ const TITLES_EN = [
 const HANDLER_OF: Record<string, keyof SidebarHandlers> = {
   hideBranches: 'onToggleBranchPanel',
   newBranch: 'onNewBranch',
-  refresh: 'onRefresh',
   delete: 'onDeleteBranch',
   compare: 'onCompareBranch',
   search: 'onToggleMyBranches',
-  fetch: 'onFetch',
   favorite: 'onFavorite',
   locate: 'onLocateBranch',
   settings: 'onSettings',
@@ -72,15 +72,13 @@ describe('sidebar', () => {
     container = document.createElement('div');
     document.body.appendChild(container);
 
-    // 12 个 handler 全部打桩，逐个断言点击分发
+    // 10 个 handler 全部打桩，逐个断言点击分发
     handlers = {
       onToggleBranchPanel: vi.fn(),
       onNewBranch: vi.fn(),
-      onRefresh: vi.fn(),
       onDeleteBranch: vi.fn(),
       onCompareBranch: vi.fn(),
       onToggleMyBranches: vi.fn(),
-      onFetch: vi.fn(),
       onFavorite: vi.fn(),
       onLocateBranch: vi.fn(),
       onSettings: vi.fn(),
@@ -127,11 +125,11 @@ describe('sidebar', () => {
     return [...svg.matchAll(/\s(?:d|points)="([^"]*)"/g)].map(m => m[1]);
   }
 
-  it('应该按约定顺序渲染 12 个图标按钮与简体中文 tooltip', () => {
+  it('应该按约定顺序渲染 10 个图标按钮与简体中文 tooltip', () => {
     createBar();
 
     const nodes = container.querySelectorAll('[data-sidebar]');
-    expect(nodes.length).toBe(12);
+    expect(nodes.length).toBe(10);
     expect([...nodes].map(n => n.getAttribute('data-sidebar'))).toEqual(KEYS);
     expect([...nodes].map(n => n.getAttribute('title'))).toEqual(TITLES_ZH);
   });
@@ -202,8 +200,8 @@ describe('sidebar', () => {
       called.add(handlerKey);
     }
 
-    // 12 个 handler 全部被逐一触发过
-    expect(called.size).toBe(12);
+    // 10 个 handler 全部被逐一触发过
+    expect(called.size).toBe(10);
   });
 
   it('设置按钮应该把 MouseEvent 透传给 onSettings', () => {
@@ -219,18 +217,18 @@ describe('sidebar', () => {
 
   it('hover 应该切换按钮背景色', () => {
     createBar();
-    const refresh = btn('refresh');
+    const target = btn('newBranch');
 
-    refresh.dispatchEvent(new MouseEvent('mouseenter'));
-    expect(refresh.classList.contains('gm-sidebar-btn-hover')).toBe(true);
+    target.dispatchEvent(new MouseEvent('mouseenter'));
+    expect(target.classList.contains('gm-sidebar-btn-hover')).toBe(true);
 
-    refresh.dispatchEvent(new MouseEvent('mouseleave'));
-    expect(refresh.classList.contains('gm-sidebar-btn-hover')).toBe(false);
+    target.dispatchEvent(new MouseEvent('mouseleave'));
+    expect(target.classList.contains('gm-sidebar-btn-hover')).toBe(false);
   });
 
   it('dispose 应该清空容器且点击不再触发 handler', () => {
     createBar();
-    const refresh = btn('refresh');
+    const newBranch = btn('newBranch');
     const settings = btn('settings');
 
     dispose?.();
@@ -238,9 +236,9 @@ describe('sidebar', () => {
     expect(container.innerHTML).toBe('');
 
     // 持有旧引用点击：disposed 标志拦截，不再分发
-    refresh.click();
+    newBranch.click();
     settings.click();
-    expect(handlers.onRefresh).not.toHaveBeenCalled();
+    expect(handlers.onNewBranch).not.toHaveBeenCalled();
     expect(handlers.onSettings).not.toHaveBeenCalled();
   });
 
@@ -254,10 +252,10 @@ describe('sidebar', () => {
     }).not.toThrow();
   });
 
-  it('每个按钮应该渲染对应图标 svg，refresh 与 compare 使用各自图标字形', () => {
+  it('每个按钮应该渲染对应图标 svg，delete/compare/search 使用各自图标字形', () => {
     createBar();
 
-    // 非 refresh 按钮：走 getIcon(item.icon) 分支，逐个比对图形签名
+    // 走 getIcon(item.icon) 分支，逐个比对图形签名
     // delete 键的图标名为 deleteBranch（垃圾桶字形），compare 键为 compareBranch（双向箭头）
     // favorite 的图标随选中分支的收藏状态变化，这里断言未收藏时的空心星
     const ICON_OF: Record<string, string> = {
@@ -268,7 +266,6 @@ describe('sidebar', () => {
       search: 'user',
     };
     for (const key of KEYS) {
-      if (key === 'refresh') continue;
       const expected = getIcon(ICON_OF[key] ?? key).value;
       expect(expected, `图标表应包含 ${key}`).not.toBe('');
       const svg = btn(key).querySelector('svg');
@@ -278,14 +275,8 @@ describe('sidebar', () => {
       );
     }
 
-    // refresh 按钮：渲染刷新字形（本地数据刷新）
-    const updateSvg = btn('refresh').querySelector('svg');
-    expect(updateSvg, 'refresh 按钮应包含 svg 元素').not.toBeNull();
-    expect(svgSignature(updateSvg!.outerHTML)).toEqual(
-      svgSignature(getIcon('refresh').value)
-    );
     // 图标颜色继承当前文本色，跟随宿主主题
-    expect(updateSvg!.outerHTML).toContain('currentColor');
+    expect(btn('newBranch').querySelector('svg')!.outerHTML).toContain('currentColor');
 
     // compare 按钮：双向箭头字形（与当前分支比较）
     const compareSvg = btn('compare').querySelector('svg');
@@ -295,6 +286,16 @@ describe('sidebar', () => {
     );
   });
 
+  it('不再渲染与状态栏重复的刷新 / 获取远程按钮，删除分支单独成组', () => {
+    createBar();
+    expect(container.querySelector('[data-sidebar="refresh"]')).toBeNull();
+    expect(container.querySelector('[data-sidebar="fetch"]')).toBeNull();
+    // 危险动作「删除分支」使用独立分组（CSS 以 data-sidebar="delete" 添加分隔线与悬停错误色）
+    const css = readFileSync(resolve(process.cwd(), 'packages/openchamber/panel/styles.css'), 'utf8');
+    expect(css).toContain('.gm-sidebar-btn[data-sidebar="delete"],');
+    expect(css).toMatch(/\.gm-sidebar-btn\[data-sidebar="delete"\]:hover\s*\{[^}]*color:\s*var\(--gm-error\)/s);
+  });
+
   it('创建时应该清空容器旧内容且不残留任何文本节点', () => {
     container.innerHTML = '<span class="stale">旧内容</span><p>残留段落</p>';
 
@@ -302,13 +303,13 @@ describe('sidebar', () => {
 
     expect(container.querySelector('.stale')).toBeNull();
     expect(container.querySelector('p')).toBeNull();
-    // 恰好 12 个按钮子节点，没有任何多余文本节点
-    expect(container.childNodes.length).toBe(12);
+    // 恰好 10 个按钮子节点，没有任何多余文本节点
+    expect(container.childNodes.length).toBe(10);
     // 按钮模板自带缩进空白，去空白后容器内不应残留任何文字
     expect(container.textContent?.replace(/\s+/g, '')).toBe('');
   });
 
-  it('setLocale(en) 后 12 个按钮应该显示英文 tooltip', () => {
+  it('setLocale(en) 后 10 个按钮应该显示英文 tooltip', () => {
     setLocale('en');
 
     createBar();
@@ -317,7 +318,7 @@ describe('sidebar', () => {
     expect([...nodes].map(n => n.getAttribute('title'))).toEqual(TITLES_EN);
   });
 
-  it('逐个 hover 应该在 12 个按钮上精确切换背景色', () => {
+  it('逐个 hover 应该在 10 个按钮上精确切换背景色', () => {
     createBar();
 
     for (const key of KEYS) {
@@ -431,23 +432,9 @@ describe('sidebar', () => {
     for (const [key, title] of Object.entries(expected)) {
       const btn = container.querySelector(`[data-sidebar="${key}"]`) as HTMLElement;
       expect(btn.dataset.disabled, `${key} 应禁用`).toBe('true');
+      expect(btn.getAttribute('aria-disabled'), `${key} 读屏禁用态`).toBe('true');
       expect(btn.title).toBe(title);
     }
-  });
-
-  it('没有远程分支时仅获取按钮禁用，本地刷新保持可用', () => {
-    setState(s => {
-      s.branches = [{ name: 'main', isCurrent: true, isRemote: false }];
-      s.selectedBranch = null;
-    });
-    createBar();
-
-    const refresh = container.querySelector('[data-sidebar="refresh"]') as HTMLElement;
-    expect(refresh.dataset.disabled).toBe('false');
-    expect(refresh.title).toBe('刷新');
-    const fetch = container.querySelector('[data-sidebar="fetch"]') as HTMLElement;
-    expect(fetch.dataset.disabled).toBe('true');
-    expect(fetch.title).toBe('未配置远程仓库');
   });
 
   it('禁用按钮点击不应该触发 handler', () => {
@@ -508,21 +495,10 @@ describe('sidebar', () => {
     createBar();
     const btn = container.querySelector('[data-sidebar="locate"]') as HTMLElement;
     expect(btn.dataset.disabled).toBe('true');
+    expect(btn.getAttribute('aria-disabled')).toBe('true');
 
     setState(s => { s.selectedBranch = { name: 'develop', isCurrent: false, isRemote: false }; });
     expect(btn.dataset.disabled).toBe('false');
-  });
-
-  it('Fetch 进行中时按钮应该禁用并提示进行中', () => {
-    createBar();
-    const btn = container.querySelector('[data-sidebar="fetch"]') as HTMLElement;
-    expect(btn.dataset.disabled).toBe('false');
-
-    setState(s => { s.fetching = true; });
-    expect(btn.dataset.disabled).toBe('true');
-    expect(btn.title).toBe('正在获取远程更新…');
-
-    setState(s => { s.fetching = false; });
-    expect(btn.dataset.disabled).toBe('false');
+    expect(btn.getAttribute('aria-disabled')).toBe('false');
   });
 });

@@ -9,22 +9,18 @@ import { getIcon } from '../icons';
 import { t } from '../i18n';
 import { getState, subscribeFields } from '../state';
 
-/** 侧边栏图标按钮点击处理器集（顺序对齐 IDEA 分支面板工具栏） */
+/** 侧边栏图标按钮点击处理器集（顺序对齐 IDEA 分支面板工具栏；刷新 / 获取远程由状态栏承载） */
 export interface SidebarHandlers {
   /** 收起/展开分支面板（面板隐藏时图标与文案切换为「显示」） */
   onToggleBranchPanel: () => void;
   /** 新建分支 */
   onNewBranch: () => void;
-  /** 更新所选（fetch + 刷新） */
-  onRefresh: () => void;
   /** 删除所选分支 */
   onDeleteBranch: () => void;
   /** 与当前分支比较 */
   onCompareBranch: () => void;
   /** 切换「只显示我的分支」筛选 */
   onToggleMyBranches: () => void;
-  /** 获取远程更新 */
-  onFetch: () => void;
   /** 收藏/取消收藏目标分支 */
   onFavorite: () => void;
   /** 在提交日志中定位所选分支 */
@@ -92,17 +88,15 @@ function setButtonTitle(btn: HTMLElement, text: string): void {
   btn.setAttribute('aria-label', text);
 }
 
-/** 侧栏图标项（顺序对齐 IDEA 分支面板工具栏） */
+/** 侧栏图标项：只保留分支作用域动作；刷新 / 获取远程统一由状态栏承载，避免同屏重复入口 */
 const ITEMS: readonly SidebarItem[] = [
   // 顺序对齐 IDEA：收起/展开分支面板位于最前，其余动作紧随其后
   { key: 'hideBranches', icon: 'hideBranches', titleKey: 'sidebar.hideBranches', handler: 'onToggleBranchPanel' },
   { key: 'newBranch', icon: 'newBranch', titleKey: 'sidebar.newBranch', handler: 'onNewBranch' },
-  { key: 'refresh', icon: 'refresh', titleKey: 'sidebar.refresh', handler: 'onRefresh' },
   { key: 'delete', icon: 'deleteBranch', titleKey: 'sidebar.deleteBranch', handler: 'onDeleteBranch' },
   { key: 'compare', icon: 'compareBranch', titleKey: 'sidebar.compareBranch', handler: 'onCompareBranch' },
   // 放大镜容易与搜索混淆：「只显示我的分支」使用用户图标
   { key: 'search', icon: 'user', titleKey: 'sidebar.showMyBranches', handler: 'onToggleMyBranches' },
-  { key: 'fetch', icon: 'fetch', titleKey: 'sidebar.fetch', handler: 'onFetch' },
   { key: 'favorite', icon: 'favorite', titleKey: 'sidebar.favorite', handler: 'onFavorite' },
   { key: 'locate', icon: 'locate', titleKey: 'sidebar.locate', handler: 'onLocateBranch' },
   { key: 'settings', icon: 'settings', titleKey: 'sidebar.settings', handler: 'onSettings' },
@@ -233,7 +227,6 @@ export function createSidebar(
   const disabledReasonOf = (key: string): string | null => {
     const state = getState();
     const localBranches = state.branches.filter(b => !b.isRemote);
-    const hasRemote = state.branches.some(b => b.isRemote);
     const selected = state.selectedBranch;
     // 多选时 selectedBranch 会被置空，动作需同时参考 selectedBranches
     const multiSelected = [...state.selectedBranches]
@@ -243,13 +236,6 @@ export function createSidebar(
     switch (key) {
       case 'newBranch':
         return localBranches.length === 0 ? t('sidebar.newBranchUnavailable') : null;
-      case 'refresh':
-        // 刷新本地数据不依赖远程配置，始终可用
-        return null;
-      case 'fetch':
-        // 进行中禁用（防重入）；未配置远程时禁用
-        if (state.fetching) return t('sidebar.fetchInProgress');
-        return hasRemote ? null : t('sidebar.updateUnavailable');
       case 'locate': {
         // 定位：单选分支（含 Ctrl 单选只留一项）时可定位
         const single = selected ?? (multiSelected.length === 1 ? multiSelected[0] : null);
@@ -294,6 +280,7 @@ export function createSidebar(
       const reason = disabledReasonOf(key);
       const enabled = reason === null;
       btn.dataset.disabled = enabled ? 'false' : 'true';
+      btn.setAttribute('aria-disabled', enabled ? 'false' : 'true');
       btn.style.cursor = enabled ? 'pointer' : 'not-allowed';
       btn.style.opacity = enabled ? '1' : '0.45';
       const item = ITEMS.find(i => i.key === key);
