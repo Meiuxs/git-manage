@@ -312,3 +312,75 @@ describe('并排列宽', () => {
     expect(unified.style.getPropertyValue('--gm-split-longest-line')).toBe('');
   });
 });
+
+describe('完整上下文与查找高亮', () => {
+  it('默认折叠长段未变更上下文，collapseContext=false 全部展开且不渲染折叠入口', () => {
+    const lines: DiffLine[] = [];
+    for (let i = 1; i <= 30; i += 1) {
+      lines.push({ type: 'context', content: `line ${i}`, oldLine: i, newLine: i });
+    }
+    lines.push({ type: 'add', content: 'const added = true;', newLine: 31 });
+
+    const collapsed = render(lines, 'unified');
+    expect(collapsed.querySelector('.gm-diff-gap')).not.toBeNull();
+
+    const expanded = document.createElement('div');
+    renderDiffLines(expanded, lines, { layout: 'unified', collapseContext: false });
+    expect(expanded.querySelector('.gm-diff-gap')).toBeNull();
+    expect(expanded.querySelectorAll('.gm-diff-line')).toHaveLength(31);
+
+    const expandedSplit = document.createElement('div');
+    renderDiffLines(expandedSplit, lines, { layout: 'split', collapseContext: false });
+    expect(expandedSplit.querySelector('.gm-diff-gap')).toBeNull();
+    expect(expandedSplit.querySelectorAll('.gm-split-row')).toHaveLength(31);
+  });
+
+  it('完整上下文仍受 4000 行单次渲染上限保护并追加截断提示', () => {
+    const lines: DiffLine[] = Array.from({ length: 4100 }, (_, index) => ({
+      type: 'context',
+      content: `line ${index}`,
+      oldLine: index + 1,
+      newLine: index + 1,
+    }));
+    const target = document.createElement('div');
+    renderDiffLines(target, lines, { layout: 'unified', collapseContext: false });
+    expect(target.querySelectorAll('.gm-diff-line')).toHaveLength(4000);
+    expect(target.querySelector('.gm-diff-gap')).not.toBeNull();
+  });
+
+  it('统一视图按搜索命中包裹 mark 并标记当前命中', () => {
+    const target = document.createElement('div');
+    renderDiffLines(target, [
+      { type: 'context', content: 'const foo = 1;', oldLine: 1, newLine: 1 },
+      { type: 'add', content: 'const foo = foo + 1;', newLine: 2 },
+    ], {
+      layout: 'unified',
+      search: { query: 'foo', caseSensitive: false, regex: false, activeIndex: 1 },
+    });
+    const marks = Array.from(target.querySelectorAll<HTMLElement>('mark.gm-diff-search-hit'));
+    expect(marks).toHaveLength(3);
+    expect(marks.map(mark => mark.getAttribute('data-diff-match-index'))).toEqual(['0', '1', '2']);
+    expect(marks[1]!.classList.contains('gm-diff-search-hit-active')).toBe(true);
+    expect(marks[0]!.classList.contains('gm-diff-search-hit-active')).toBe(false);
+    expect(marks[0]!.textContent).toBe('foo');
+  });
+
+  it('并排视图两侧与单侧行都渲染命中标记，并写出行号定位属性', () => {
+    const target = document.createElement('div');
+    renderDiffLines(target, [
+      { type: 'delete', content: 'const oldFoo = 1;', oldLine: 7 },
+      { type: 'add', content: 'const newFoo = 2;', newLine: 7 },
+    ], {
+      layout: 'split',
+      search: { query: 'Foo', caseSensitive: true, regex: false, activeIndex: 0 },
+    });
+    const marks = Array.from(target.querySelectorAll<HTMLElement>('mark.gm-diff-search-hit'));
+    expect(marks).toHaveLength(2);
+    expect(marks[0]!.classList.contains('gm-diff-search-hit-active')).toBe(true);
+    expect(marks[1]!.classList.contains('gm-diff-search-hit-active')).toBe(false);
+    const left = target.querySelector('[data-old-line="7"]') as HTMLElement;
+    const right = target.querySelector('[data-new-line="7"]') as HTMLElement;
+    expect(left).not.toBeNull();
+    expect(right).not.toBeNull();
+  });
+});

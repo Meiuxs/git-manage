@@ -51,6 +51,9 @@ export interface DiffLine {
   oldLine?: number;
 }
 
+/** 变更文件列表视图模式：auto 按文件集合大小/目录结构自动选择 */
+export type DiffViewMode = 'auto' | 'tree' | 'flat';
+
 /** 文件差异 */
 export interface FileDiff {
   path: string;
@@ -161,10 +164,12 @@ export interface PanelState {
   lastRefreshedAt: number | null;
   /** 差异视图是否忽略空白改动（git diff -w） */
   diffIgnoreWhitespace: boolean;
+  /** 差异视图是否加载完整文件上下文（git diff -U 大值，按文件懒加载） */
+  diffFullContext: boolean;
   /** 差异视图是否自动换行长行（跨内联预览 / 大窗口共享） */
   diffWrapLines: boolean;
-  /** 变更文件列表视图：树状 / 扁平（跨内联预览 / 大窗口共享） */
-  diffViewMode: 'tree' | 'flat';
+  /** 变更文件列表视图：自动 / 树状 / 扁平（跨内联预览 / 大窗口共享） */
+  diffViewMode: DiffViewMode;
   /** 最近一次分支列表加载是否失败（视图展示错误条与重试，不伪装成空树） */
   branchesError: boolean;
   allCommits: CommitInfo[];
@@ -243,8 +248,9 @@ export function createInitialState(): PanelState {
     tags: [],
     lastRefreshedAt: null,
     diffIgnoreWhitespace: false,
+    diffFullContext: false,
     diffWrapLines: true,
-    diffViewMode: 'tree',
+    diffViewMode: 'auto',
     branchesError: false,
     allCommits: [],
     filteredCommits: [],

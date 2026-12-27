@@ -72,11 +72,12 @@ export function createDiffLayoutToggle(
   return { element, update };
 }
 
-/** 差异显示选项当前值（布局 + 换行 + 忽略空白） */
+/** 差异显示选项当前值（布局 + 换行 + 忽略空白 + 完整文件） */
 export interface DiffViewOptions {
   layout: DiffLayout;
   wrapLines: boolean;
   ignoreWhitespace: boolean;
+  fullContext: boolean;
 }
 
 /** 差异显示选项菜单配置 */
@@ -89,6 +90,8 @@ export interface DiffOptionsControlOptions {
   onWrapLinesChange: (wrapLines: boolean) => void;
   /** 切换忽略空白 */
   onIgnoreWhitespaceChange: (ignoreWhitespace: boolean) => void;
+  /** 切换仅差异 / 完整文件 */
+  onFullContextChange: (fullContext: boolean) => void;
 }
 
 /** 差异显示选项菜单句柄 */
@@ -125,6 +128,8 @@ export function createDiffOptionsControl(options: DiffOptionsControlOptions): Di
       { id: 'sep', kind: 'separator', label: '' },
       { id: 'wrap', label: t('file.wrapLines'), checked: current.wrapLines },
       { id: 'ignore', label: t('file.ignoreWhitespace'), checked: current.ignoreWhitespace },
+      { id: 'sep-context', kind: 'separator', label: '' },
+      { id: 'full-context', label: t('file.fullContext'), checked: current.fullContext },
     ];
   };
 
@@ -139,6 +144,8 @@ export function createDiffOptionsControl(options: DiffOptionsControlOptions): Di
         options.onWrapLinesChange(!current.wrapLines);
       } else if (id === 'ignore') {
         options.onIgnoreWhitespaceChange(!current.ignoreWhitespace);
+      } else if (id === 'full-context') {
+        options.onFullContextChange(!current.fullContext);
       }
     }, {
       // 显示选项可连续切换（如同时开关换行与忽略空白），选中后保持菜单打开并刷新 ✓

@@ -44,6 +44,22 @@ describe('createWorkspaceFileList', () => {
     expect(container.querySelector('[data-dir-path="dir"]')).not.toBeNull();
   });
 
+  it('目录行显示聚合增减行数统计与文件数', () => {
+    const { container } = setup({
+      entries: [
+        { path: 'dir/a.ts', status: 'modified', additions: 4, deletions: 1 },
+        { path: 'dir/sub/b.ts', status: 'modified', additions: 2, deletions: 3 },
+        { path: 'dir/empty.ts', status: 'modified', additions: 0, deletions: 0 },
+      ],
+    });
+    const dirStats = container.querySelector('[data-dir-path="dir"] .gm-workspace-dir-stats');
+    expect(dirStats?.querySelector('.gm-file-diff-additions')?.textContent).toBe('+6');
+    expect(dirStats?.querySelector('.gm-file-diff-deletions')?.textContent).toBe('-4');
+    expect(container.querySelector('[data-dir-path="dir"] .gm-workspace-dir-count')?.textContent).toBe('3');
+    const subStats = container.querySelector('[data-dir-path="dir/sub"] .gm-workspace-dir-stats');
+    expect(subStats?.querySelector('.gm-file-diff-additions')?.textContent).toBe('+2');
+  });
+
   it('行内按钮触发 action 而不触发 select', () => {
     const { container, calls } = setup();
     (container.querySelector('[data-path="a.ts"] [data-action="toggle"]') as HTMLElement).click();

@@ -3,7 +3,14 @@
  * 覆盖树构建的排序、统计汇总、折叠渲染与点击/右键回调。
  */
 import { describe, it, expect, vi } from 'vitest';
-import { buildFileTree, flattenFileTree, renderFileTree } from '../components/file-tree';
+import {
+  AUTO_FLAT_FILE_THRESHOLD,
+  buildFileTree,
+  effectiveFileListViewMode,
+  flattenFileTree,
+  renderFileTree,
+  shouldAutoFlattenPaths,
+} from '../components/file-tree';
 import type { FileDiff } from '../state';
 
 /** 构造文件差异 */
@@ -153,5 +160,33 @@ describe('renderFileTree', () => {
     const collapsedRows = flattenFileTree(diffs, new Set(['src']));
     expect(collapsedRows.map(row => row.kind)).toEqual(['dir']);
     expect(collapsedRows[0]?.kind === 'dir' && collapsedRows[0].collapsed).toBe(true);
+  });
+});
+
+describe('自动扁平判定', () => {
+  const paths = (count: number, dir: (index: number) => string): string[] =>
+    Array.from({ length: count }, (_, index) => `${dir(index)}/file-${index}.ts`);
+
+  it('文件数不超过阈值时始终自动扁平，即使跨多个目录', () => {
+    expect(AUTO_FLAT_FILE_THRESHOLD).toBe(8);
+    const eight = paths(8, index => `dir${index}`);
+    expect(shouldAutoFlattenPaths(eight)).toBe(true);
+    expect(shouldAutoFlattenPaths(paths(9, index => `dir${index}`))).toBe(false);
+  });
+
+  it('文件数超过阈值但全部处于同一目录（含根目录）时自动扁平', () => {
+    expect(shouldAutoFlattenPaths(paths(12, () => 'src'))).toBe(true);
+    expect(shouldAutoFlattenPaths(Array.from({ length: 12 }, (_, i) => `root${i}.ts`))).toBe(true);
+    expect(shouldAutoFlattenPaths(paths(12, index => (index % 2 === 0 ? 'src' : 'docs')))).toBe(false);
+  });
+
+  it('effectiveFileListViewMode 尊重手动 tree/flat，auto 按集合自动选择', () => {
+    const treePaths = paths(12, index => `dir${index % 3}`);
+    expect(effectiveFileListViewMode(undefined, treePaths)).toBe('tree');
+    expect(effectiveFileListViewMode('auto', treePaths)).toBe('tree');
+    expect(effectiveFileListViewMode('auto', paths(3, index => `dir${index}`))).toBe('flat');
+    expect(effectiveFileListViewMode('auto', paths(12, () => 'src'))).toBe('flat');
+    expect(effectiveFileListViewMode('tree', paths(2, () => 'src'))).toBe('tree');
+    expect(effectiveFileListViewMode('flat', treePaths)).toBe('flat');
   });
 });

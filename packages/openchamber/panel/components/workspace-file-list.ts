@@ -306,6 +306,14 @@ export function createWorkspaceFileList(
         ${treeCaret(!collapsed)}
         <span class="gm-group-icon" aria-hidden="true">${getIcon('folder')}</span>
         <span class="gm-workspace-dir-name">${label}</span>
+        <span class="gm-workspace-dir-stats" aria-hidden="true">
+          ${rowData.tail.additions > 0
+            ? html`<span class="gm-file-diff-additions">+${rowData.tail.additions}</span>`
+            : ''}
+          ${rowData.tail.deletions > 0
+            ? html`<span class="gm-file-diff-deletions">-${rowData.tail.deletions}</span>`
+            : ''}
+        </span>
         <span class="gm-workspace-dir-count">${rowData.tail.fileCount}</span>
       </div>
     `;

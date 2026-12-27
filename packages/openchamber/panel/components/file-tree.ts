@@ -6,7 +6,7 @@
  */
 
 import { html } from '../html';
-import type { FileDiff } from '../state';
+import type { DiffViewMode, FileDiff } from '../state';
 import { getStatusClass, getStatusLabel } from './file-status';
 
 /** 目录节点 */
@@ -65,6 +65,46 @@ export function compactDir(node: FileTreeDir): { tail: FileTreeDir; label: strin
     parts.push(tail.name);
   }
   return { tail, label: parts.join('/') };
+}
+
+/** 小集合自动扁平阈值：文件数不超过该值时目录行只是噪音 */
+export const AUTO_FLAT_FILE_THRESHOLD = 8;
+
+/**
+ * 是否应自动按扁平列表展示
+ *
+ * 两种场景目录行不提供导航价值：改动文件很少，或所有文件都在同一个目录
+ * （目录树只会多出一行压缩目录）。超过阈值且跨目录时才显示树状层级。
+ * @param paths - 变更文件路径列表
+ * @param threshold - 自动扁平的最大文件数
+ * @returns 是否自动扁平
+ */
+export function shouldAutoFlattenPaths(
+  paths: readonly string[],
+  threshold = AUTO_FLAT_FILE_THRESHOLD,
+): boolean {
+  if (paths.length <= threshold) return true;
+  const dirs = new Set(paths.map((path) => {
+    const slash = path.lastIndexOf('/');
+    return slash < 0 ? '' : path.slice(0, slash);
+  }));
+  return dirs.size <= 1;
+}
+
+/**
+ * 根据视图模式与文件路径计算实际生效的列表视图
+ * auto 模式下按文件集合自动在树状/扁平间选择，手动模式（tree/flat）原样尊重。
+ * @param mode - 用户/持久化的视图模式
+ * @param paths - 当前列表的文件路径（可按筛选后的可见文件传入）
+ * @returns 实际渲染的视图
+ */
+export function effectiveFileListViewMode(
+  mode: DiffViewMode | undefined,
+  paths: readonly string[],
+): 'tree' | 'flat' {
+  if (mode === 'flat') return 'flat';
+  if (mode === 'tree') return 'tree';
+  return shouldAutoFlattenPaths(paths) ? 'flat' : 'tree';
 }
 
 /**

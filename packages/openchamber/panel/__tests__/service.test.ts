@@ -1101,6 +1101,70 @@ describe('service', () => {
         }),
       });
     });
+
+    it('fullContext/ignoreWhitespace 按需写入请求体，未开启时不发送多余字段', async () => {
+      mockHost.serviceRequest.mockResolvedValue({
+        status: 200,
+        body: JSON.stringify({ path: 'src/a.ts', additions: 1, deletions: 0, lines: [] }),
+      });
+
+      await service.getWorkspaceDiff('/path/to/repo', 'src/a.ts', 'unstaged', undefined, false, false);
+      expect(mockHost.serviceRequest).toHaveBeenLastCalledWith({
+        method: 'POST',
+        path: '/git-workspace-diff',
+        body: JSON.stringify({ directory: '/path/to/repo', path: 'src/a.ts', section: 'unstaged' }),
+      });
+
+      await service.getWorkspaceDiff('/path/to/repo', 'src/a.ts', 'unstaged', 'src/old.ts', true, true);
+      expect(mockHost.serviceRequest).toHaveBeenLastCalledWith({
+        method: 'POST',
+        path: '/git-workspace-diff',
+        body: JSON.stringify({
+          directory: '/path/to/repo',
+          path: 'src/a.ts',
+          section: 'unstaged',
+          oldPath: 'src/old.ts',
+          ignoreWhitespace: true,
+          fullContext: true,
+        }),
+      });
+    });
+  });
+
+  describe('getFileDiff', () => {
+    it('默认不发送可选字段，开启完整上下文/忽略空白时按需携带', async () => {
+      mockHost.serviceRequest.mockResolvedValue({
+        status: 200,
+        body: JSON.stringify({ path: 'src/a.ts', additions: 1, deletions: 0, lines: [] }),
+      });
+
+      await service.getFileDiff('/path/to/repo', 'src/a.ts', 'parent', 'hash');
+      expect(mockHost.serviceRequest).toHaveBeenLastCalledWith({
+        method: 'POST',
+        path: '/git-file-diff',
+        body: JSON.stringify({
+          directory: '/path/to/repo',
+          path: 'src/a.ts',
+          from: 'parent',
+          to: 'hash',
+        }),
+      });
+
+      await service.getFileDiff('/path/to/repo', 'src/a.ts', '', 'hash', 'src/old.ts', true, true);
+      expect(mockHost.serviceRequest).toHaveBeenLastCalledWith({
+        method: 'POST',
+        path: '/git-file-diff',
+        body: JSON.stringify({
+          directory: '/path/to/repo',
+          path: 'src/a.ts',
+          from: '',
+          to: 'hash',
+          oldPath: 'src/old.ts',
+          ignoreWhitespace: true,
+          fullContext: true,
+        }),
+      });
+    });
   });
 
   describe('stageFiles / unstageFiles / discardFiles', () => {

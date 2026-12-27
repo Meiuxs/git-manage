@@ -556,3 +556,89 @@ describe('createWorkspaceDiffPreview', () => {
   });
 
 });
+
+describe('workspace-diff-preview 完整上下文、查找与符号', () => {
+  it('显示选项菜单提供完整文件开关并同步全局状态', () => {
+    const { container } = setup(sampleUpdate);
+    expect(diffOptionChecked(container, 'full-context')).toBe(false);
+    selectDiffOption(container, 'full-context');
+    expect(getState().diffFullContext).toBe(true);
+    expect(diffOptionChecked(container, 'full-context')).toBe(true);
+    selectDiffOption(container, 'full-context');
+    expect(getState().diffFullContext).toBe(false);
+  });
+
+  it('查找按钮与区域 Ctrl/Cmd+F 打开差异查找条，输入后高亮并计数且不冒泡', () => {
+    const { container, handle } = setup(sampleUpdate);
+    document.body.appendChild(container);
+    const searchButton = container.querySelector('[data-action="search-diff"]') as HTMLButtonElement;
+    expect(searchButton).not.toBeNull();
+    expect(container.querySelector('.gm-diff-search-bar')?.hasAttribute('hidden')).toBe(true);
+
+    const outerKeydown = vi.fn();
+    document.addEventListener('keydown', outerKeydown);
+    const ctrlF = new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true });
+    container.querySelector('[data-role="diff-content"]')!.dispatchEvent(ctrlF);
+    expect(ctrlF.defaultPrevented).toBe(true);
+    expect(outerKeydown).not.toHaveBeenCalled();
+    document.removeEventListener('keydown', outerKeydown);
+
+    const bar = container.querySelector('.gm-diff-search-bar') as HTMLElement;
+    expect(bar.hidden).toBe(false);
+    const input = bar.querySelector('[data-role="search-input"]') as HTMLInputElement;
+    expect(document.activeElement).toBe(input);
+
+    input.value = 'const';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(bar.querySelector('[data-role="search-count"]')?.textContent).toBe('1/3');
+    expect(container.querySelectorAll('mark.gm-diff-search-hit').length).toBeGreaterThanOrEqual(3);
+
+    const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    input.dispatchEvent(esc);
+    expect(bar.hidden).toBe(true);
+    handle.dispose();
+    container.remove();
+  });
+
+  it('工具栏符号按钮列出当前文件函数并可跳转滚动到对应行', () => {
+    const { container, handle } = setup();
+    update(handle, {
+      ...sampleUpdate,
+      diff: {
+        path: 'src/app.ts',
+        additions: 2,
+        deletions: 0,
+        lines: [
+          { type: 'add', content: 'export function main() {', newLine: 10 },
+          { type: 'add', content: 'export function helper() {', newLine: 20 },
+        ],
+      },
+    });
+    const symbolButton = container.querySelector('[data-action="symbol-jump"]') as HTMLButtonElement;
+    expect(symbolButton).not.toBeNull();
+    symbolButton.click();
+    const menu = document.getElementById('git-dropdown-menu')!;
+    const items = Array.from(menu.querySelectorAll<HTMLElement>('.gm-dropdown-item'));
+    expect(items).toHaveLength(2);
+    expect(items[1]!.textContent).toContain('helper');
+    expect(items[1]!.textContent).toContain('20');
+
+    const target = container.querySelector('[data-new-line="20"]') as HTMLElement;
+    items[1]!.click();
+    expect(target.classList.contains('gm-diff-symbol-target')).toBe(true);
+    handle.dispose();
+  });
+
+  it('无逐行内容时不显示查找、符号与完整文件菜单', () => {
+    const { container, handle } = setup();
+    update(handle, {
+      selection: { path: 'a.png', section: 'unstaged' },
+      pathLabel: 'a.png',
+      diff: { path: 'a.png', additions: 0, deletions: 0, lines: [], binary: true },
+    });
+    expect(container.querySelector('[data-action="search-diff"]')).toBeNull();
+    expect(container.querySelector('[data-action="symbol-jump"]')).toBeNull();
+    expect(container.querySelector('[data-action="diff-options"]')).toBeNull();
+    handle.dispose();
+  });
+});

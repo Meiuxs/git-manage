@@ -17,14 +17,15 @@
  */
 
 import { html } from '../html';
-import { getState, CommitInfo, FileDiff, Branch } from '../state';
+import { getState, setState, subscribeFields, CommitInfo, FileDiff, Branch } from '../state';
 import { ServiceClient } from '../service';
 import { t, getLang } from '../i18n';
 import { formatOperationError } from './errors';
 import { getIcon } from '../icons';
 import { showDropdownMenu } from './dropdown-menu';
-import { renderDiffLines, type DiffLayout } from './diff-lines';
-import { createDiffLayoutToggle, defaultDiffLayout } from './diff-layout-toggle';
+import { renderDiffLines, syncSplitScroll, type DiffLayout } from './diff-lines';
+import { createDiffLayoutToggle, createDiffOptionsControl, defaultDiffLayout } from './diff-layout-toggle';
+import { createDiffSearchController, type DiffSearchController } from './diff-search';
 import { getStatusClass, getStatusLabel } from './file-status';
 import { setupDialogShell, focusFirstDialogControl, type DialogShellHandle } from './dialogs';
 import { bindResizer, type ResizerHandle } from './resizer';
@@ -201,6 +202,14 @@ export function showCompareBranchesView(
   let expandedPath: string | null = null;
   /** 最近一次渲染的详情数据：布局切换时就地重绘，不重新请求 */
   let rendered: { commit: CommitInfo; detail: CommitInfo | null; diffs: FileDiff[] } | null = null;
+  /** 当前选中提交（忽略空白变化时重新加载详情） */
+  let selectedCommit: CommitInfo | null = null;
+  /** 完整文件模式按提交/文件/忽略空白缓存懒加载结果 */
+  const fullDiffCache = new Map<string, FileDiff>();
+  const fullDiffPending = new Set<string>();
+  let fullDiffSeq = 0;
+  /** 差异内查找控制器（仅作用于当前展开的文件差异） */
+  let search: DiffSearchController | null = null;
   /** 左右分栏占比（每个视图实例独立，打开时复位） */
   let splitRatio = DEFAULT_SPLIT_RATIO;
   /** 差异布局：并排（默认）/ 统一；详情区过窄时默认统一 */
@@ -225,6 +234,9 @@ export function showCompareBranchesView(
           <button id="compare-right-btn" class="gm-compare-branch-btn"></button>
           <span id="compare-summary" class="gm-compare-summary"></span>
           <span class="gm-compare-spacer"></span>
+          <button type="button" id="compare-search-btn" class="gm-file-diff-iconbtn" data-action="search-diff"
+            title="${t('file.searchInDiff')}" aria-label="${t('file.searchInDiff')}" hidden>${getIcon('search')}</button>
+          <span id="compare-options-host"></span>
           ${layoutToggle.element}
           <button type="button" id="compare-close" title="${t('sidebar.close')}"
             aria-label="${t('sidebar.close')}" class="gm-compare-close">×</button>
@@ -256,7 +268,7 @@ export function showCompareBranchesView(
 
           <!-- 右：选中提交的详情 + 变更文件 + 具体 diff -->
           <div class="gm-compare-detail-container">
-            <div id="compare-detail" class="gm-compare-detail">
+            <div id="compare-detail" class="gm-compare-detail" tabindex="-1">
               <div class="gm-compare-detail-empty">${t('commit.noSelection')}</div>
             </div>
           </div>
@@ -282,6 +294,8 @@ export function showCompareBranchesView(
   const columnsEl = overlay.querySelector('.gm-compare-columns') as HTMLElement;
   const bodyEl = overlay.querySelector('.gm-compare-body') as HTMLElement;
   const resizerEl = overlay.querySelector('#compare-resizer') as HTMLElement;
+  const detailContainerEl = overlay.querySelector('.gm-compare-detail-container') as HTMLElement;
+  const searchButton = overlay.querySelector('#compare-search-btn') as HTMLButtonElement;
 
   /** 把左右分栏比例写到内联宽度 */
   const applySplitRatio = (): void => {
@@ -336,6 +350,9 @@ export function showCompareBranchesView(
     closed = true;
     window.removeEventListener('resize', onWindowResize);
     resizerHandle?.dispose();
+    unsubscribeState();
+    optionsControl.dispose();
+    search?.dispose();
     document.body.classList.remove('gm-resizing-h');
     document.removeEventListener('keydown', onKeydown);
     dialogShell.dispose();
@@ -360,21 +377,106 @@ export function showCompareBranchesView(
     if (e.target === overlay) close();
   });
 
+  /** 完整文件缓存键：提交 / 文件 / 忽略空白任一变化都需重新加载 */
+  const fullDiffKey = (commit: CommitInfo, diff: FileDiff): string =>
+    `${commit.hash}|${diff.path}|${getState().diffIgnoreWhitespace ? 'w' : ''}`;
+
+  /** 当前状态下文件应展示的差异：完整文件开启且已加载时优先使用完整上下文 */
+  const displayDiff = (diff: FileDiff): FileDiff => {
+    if (!rendered || !getState().diffFullContext) return diff;
+    return fullDiffCache.get(fullDiffKey(rendered.commit, diff)) ?? diff;
+  };
+
+  /** 当前展开的文件差异（含完整文件缓存） */
+  const expandedDiff = (): FileDiff | null => {
+    if (!rendered || expandedPath === null) return null;
+    const diff = rendered.diffs.find(item => item.path === expandedPath);
+    return diff ? displayDiff(diff) : null;
+  };
+
+  /** 当前展开的差异内容容器 */
+  const activeDiffContent = (): HTMLElement | null => {
+    if (expandedPath === null) return null;
+    return Array.from(detailEl.querySelectorAll<HTMLElement>('[data-compare-diff]'))
+      .find(el => el.dataset.compareDiff === expandedPath) ?? null;
+  };
+
+  /** 同步搜索按钮显隐：仅当前展开文件有逐行内容时可搜索 */
+  const updateSearchButton = (): void => {
+    const diff = expandedDiff();
+    searchButton.hidden = !diff || (diff.lines?.length ?? 0) === 0;
+  };
+
+  /**
+   * 按需懒加载当前展开文件的完整上下文差异
+   * 先展示已有差异，加载完成后原地重绘并保持滚动位置
+   */
+  const ensureFullDiff = (commit: CommitInfo, diff: FileDiff): void => {
+    if (closed || !getState().diffFullContext) return;
+    if (typeof service.getFileDiff !== 'function') return;
+    const key = fullDiffKey(commit, diff);
+    if (fullDiffCache.has(key) || fullDiffPending.has(key)) return;
+    fullDiffPending.add(key);
+    const seq = ++fullDiffSeq;
+    const ignoreWs = getState().diffIgnoreWhitespace;
+    const commitHash = commit.hash;
+    const path = diff.path;
+    void service.getFileDiff(
+      directory,
+      diff.path,
+      commit.parents?.[0] ?? '',
+      commit.hash,
+      diff.oldPath,
+      ignoreWs,
+      true,
+    ).then((full) => {
+      fullDiffPending.delete(key);
+      if (closed || seq !== fullDiffSeq || selectedHash !== commitHash) return;
+      if (getState().diffIgnoreWhitespace !== ignoreWs) return;
+      fullDiffCache.set(key, { ...diff, ...full });
+      if (expandedPath === path && rendered?.commit.hash === commitHash) {
+        rerenderExpandedDiff();
+        updateSearchButton();
+      }
+    }).catch((error) => {
+      fullDiffPending.delete(key);
+      if (closed || seq !== fullDiffSeq || selectedHash !== commitHash) return;
+      console.error(JSON.stringify({
+        prefix: '[compare]',
+        event: 'full_context_error',
+        hash: commitHash,
+        path,
+        error: String(error),
+      }));
+      void host.toast({ kind: 'error', message: t('file.fullContextLoadFailed') }).catch(() => {});
+      if (expandedPath === path && rendered?.commit.hash === commitHash) {
+        rerenderExpandedDiff();
+      }
+    });
+  };
+
   /**
    * 填充文件展开区（按当前布局渲染，布局切换时复用）
    * @param content 展开区容器
    * @param diff 文件差异
    */
   const fillFileContent = (content: HTMLElement, diff: FileDiff): void => {
+    content.classList.toggle('gm-wrap-lines', getState().diffWrapLines);
     content.innerHTML = '';
-    if (!diff.lines || diff.lines.length === 0) {
+    const display = displayDiff(diff);
+    if (!display.lines || display.lines.length === 0) {
       const noDiff = document.createElement('div');
       noDiff.className = 'gm-compare-no-diff';
       noDiff.textContent = t('file.noDiff');
       content.appendChild(noDiff);
       return;
     }
-    renderDiffLines(content, diff.lines, { layout: compareLayout });
+    renderDiffLines(content, display.lines, {
+      layout: compareLayout,
+      collapseContext: !getState().diffFullContext,
+      search: search?.renderOptions() ?? null,
+    });
+    if (search?.isOpen()) search.refresh(false);
   };
 
   /**
@@ -385,8 +487,7 @@ export function showCompareBranchesView(
    */
   const rerenderExpandedDiff = (): void => {
     if (!rendered || expandedPath === null) return;
-    const content = Array.from(detailEl.querySelectorAll<HTMLElement>('[data-compare-diff]'))
-      .find(el => el.dataset.compareDiff === expandedPath);
+    const content = activeDiffContent();
     const diff = rendered.diffs.find(item => item.path === expandedPath);
     if (!content || !diff) return;
     const scrollTop = content.scrollTop;
@@ -394,7 +495,63 @@ export function showCompareBranchesView(
     fillFileContent(content, diff);
     content.scrollTop = scrollTop;
     content.scrollLeft = scrollLeft;
+    syncSplitScroll(content);
   };
+
+  /** 差异内查找：搜索当前展开文件的逐行差异 */
+  search = createDiffSearchController({
+    getLines: () => expandedDiff()?.lines ?? [],
+    getContent: () => activeDiffContent(),
+    rerender: () => rerenderExpandedDiff(),
+  });
+  detailContainerEl.insertBefore(search.element, detailEl);
+
+  /** 显示选项菜单：与内联预览/工作区预览/大窗口共享布局、换行、忽略空白与完整文件 */
+  const optionsControl = createDiffOptionsControl({
+    getState: () => ({
+      layout: compareLayout,
+      wrapLines: getState().diffWrapLines,
+      ignoreWhitespace: getState().diffIgnoreWhitespace,
+      fullContext: getState().diffFullContext,
+    }),
+    onLayoutChange: (next) => {
+      compareLayout = next;
+      layoutPinned = true;
+      layoutToggle.update(next);
+      console.debug(JSON.stringify({ prefix: '[compare]', event: 'layout_toggle', layout: compareLayout }));
+      rerenderExpandedDiff();
+    },
+    onWrapLinesChange: (next) => {
+      setState(st => { st.diffWrapLines = next; });
+    },
+    onIgnoreWhitespaceChange: (next) => {
+      setState(st => { st.diffIgnoreWhitespace = next; });
+    },
+    onFullContextChange: (next) => {
+      setState(st => { st.diffFullContext = next; });
+    },
+  });
+  overlay.querySelector('#compare-options-host')?.appendChild(optionsControl.element);
+
+  /** 比较视图内 Ctrl/Cmd+F 打开当前展开差异的查找条，避免被全局筛选快捷键抢占 */
+  overlay.addEventListener('keydown', (event) => {
+    if (closed) return;
+    const mod = event.ctrlKey || event.metaKey;
+    if (!mod || event.key.toLowerCase() !== 'f') return;
+    const diff = expandedDiff();
+    if (!diff || (diff.lines?.length ?? 0) === 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    search?.open();
+  });
+  searchButton.addEventListener('click', () => { search?.open(); });
+  // 点击差异正文或详情空白区域时把焦点留在对话框内，保证 Ctrl/Cmd+F 仍命中比较视图
+  detailEl.addEventListener('pointerdown', (event) => {
+    const target = event.target as HTMLElement | null;
+    if (!target || target.closest('button, input, select, textarea, a, [role="button"]')) return;
+    const focusTarget = target.closest<HTMLElement>('.gm-compare-file-content') ?? detailEl;
+    focusTarget.focus({ preventScroll: true });
+  });
 
   /**
    * 渲染提交详情与变更文件到右侧面板
@@ -405,6 +562,7 @@ export function showCompareBranchesView(
    */
   const renderDetail = (commit: CommitInfo, detail: CommitInfo | null, diffs: FileDiff[]): void => {
     detailEl.innerHTML = '';
+    updateSearchButton();
 
     const head = document.createElement('div');
     head.className = 'gm-compare-detail-head';
@@ -431,6 +589,11 @@ export function showCompareBranchesView(
       head.appendChild(row);
     }
     detailEl.appendChild(head);
+
+    if (expandedPath !== null && !diffs.some(item => item.path === expandedPath)) {
+      expandedPath = null;
+      if (search?.isOpen()) search.close();
+    }
 
     // 变更文件列表
     const fileTitle = document.createElement('div');
@@ -483,6 +646,7 @@ export function showCompareBranchesView(
       const content = document.createElement('div');
       content.dataset.compareDiff = diff.path;
       content.className = 'gm-compare-file-content';
+      content.tabIndex = -1;
 
       const expanded = expandedPath === diff.path;
       if (expanded) {
@@ -519,11 +683,14 @@ export function showCompareBranchesView(
         row.setAttribute('aria-expanded', willExpand ? 'true' : 'false');
         content.classList.toggle('gm-compare-file-content-active', willExpand);
 
+        if (!willExpand && search?.isOpen()) search.close();
         if (willExpand) {
           fillFileContent(content, diff);
+          if (rendered) ensureFullDiff(rendered.commit, diff);
         } else {
           content.innerHTML = '';
         }
+        updateSearchButton();
       };
 
       row.addEventListener('click', toggleRow);
@@ -558,12 +725,22 @@ export function showCompareBranchesView(
    * 加载并展示某个提交的详情与变更文件
    * 请求返回时若已切换到其他提交则丢弃结果，避免竞态
    * @param commit 目标提交
+   * @param loadOptions.keepExpanded 重新加载同一提交（如切换忽略空白）时保留展开文件
    */
-  const loadCommitInto = async (commit: CommitInfo): Promise<void> => {
+  const loadCommitInto = async (
+    commit: CommitInfo,
+    loadOptions: { keepExpanded?: boolean } = {},
+  ): Promise<void> => {
+    const keepExpanded = loadOptions.keepExpanded === true;
     selectedHash = commit.hash;
+    selectedCommit = commit;
     // 切换提交时收起上一个提交的展开文件，并丢弃旧渲染结果
-    expandedPath = null;
+    if (!keepExpanded) {
+      expandedPath = null;
+      if (search?.isOpen()) search.close();
+    }
     rendered = null;
+    updateSearchButton();
     detailEl.innerHTML = `<div class="gm-compare-error">${t('compare.loading')}</div>`;
     try {
       // core 的 git-commit-detail 已同时计算并返回 diffs，直接复用，省掉一次重复的差异计算
@@ -575,6 +752,10 @@ export function showCompareBranchesView(
       if (closed || selectedHash !== commit.hash) return;
       rendered = { commit, detail, diffs };
       renderDetail(commit, detail, diffs);
+      if (expandedPath !== null) {
+        const expanded = diffs.find(item => item.path === expandedPath);
+        if (expanded) ensureFullDiff(commit, expanded);
+      }
     } catch (e) {
       if (closed || selectedHash !== commit.hash) return;
       console.error(JSON.stringify({
@@ -583,8 +764,11 @@ export function showCompareBranchesView(
         hash: commit.hash,
         error: String(e),
       }));
+      if (search?.isOpen()) search.close();
+      expandedPath = null;
       detailEl.innerHTML = '';
       detailEl.appendChild(createCompareError(String(e), 'compare.loadFailed', 'gm-compare-error'));
+      updateSearchButton();
     }
   };
 
@@ -608,9 +792,15 @@ export function showCompareBranchesView(
   /** 清空提交详情与展开区，避免切换分支/同分支时残留旧数据 */
   const clearDetail = (): void => {
     selectedHash = null;
+    selectedCommit = null;
     expandedPath = null;
     rendered = null;
+    if (search?.isOpen()) search.close();
+    fullDiffCache.clear();
+    fullDiffPending.clear();
+    fullDiffSeq += 1;
     detailEl.innerHTML = '';
+    updateSearchButton();
   };
 
   /** 拉取两个方向的提交并渲染 */
@@ -711,6 +901,32 @@ export function showCompareBranchesView(
 
   leftBtn.addEventListener('click', (e) => { openBranchPicker(e, 'left'); });
   rightBtn.addEventListener('click', (e) => { openBranchPicker(e, 'right'); });
+
+  /** 全局显示状态变化：换行、完整文件、忽略空白同步到比较视图 */
+  const unsubscribeState = subscribeFields(
+    ['diffWrapLines', 'diffFullContext', 'diffIgnoreWhitespace'],
+    (changed) => {
+      if (closed) return;
+      if (changed.includes('diffWrapLines')) {
+        const content = activeDiffContent();
+        content?.classList.toggle('gm-wrap-lines', getState().diffWrapLines);
+        if (content) syncSplitScroll(content);
+      }
+      if (changed.includes('diffFullContext')) {
+        rerenderExpandedDiff();
+        if (getState().diffFullContext && rendered) {
+          const diff = rendered.diffs.find(item => item.path === expandedPath);
+          if (diff) ensureFullDiff(rendered.commit, diff);
+        }
+      }
+      if (changed.includes('diffIgnoreWhitespace')) {
+        fullDiffCache.clear();
+        fullDiffPending.clear();
+        fullDiffSeq += 1;
+        if (selectedCommit) void loadCommitInto(selectedCommit, { keepExpanded: true });
+      }
+    },
+  );
 
   void load();
 

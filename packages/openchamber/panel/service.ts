@@ -504,6 +504,7 @@ export function createServiceClient(host: HostClient) {
     to: string,
     oldPath?: string,
     ignoreWhitespace = false,
+    fullContext = false,
   ): Promise<FileDiff> {
     return serviceCall<FileDiff>('git-file-diff', {
       directory,
@@ -512,6 +513,7 @@ export function createServiceClient(host: HostClient) {
       to,
       ...(oldPath ? { oldPath } : {}),
       ...(ignoreWhitespace ? { ignoreWhitespace: true } : {}),
+      ...(fullContext ? { fullContext: true } : {}),
     });
   }
 
@@ -784,10 +786,14 @@ export function createServiceClient(host: HostClient) {
     section: WorkspaceDiffSection,
     oldPath?: string,
     ignoreWhitespace = false,
+    fullContext = false,
   ): Promise<FileDiff> {
     // oldPath 只在重命名条目上传，避免改变普通请求体形状与多余校验
-    const body = oldPath ? { directory, path, section, oldPath } : { directory, path, section };
-    if (ignoreWhitespace) Object.assign(body, { ignoreWhitespace: true });
+    const body: Record<string, unknown> = oldPath
+      ? { directory, path, section, oldPath }
+      : { directory, path, section };
+    if (ignoreWhitespace) body.ignoreWhitespace = true;
+    if (fullContext) body.fullContext = true;
     return serviceCall<FileDiff>('git-workspace-diff', body);
   }
 

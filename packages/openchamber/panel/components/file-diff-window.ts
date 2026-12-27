@@ -27,6 +27,7 @@ import {
   renderFileTree,
   flattenFileTree,
   createFileTreeRow,
+  effectiveFileListViewMode,
   type FlatFileTreeRow,
 } from './file-tree';
 import { getStatusClass, getStatusLabel } from './file-status';
@@ -39,6 +40,8 @@ import {
 } from './file-list-keyboard';
 import { setupDialogShell, showShortcutsDialog, type DialogShellHandle } from './dialogs';
 import { host } from '../host';
+import { createDiffSearchController, type DiffSearchController } from './diff-search';
+import { createDiffSymbolControl, type DiffSymbolControlHandle } from './symbol-outline';
 
 /** 大窗口覆盖层 id（单例，重复打开先关闭旧的） */
 const OVERLAY_ID = 'git-file-diff-window';
@@ -104,9 +107,14 @@ export interface FileDiffWindowOptions {
   reloadDiffs?: (ignoreWhitespace: boolean) => Promise<FileDiff[]>;
   /**
    * 可选：按需加载单个文件的完整差异（本地工作区用，初始 diffs 只有元数据）
-   * 提供时切换文件/忽略空白变化会异步拉取，并展示加载中/失败可重试
+   * 提供时切换文件/忽略空白/完整文件变化会异步拉取，并展示加载中/失败可重试
    */
   loadDiff?: (diff: FileDiff) => Promise<FileDiff>;
+  /**
+   * 可选：完整文件模式下懒加载单文件的完整上下文差异（历史/比较窗口用，
+   * 初始 diffs 已含仅差异内容）
+   */
+  loadFullContext?: (diff: FileDiff) => Promise<FileDiff>;
 }
 
 /** 大窗口句柄 */
@@ -154,6 +162,13 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
   let diffError = false;
   let diffErrorDetail = '';
   let diffSeq = 0;
+  /** 完整文件模式懒加载结果（历史/比较窗口用） */
+  let fullDiff: { key: string; diff: FileDiff } | null = null;
+  let fullDiffSeq = 0;
+  let fullDiffPendingKey: string | null = null;
+  /** 差异内查找控制器与符号跳转控件 */
+  let search: DiffSearchController | null = null;
+  let symbolControl: DiffSymbolControlHandle | null = null;
   let query = '';
   /** 工作区侧筛选：all / unstaged / staged / untracked */
   let sideFilter: 'all' | 'unstaged' | 'staged' | 'untracked' = 'all';
@@ -182,8 +197,10 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
     diffs.find(item => diffKeyOf(item) === selectedKey) ?? null
   );
 
-  /** 视图按钮的按下态（与内联预览共享同一全局视图模式） */
-  const pressed = (view: 'tree' | 'flat'): string => (getState().diffViewMode === view ? 'true' : 'false');
+  /** 视图按钮的按下态（与内联预览共享同一全局视图模式，auto 按文件集合推导） */
+  const pressed = (view: 'tree' | 'flat'): string => (
+    effectiveFileListViewMode(getState().diffViewMode, diffs.map(item => item.path)) === view ? 'true' : 'false'
+  );
 
   const overlay = html`
     <div id="${OVERLAY_ID}" class="gm-filediff-overlay" aria-label="${options.title}">
@@ -232,6 +249,8 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
               <span class="gm-file-diff-preview-path" data-role="preview-path"></span>
               <span class="gm-file-diff-preview-stats" data-role="preview-stats"></span>
               <span class="gm-file-diff-preview-actions" data-role="preview-actions">
+                <button type="button" class="gm-file-diff-iconbtn" data-action="search-diff"
+                  title="${t('file.searchInDiff')}" aria-label="${t('file.searchInDiff')}">${getIcon('search')}</button>
                 <button type="button" class="gm-file-diff-iconbtn" data-action="copy-path"
                   title="${t('workspace.copyPath')}" aria-label="${t('workspace.copyPath')}">${getIcon('copy')}</button>
                 <button type="button" class="gm-file-diff-iconbtn" data-action="edit-source"
@@ -242,7 +261,7 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
                   title="${t('file.nextFile')}" aria-label="${t('file.nextFile')}">↓</button>
               </span>
             </div>
-            <div class="gm-file-diff-content gm-filediff-window-content" data-role="content"></div>
+            <div class="gm-file-diff-content gm-filediff-window-content" data-role="content" tabindex="-1"></div>
           </div>
         </div>
       </div>
@@ -301,6 +320,10 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
     unsubscribeState();
     optionsControl?.dispose();
     optionsControl = null;
+    symbolControl?.dispose();
+    symbolControl = null;
+    search?.dispose();
+    search = null;
     resizerHandle?.dispose();
     dialogShell?.dispose();
     dialogShell = null;
@@ -360,7 +383,7 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
 
   /** 当前可见树行（树状模式）或文件行（扁平模式） */
   const buildCurrentRows = (visible: FileDiff[]): FlatFileTreeRow[] => {
-    if (getState().diffViewMode === 'tree') {
+    if (effectiveFileListViewMode(getState().diffViewMode, visible.map(diff => diff.path)) === 'tree') {
       return flattenFileTree(visible, collapsedDirs);
     }
     return visible.map(diff => ({ kind: 'file', node: { kind: 'file', name: diff.path, path: diff.path, diff }, diff, depth: 0 }));
@@ -382,10 +405,29 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
     });
   };
 
-  /** 当前用于渲染差异内容的完整数据（懒加载模式取加载结果，否则直接用列表条目） */
-  const displayDiff = (): FileDiff | null => (
-    options.loadDiff ? loadedDiff : currentDiff()
-  );
+  /** 清除完整文件懒加载缓存并让在途请求失效 */
+  const resetFullDiff = (): void => {
+    fullDiffSeq += 1;
+    fullDiff = null;
+    fullDiffPendingKey = null;
+  };
+
+  /** 当前用于渲染差异内容的完整数据（懒加载模式取加载结果，否则按完整文件缓存回退） */
+  const displayDiff = (): FileDiff | null => {
+    if (options.loadDiff) return loadedDiff;
+    const meta = currentDiff();
+    if (!meta) return null;
+    if (getState().diffFullContext && fullDiff && fullDiff.key === selectedKey) return fullDiff.diff;
+    return meta;
+  };
+
+  /** 差异内查找控制器（在大窗口内按 Ctrl/Cmd+F 打开） */
+  search = createDiffSearchController({
+    getLines: () => displayDiff()?.lines ?? [],
+    getContent: () => contentEl,
+    rerender: () => renderContent(),
+  });
+  contentEl.parentElement?.insertBefore(search.element, contentEl);
 
   /**
    * 重绘差异内容（不触碰标题栏与工具栏）
@@ -467,10 +509,15 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
       contentEl.innerHTML = `<div class="gm-file-diff-empty-inline">${t('file.noDiff')}</div>`;
       return;
     }
-    renderDiffLines(contentEl, diff.lines, { layout: windowLayout });
+    renderDiffLines(contentEl, diff.lines, {
+      layout: windowLayout,
+      collapseContext: !getState().diffFullContext,
+      search: search?.renderOptions() ?? null,
+    });
     contentEl.scrollTop = scrollTop;
     contentEl.scrollLeft = scrollLeft;
     syncSplitScroll(contentEl);
+    if (search?.isOpen()) search.refresh(false);
   };
 
   /** 按需加载当前选中文件的完整差异（仅 loadDiff 模式） */
@@ -501,6 +548,33 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
       loadingDiff = false;
       diffError = true;
       diffErrorDetail = error instanceof Error ? error.message : String(error);
+      renderPreview();
+    }
+  }
+
+  /** 完整文件模式下懒加载当前文件完整上下文差异（历史/比较窗口用） */
+  async function loadFullSelectedDiff(): Promise<void> {
+    const meta = currentDiff();
+    const key = selectedKey;
+    if (closed || !meta || !key || !options.loadFullContext || !getState().diffFullContext) {
+      if (!getState().diffFullContext) resetFullDiff();
+      return;
+    }
+    if (fullDiff?.key === key || fullDiffPendingKey === key) return;
+    const seq = ++fullDiffSeq;
+    fullDiffPendingKey = key;
+    try {
+      const full = await options.loadFullContext(meta);
+      if (closed || seq !== fullDiffSeq || selectedKey !== key) return;
+      fullDiff = { key, diff: { ...meta, ...full } };
+      fullDiffPendingKey = null;
+      renderPreview();
+      search?.refresh(false);
+    } catch (error) {
+      if (closed || seq !== fullDiffSeq) return;
+      fullDiffPendingKey = null;
+      console.error(JSON.stringify({ prefix: '[file-diff-window]', event: 'full_context_error', error: String(error) }));
+      void host.toast({ kind: 'error', message: t('file.fullContextLoadFailed') }).catch(() => {});
       renderPreview();
     }
   }
@@ -606,10 +680,14 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
     selectedKey = key;
     loadedDiff = null;
     diffError = false;
+    resetFullDiff();
     const diff = currentDiff();
     if (diff) {
       renderPreview();
       void loadSelectedDiff();
+      if (!options.loadDiff && options.loadFullContext && getState().diffFullContext) {
+        void loadFullSelectedDiff();
+      }
       options.onShowDiff?.(diff.path, diff);
     } else {
       void loadSelectedDiff();
@@ -681,7 +759,10 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
     virtualRowsHost.innerHTML = '';
     if (virtualTopSpacer) virtualTopSpacer.style.height = `${first * VIRTUAL_ROW_HEIGHT}px`;
     if (virtualBottomSpacer) virtualBottomSpacer.style.height = `${Math.max(0, total - last) * VIRTUAL_ROW_HEIGHT}px`;
-    const treeMode = getState().diffViewMode === 'tree';
+    const treeMode = effectiveFileListViewMode(
+      getState().diffViewMode,
+      currentVisibleDiffs.map(diff => diff.path),
+    ) === 'tree';
     for (let i = first; i < last; i += 1) {
       if (treeMode) {
         const rowData = currentTreeRows[i];
@@ -701,7 +782,10 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
     }
     const visible = visibleDiffs();
     currentVisibleDiffs = visible;
-    const treeMode = getState().diffViewMode === 'tree';
+    const treeMode = effectiveFileListViewMode(
+      getState().diffViewMode,
+      visible.map(diff => diff.path),
+    ) === 'tree';
     currentTreeRows = buildCurrentRows(visible);
     currentItems = treeMode
       ? currentTreeRows.map(itemFromTreeRow)
@@ -762,13 +846,17 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
       for (const diff of visible) listEl.appendChild(createFlatRow(diff));
     }
     updateSelectionClasses();
+    updateViewButtons();
     keyboard?.sync();
     // 初次渲染/过滤后确保当前选中文件在窗口内可见
     scrollActiveIntoView();
   };
 
   const updateViewButtons = (): void => {
-    const viewMode = getState().diffViewMode;
+    const viewMode = effectiveFileListViewMode(
+      getState().diffViewMode,
+      visibleDiffs().map(diff => diff.path),
+    );
     overlay.querySelectorAll<HTMLElement>('[data-view]').forEach((button) => {
       button.setAttribute('aria-pressed', button.getAttribute('data-view') === viewMode ? 'true' : 'false');
     });
@@ -802,6 +890,7 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
 
   overlay.querySelector('[data-action="prev-file"]')?.addEventListener('click', () => navigateFile(-1));
   overlay.querySelector('[data-action="next-file"]')?.addEventListener('click', () => navigateFile(1));
+  overlay.querySelector('[data-action="search-diff"]')?.addEventListener('click', () => search?.open());
   overlay.querySelector('[data-action="copy-path"]')?.addEventListener('click', () => {
     const diff = currentDiff();
     if (diff) void copyDiffPath(diff.path);
@@ -820,6 +909,7 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
       layout: windowLayout,
       wrapLines: getState().diffWrapLines,
       ignoreWhitespace: getState().diffIgnoreWhitespace,
+      fullContext: getState().diffFullContext,
     }),
     onLayoutChange: (next) => {
       windowLayout = next;
@@ -834,9 +924,18 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
     onIgnoreWhitespaceChange: (next) => {
       setState(st => { st.diffIgnoreWhitespace = next; });
     },
+    onFullContextChange: (next) => {
+      setState(st => { st.diffFullContext = next; });
+    },
   });
   optionsControl = viewOptions;
-  overlay.querySelector('[data-role="preview-actions"]')?.appendChild(viewOptions.element);
+  symbolControl = createDiffSymbolControl({
+    getPath: () => currentDiff()?.path ?? null,
+    getLines: () => displayDiff()?.lines ?? [],
+    getContent: () => contentEl,
+  });
+  const actionsHost = overlay.querySelector('[data-role="preview-actions"]');
+  if (actionsHost) actionsHost.append(symbolControl.element, viewOptions.element);
 
   /** 差异列表刷新后同步统计、列表与预览 */
   const applyDiffs = (next: FileDiff[]): void => {
@@ -860,14 +959,21 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
     if (keyChanged) {
       loadedDiff = null;
       diffError = false;
+      resetFullDiff();
       void loadSelectedDiff();
+      if (!options.loadDiff && options.loadFullContext && getState().diffFullContext) {
+        void loadFullSelectedDiff();
+      }
     } else {
       renderPreview();
+      if (!options.loadDiff && options.loadFullContext && getState().diffFullContext && fullDiff?.key !== selectedKey) {
+        void loadFullSelectedDiff();
+      }
     }
   };
 
   // 全局显示状态变化：换行/列表视图/工作区同步，差异列表 / 忽略空白按数据源同步
-  const unsubscribeState = subscribeFields(['diffWrapLines', 'diffs', 'diffIgnoreWhitespace', 'diffViewMode', 'workspace'], (changed) => {
+  const unsubscribeState = subscribeFields(['diffWrapLines', 'diffs', 'diffIgnoreWhitespace', 'diffFullContext', 'diffViewMode', 'workspace'], (changed) => {
     if (closed) return;
     if (changed.includes('diffViewMode')) {
       updateViewButtons();
@@ -885,14 +991,33 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
     if (changed.includes('diffIgnoreWhitespace')) {
       if (options.loadDiff) {
         void loadSelectedDiff();
-      } else if (!options.getDiffs && options.reloadDiffs) {
-        const seq = ++reloadSeq;
-        options.reloadDiffs(getState().diffIgnoreWhitespace).then((next) => {
-          if (closed || seq !== reloadSeq) return;
-          applyDiffs(next);
-        }).catch((error) => {
-          console.error(JSON.stringify({ prefix: '[file-diff-window]', event: 'reload_failed', error: String(error) }));
-        });
+      } else {
+        if (options.loadFullContext) {
+          resetFullDiff();
+          if (getState().diffFullContext) void loadFullSelectedDiff();
+        }
+        if (!options.getDiffs && options.reloadDiffs) {
+          const seq = ++reloadSeq;
+          options.reloadDiffs(getState().diffIgnoreWhitespace).then((next) => {
+            if (closed || seq !== reloadSeq) return;
+            applyDiffs(next);
+          }).catch((error) => {
+            console.error(JSON.stringify({ prefix: '[file-diff-window]', event: 'reload_failed', error: String(error) }));
+          });
+        }
+      }
+    }
+    if (changed.includes('diffFullContext')) {
+      if (options.loadDiff) {
+        void loadSelectedDiff();
+      } else if (options.loadFullContext) {
+        resetFullDiff();
+        if (getState().diffFullContext) {
+          void loadFullSelectedDiff();
+        } else {
+          renderPreview();
+          search?.refresh(false);
+        }
       }
     }
   });
@@ -973,8 +1098,25 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
 
   document.body.appendChild(overlay);
   dialogShell = setupDialogShell(overlay, { onEscape: close });
+  /** 窗口内 Ctrl/Cmd+F 打开差异查找，阻止全局筛选焦点抢占 */
+  overlay.addEventListener('keydown', (event) => {
+    if (closed) return;
+    const mod = event.ctrlKey || event.metaKey;
+    if (!mod || event.key.toLowerCase() !== 'f') return;
+    event.preventDefault();
+    event.stopPropagation();
+    search?.open();
+  });
+  contentEl.addEventListener('pointerdown', (event) => {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('button, input, select, textarea, a')) return;
+    contentEl.focus({ preventScroll: true });
+  });
   renderList();
   void loadSelectedDiff();
+  if (!options.loadDiff && options.loadFullContext && getState().diffFullContext) {
+    void loadFullSelectedDiff();
+  }
   updateViewButtons();
   listEl.focus({ preventScroll: true });
 

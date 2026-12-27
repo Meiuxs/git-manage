@@ -7,7 +7,7 @@
  */
 
 import type { HostClient, JsonValue } from '@openchamber/sdk';
-import type { PanelState } from './state';
+import type { DiffViewMode, PanelState } from './state';
 
 /** 扩展存储键（全局，不按仓库区分） */
 export const PANEL_PREFERENCES_KEY = 'preferences:panel:v1';
@@ -26,7 +26,8 @@ export interface PanelPreferences {
   activeDetailTab: 'changes' | 'details';
   diffWrapLines: boolean;
   diffIgnoreWhitespace: boolean;
-  diffViewMode: 'tree' | 'flat';
+  diffFullContext: boolean;
+  diffViewMode: DiffViewMode;
   sortMode: PanelState['sortMode'];
   displaySettings: PanelState['displaySettings'];
 }
@@ -42,7 +43,8 @@ export function defaultPanelPreferences(): PanelPreferences {
     activeDetailTab: 'changes',
     diffWrapLines: true,
     diffIgnoreWhitespace: false,
-    diffViewMode: 'tree',
+    diffFullContext: false,
+    diffViewMode: 'auto',
     sortMode: 'default',
     displaySettings: {
       showAuthor: true,
@@ -97,7 +99,8 @@ export function normalizePanelPreferences(raw: unknown): PanelPreferences {
       : defaults.activeDetailTab,
     diffWrapLines: booleanOr(data.diffWrapLines, defaults.diffWrapLines),
     diffIgnoreWhitespace: booleanOr(data.diffIgnoreWhitespace, defaults.diffIgnoreWhitespace),
-    diffViewMode: data.diffViewMode === 'flat' || data.diffViewMode === 'tree'
+    diffFullContext: booleanOr(data.diffFullContext, defaults.diffFullContext),
+    diffViewMode: data.diffViewMode === 'flat' || data.diffViewMode === 'tree' || data.diffViewMode === 'auto'
       ? data.diffViewMode
       : defaults.diffViewMode,
     sortMode: data.sortMode === 'date-asc'

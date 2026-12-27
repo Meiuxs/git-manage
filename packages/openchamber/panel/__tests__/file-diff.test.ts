@@ -2,11 +2,12 @@
  * file-diff 组件单元测试
  * 覆盖：空态、setState 触发 diffs 变化后的文件列表渲染、点击文件后的差异行渲染、dispose 行为
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createFileDiffPanel } from '../components/file-diff';
 import { setState, getState, createInitialState, stateManager } from '../state';
 import type { FileDiff, DiffLine } from '../state';
 import type { ServiceClient } from '../service';
+import { host } from '../host';
 import {
   expectThemedClass,
 } from './theme-helpers';
@@ -520,6 +521,8 @@ describe('file-diff', () => {
       setState(s => {
         s.diffs = sampleDiffs;
       });
+      // 显式切到树状（目录行在首项），覆盖键盘在树中的上下移动
+      (getTitle(container).querySelector('[data-view="tree"]') as HTMLElement).click();
       const list = getListContainer(container);
       const preview = () => getPreviewContainer(container).textContent ?? '';
       const selected = (path: string) =>
@@ -946,5 +949,224 @@ describe('file-diff', () => {
       (overlay!.querySelector('[data-action="close"]') as HTMLElement).click();
       expect(document.getElementById('git-file-diff-window')).toBeNull();
     });
+  });
+});
+
+
+describe('file-diff 自动扁平、完整上下文与查找/符号', () => {
+  beforeEach(() => {
+    setState(s => Object.assign(s, createInitialState()));
+  });
+
+  afterEach(() => {
+    for (const dispose of disposers) dispose();
+    disposers = [];
+    document.body.innerHTML = '';
+    vi.restoreAllMocks();
+  });
+
+  function mountWith(service: ServiceClient) {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const panel = createFileDiffPanel(container, service, '/repo');
+    disposers.push(panel.dispose);
+    return container;
+  }
+
+  const commit = {
+    hash: 'abc1234567890',
+    shortHash: 'abc1234',
+    parents: ['parent111'],
+    message: 'change',
+    authorName: 'Dev',
+    authorEmail: 'dev@example.com',
+    date: '2026-01-01',
+  };
+
+  it('少量文件默认自动扁平展示，不渲染目录行', () => {
+    const container = mountWith(createServiceMock());
+    setState(s => {
+      s.diffs = sampleDiffs;
+    });
+    expect(getListContainer(container).querySelector('.gm-file-tree')).toBeNull();
+    expect(getListContainer(container).querySelectorAll('[data-path]')).toHaveLength(2);
+    expect(
+      getTitle(container).querySelector('[data-view="flat"]')?.getAttribute('aria-pressed'),
+    ).toBe('true');
+    expect(getListContainer(container).querySelector('[data-path="src/app.ts"]')?.textContent)
+      .toContain('src/app.ts');
+  });
+
+  it('开启完整文件后懒加载完整上下文差异并按完整行重绘，关闭后清理缓存', async () => {
+    const fullLines: DiffLine[] = [{ type: 'add', content: 'full-start', newLine: 1 }];
+    for (let i = 0; i < 20; i += 1) {
+      fullLines.push({ type: 'context', content: `full-context-${i}`, oldLine: i + 1, newLine: i + 2 });
+    }
+    fullLines.push({ type: 'add', content: 'full-end', newLine: 22 });
+    const getFileDiff = vi.fn().mockResolvedValue({
+      path: 'src/app.ts',
+      additions: 2,
+      deletions: 0,
+      lines: fullLines,
+    });
+    const service = { getFileDiff } as unknown as ServiceClient;
+    const container = mountWith(service);
+    const shortDiffs: FileDiff[] = [{
+      path: 'src/app.ts',
+      additions: 2,
+      deletions: 0,
+      lines: [
+        { type: 'add', content: 'changed-top', newLine: 1 },
+        ...Array.from({ length: 20 }, (_, index) => ({
+          type: 'context' as const,
+          content: `short-context-${index}`,
+          oldLine: index + 1,
+          newLine: index + 2,
+        })),
+        { type: 'add', content: 'changed-bottom', newLine: 22 },
+      ],
+    }];
+    setState(s => {
+      s.selectedCommit = commit;
+      s.diffs = shortDiffs;
+    });
+    (getListContainer(container).querySelector('[data-path="src/app.ts"]') as HTMLElement).click();
+    const preview = getPreviewContainer(container);
+    expect(preview.querySelector('.gm-diff-gap')).not.toBeNull();
+
+    selectDiffOption(preview, 'full-context');
+    await vi.waitFor(() => {
+      expect(getFileDiff).toHaveBeenCalledWith(
+        '/repo', 'src/app.ts', 'parent111', 'abc1234567890', undefined, false, true,
+      );
+    });
+    await vi.waitFor(() => {
+      expect(preview.textContent).toContain('full-context-19');
+      expect(preview.querySelector('.gm-diff-gap')).toBeNull();
+      expect(preview.querySelectorAll('.gm-split-row')).toHaveLength(22);
+    });
+    expect(diffOptionChecked(preview, 'full-context')).toBe(true);
+
+    getFileDiff.mockClear();
+    selectDiffOption(preview, 'full-context');
+    await vi.waitFor(() => {
+      expect(preview.querySelector('.gm-diff-gap')).not.toBeNull();
+    });
+    // 关闭后不再请求完整文件
+    expect(getFileDiff).not.toHaveBeenCalled();
+  });
+
+  it('完整文件加载失败时保留原差异并提示错误', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const toastSpy = vi.spyOn(host, 'toast').mockResolvedValue(undefined as never);
+    const service = {
+      getFileDiff: vi.fn().mockRejectedValue(new Error('boom')),
+    } as unknown as ServiceClient;
+    const container = mountWith(service);
+    setState(s => {
+      s.selectedCommit = commit;
+      s.diffs = sampleDiffs;
+    });
+    (getListContainer(container).querySelector('[data-path="src/app.ts"]') as HTMLElement).click();
+    const preview = getPreviewContainer(container);
+    selectDiffOption(preview, 'full-context');
+
+    await vi.waitFor(() => {
+      expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ kind: 'error' }));
+    });
+    // 回退展示原始差异内容
+    expect(preview.textContent).toContain('const b = 2;');
+    expect(errorSpy).toHaveBeenCalled();
+  });
+
+  it('内联预览工具栏提供查找与符号按钮，Ctrl/Cmd+F 打开查找条且 Esc 关闭恢复节点', () => {
+    const container = mountWith(createServiceMock());
+    setState(s => {
+      s.diffs = [
+        {
+          path: 'src/main.ts',
+          additions: 2,
+          deletions: 0,
+          lines: [
+            { type: 'add', content: 'export function main() {', newLine: 1 },
+            { type: 'add', content: 'export function helper() {', newLine: 2 },
+          ],
+        },
+      ];
+    });
+    (getListContainer(container).querySelector('[data-path="src/main.ts"]') as HTMLElement).click();
+    const preview = getPreviewContainer(container);
+    const searchButton = preview.querySelector('[data-action="search-diff"]') as HTMLButtonElement;
+    const symbolButton = preview.querySelector('[data-action="symbol-jump"]') as HTMLButtonElement;
+    expect(searchButton).not.toBeNull();
+    expect(symbolButton).not.toBeNull();
+    // 默认未打开查找时预览区仍只有标题与内容两个节点
+    expect(preview.children).toHaveLength(2);
+
+    const content = preview.querySelector('.gm-file-diff-content') as HTMLElement;
+    const outer = vi.fn();
+    document.addEventListener('keydown', outer);
+    const ctrlF = new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true });
+    content.dispatchEvent(ctrlF);
+    document.removeEventListener('keydown', outer);
+    expect(ctrlF.defaultPrevented).toBe(true);
+    expect(outer).not.toHaveBeenCalled();
+    const bar = preview.querySelector('.gm-diff-search-bar') as HTMLElement;
+    expect(bar.hidden).toBe(false);
+    expect(preview.children).toHaveLength(3);
+
+    const input = bar.querySelector('[data-role="search-input"]') as HTMLInputElement;
+    input.value = 'function';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(bar.querySelector('[data-role="search-count"]')?.textContent).toBe('1/2');
+    expect(preview.querySelectorAll('mark.gm-diff-search-hit').length).toBeGreaterThan(0);
+
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(bar.hidden).toBe(true);
+    expect(preview.children).toHaveLength(2);
+    expect(preview.querySelectorAll('mark.gm-diff-search-hit')).toHaveLength(0);
+
+    symbolButton.click();
+    const menu = document.getElementById('git-dropdown-menu')!;
+    const items = Array.from(menu.querySelectorAll<HTMLElement>('.gm-dropdown-item'));
+    expect(items.map(item => item.textContent)).toEqual([
+      expect.stringContaining('main'),
+      expect.stringContaining('helper'),
+    ]);
+    items[1]!.click();
+    expect(preview.querySelector('[data-new-line="2"]')?.classList.contains('gm-diff-symbol-target')).toBe(true);
+  });
+
+  it('放大窗口接收 loadFullContext 并在完整文件开启时懒加载当前提交文件', async () => {
+    const fullLines: DiffLine[] = Array.from({ length: 15 }, (_, index) => ({
+      type: 'context' as const,
+      content: `window-line-${index}`,
+      oldLine: index + 1,
+      newLine: index + 1,
+    }));
+    const getFileDiff = vi.fn().mockResolvedValue({
+      path: 'src/app.ts',
+      additions: 1,
+      deletions: 1,
+      lines: fullLines,
+    });
+    const service = { getFileDiff } as unknown as ServiceClient;
+    const container = mountWith(service);
+    setState(s => {
+      s.selectedCommit = commit;
+      s.diffFullContext = true;
+      s.diffs = sampleDiffs;
+    });
+    (getTitle(container).querySelector('[data-action="expand-window"]') as HTMLElement).click();
+    await vi.waitFor(() => {
+      expect(getFileDiff).toHaveBeenCalledWith(
+        '/repo', 'src/app.ts', 'parent111', 'abc1234567890', undefined, false, true,
+      );
+    });
+    const overlay = document.getElementById('git-file-diff-window')!;
+    await vi.waitFor(() => {
+      expect(overlay.querySelector('[data-role="content"]')?.textContent).toContain('window-line-14');
+    });
+    (overlay.querySelector('[data-action="close"]') as HTMLElement).click();
   });
 });

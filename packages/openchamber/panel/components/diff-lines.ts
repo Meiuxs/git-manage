@@ -11,6 +11,12 @@ import { html } from '../html';
 import type { DiffLine } from '../state';
 import { tokenize } from '../syntax';
 import { t } from '../i18n';
+import {
+  computeDiffMatches,
+  indexMatchesByLine,
+  type DiffSearchLineMatch,
+  type DiffSearchRenderOptions,
+} from './diff-search';
 
 /** 折叠未变更区块时，变更点前后保留的上下文行数 */
 const CONTEXT_LINES = 3;
@@ -41,29 +47,123 @@ export interface SplitDiffRow {
 export interface RenderDiffOptions {
   /** 渲染布局，默认统一视图 */
   layout?: DiffLayout;
+  /** 是否把长段未变更上下文折叠成「展开 N 行」（完整文件模式传 false 直接展开） */
+  collapseContext?: boolean;
+  /** 差异内查找高亮 */
+  search?: DiffSearchRenderOptions | null;
+}
+
+/** 每行命中区间映射（按 DiffLine 对象归并，并排两栏共用） */
+type LineMatchMap = Map<DiffLine, DiffSearchLineMatch[]> | null;
+
+/** 行内强调区间（并排行内差异） */
+interface EmphasisRange {
+  start: number;
+  end: number;
+  className: string;
+}
+
+/** 渲染时使用的语法 token（超长行退化为普通文本） */
+function tokensForRender(content: string): Array<{ text: string; kind: string }> {
+  if (content.length > MAX_HIGHLIGHT_LINE_LENGTH) return [{ text: content, kind: 'plain' }];
+  return tokenize(content).map(token => ({ text: token.text, kind: token.kind }));
 }
 
 /**
- * 把一行 diff 文本按语法高亮切成带 gm-syntax-* class 的 span 序列
- * @param content 行文本
- * @returns DocumentFragment，含多个 <span class="gm-syntax-xxx">
+ * 创建语法 token span
+ * @param text token 文本
+ * @param kind 语法类别
+ * @returns span 元素
  */
-function highlightContent(content: string): DocumentFragment {
-  const frag = document.createDocumentFragment();
-  if (content.length > MAX_HIGHLIGHT_LINE_LENGTH) {
-    const span = document.createElement('span');
-    span.className = 'gm-syntax-plain';
-    span.textContent = content;
-    frag.appendChild(span);
-    return frag;
+function createSyntaxSpan(text: string, kind: string): HTMLSpanElement {
+  const span = document.createElement('span');
+  span.className = kind === 'plain' ? 'gm-syntax-plain' : `gm-syntax-${kind}`;
+  span.textContent = text;
+  return span;
+}
+
+/**
+ * 渲染行内容：语法高亮 + 可选的并排行内强调 + 差异内查找高亮
+ *
+ * 按 token 边界、强调区间与命中区间切分文本，每个片段内部语法类别/强调/命中状态一致，
+ * 避免破坏已有高亮结构或丢失字符。
+ * @param target 目标节点
+ * @param content 行文本
+ * @param emphasis 行内差异强调区间（无则 null）
+ * @param matches 该行的查找命中区间
+ * @param activeIndex 当前激活命中下标
+ */
+function renderDecoratedContent(
+  target: HTMLElement,
+  content: string,
+  emphasis: EmphasisRange | null,
+  matches: DiffSearchLineMatch[] | undefined,
+  activeIndex: number | undefined,
+): void {
+  const tokens = tokensForRender(content);
+  const lineMatches = matches ?? [];
+  const hasEmphasis = Boolean(emphasis && emphasis.end > emphasis.start);
+  if (!hasEmphasis && lineMatches.length === 0) {
+    for (const token of tokens) target.appendChild(createSyntaxSpan(token.text, token.kind));
+    return;
   }
-  for (const token of tokenize(content)) {
-    const span = document.createElement('span');
-    span.className = token.kind === 'plain' ? 'gm-syntax-plain' : `gm-syntax-${token.kind}`;
-    span.textContent = token.text;
-    frag.appendChild(span);
+
+  const cuts = new Set<number>([0, content.length]);
+  let offset = 0;
+  for (const token of tokens) {
+    cuts.add(offset);
+    offset += token.text.length;
+    cuts.add(offset);
   }
-  return frag;
+  if (hasEmphasis && emphasis) {
+    cuts.add(Math.max(0, Math.min(content.length, emphasis.start)));
+    cuts.add(Math.max(0, Math.min(content.length, emphasis.end)));
+  }
+  for (const match of lineMatches) {
+    cuts.add(Math.max(0, Math.min(content.length, match.start)));
+    cuts.add(Math.max(0, Math.min(content.length, match.end)));
+  }
+  // 不在 UTF-16 代理对中间切分，避免把 emoji 等字符拆成两个非法码元
+  const splitsSurrogatePair = (index: number): boolean => {
+    if (index <= 0 || index >= content.length) return false;
+    const previous = content.charCodeAt(index - 1);
+    const next = content.charCodeAt(index);
+    return previous >= 0xD800 && previous <= 0xDBFF
+      && next >= 0xDC00 && next <= 0xDFFF;
+  };
+  const points = Array.from(cuts)
+    .sort((a, b) => a - b)
+    .filter(point => !splitsSurrogatePair(point));
+
+  let tokenIndex = 0;
+  let tokenStart = 0;
+  for (let i = 0; i < points.length - 1; i += 1) {
+    const start = points[i]!;
+    const end = points[i + 1]!;
+    if (end <= start) continue;
+    while (tokenIndex < tokens.length - 1 && start >= tokenStart + tokens[tokenIndex]!.text.length) {
+      tokenStart += tokens[tokenIndex]!.text.length;
+      tokenIndex += 1;
+    }
+    const token = tokens[tokenIndex]!;
+    const text = content.slice(start, end);
+    let node: HTMLElement = createSyntaxSpan(text, token.kind);
+    if (hasEmphasis && emphasis && start >= emphasis.start && end <= emphasis.end) {
+      const wrap = document.createElement('span');
+      wrap.className = `gm-split-word ${emphasis.className}`;
+      wrap.appendChild(node);
+      node = wrap;
+    }
+    const match = lineMatches.find(entry => start >= entry.start && end <= entry.end);
+    if (match) {
+      const mark = document.createElement('mark');
+      mark.className = `gm-diff-search-hit${activeIndex !== undefined && match.index === activeIndex ? ' gm-diff-search-hit-active' : ''}`;
+      mark.setAttribute('data-diff-match-index', String(match.index));
+      mark.appendChild(node);
+      node = mark;
+    }
+    target.appendChild(node);
+  }
 }
 
 /**
@@ -100,42 +200,17 @@ function commonEdges(left: string, right: string): { prefix: number; suffix: num
 }
 
 /**
- * 把行内容追加到目标节点；有可配对的另一侧时只给差异片段加行内高亮
- * @param target 目标节点
- * @param content 当前行内容
- * @param counterpart 另一侧配对行的内容（没有配对时为空）
- * @param emphasisClass 差异片段的高亮 class
- */
-function appendHighlighted(
-  target: HTMLElement,
-  content: string,
-  counterpart: string | undefined,
-  emphasisClass: string,
-): void {
-  if (counterpart === undefined || counterpart === content) {
-    target.appendChild(highlightContent(content));
-    return;
-  }
-
-  const { prefix, suffix } = commonEdges(content, counterpart);
-  const middleEnd = content.length - suffix;
-
-  target.appendChild(highlightContent(content.slice(0, prefix)));
-  if (middleEnd > prefix) {
-    const mark = document.createElement('span');
-    mark.className = `gm-split-word ${emphasisClass}`;
-    mark.appendChild(highlightContent(content.slice(prefix, middleEnd)));
-    target.appendChild(mark);
-  }
-  target.appendChild(highlightContent(content.slice(middleEnd)));
-}
-
-/**
  * 渲染单行差异（统一视图）
  * @param line 差异行
+ * @param matches 该行的查找命中
+ * @param activeIndex 当前激活命中下标
  * @returns 差异行元素
  */
-function createDiffLine(line: DiffLine): HTMLElement {
+function createDiffLine(
+  line: DiffLine,
+  matches?: DiffSearchLineMatch[],
+  activeIndex?: number,
+): HTMLElement {
   let lineClass = 'gm-diff-line gm-diff-line-context';
   let prefix = ' ';
 
@@ -158,8 +233,15 @@ function createDiffLine(line: DiffLine): HTMLElement {
       <span class="gm-diff-line-content"></span>
     </div>
   `;
-  // 语法高亮：content 按 token 拆成 span 序列，颜色走 --gm-syntax-* 变量
-  el.querySelector('.gm-diff-line-content')!.appendChild(highlightContent(line.content));
+  if (line.newLine !== undefined) el.setAttribute('data-new-line', String(line.newLine));
+  if (line.oldLine !== undefined) el.setAttribute('data-old-line', String(line.oldLine));
+  renderDecoratedContent(
+    el.querySelector('.gm-diff-line-content')!,
+    line.content,
+    null,
+    matches,
+    activeIndex,
+  );
   return el;
 }
 
@@ -229,12 +311,16 @@ function createSplitNumber(line: DiffLine | undefined, side: 'left' | 'right'): 
  * @param line 该侧的行（缺失时渲染空占位）
  * @param side 左/右
  * @param counterpart 另一侧配对行（用于行内差异高亮）
+ * @param matches 该行的查找命中
+ * @param activeIndex 当前激活命中下标
  * @returns 内容元素
  */
 function createSplitContent(
   line: DiffLine | undefined,
   side: 'left' | 'right',
   counterpart?: DiffLine,
+  matches?: DiffSearchLineMatch[],
+  activeIndex?: number,
 ): HTMLElement {
   const el = document.createElement('span');
   el.className = `gm-split-content gm-split-content-${side} ${cellClass(line)}`;
@@ -250,12 +336,19 @@ function createSplitContent(
   // 内层负责横向平移；外层固定宽度并裁切，避免长行滑动时盖住行前缀
   const codeInner = document.createElement('span');
   codeInner.className = 'gm-split-code-inner';
-  appendHighlighted(
-    codeInner,
-    line.content,
-    counterpart?.content,
-    line.type === 'add' ? 'gm-split-word-add' : 'gm-split-word-delete',
-  );
+  let emphasis: EmphasisRange | null = null;
+  if (counterpart !== undefined && counterpart.content !== line.content) {
+    const { prefix: commonPrefix, suffix } = commonEdges(line.content, counterpart.content);
+    const middleEnd = line.content.length - suffix;
+    if (middleEnd > commonPrefix) {
+      emphasis = {
+        start: commonPrefix,
+        end: middleEnd,
+        className: line.type === 'add' ? 'gm-split-word-add' : 'gm-split-word-delete',
+      };
+    }
+  }
+  renderDecoratedContent(codeInner, line.content, emphasis, matches, activeIndex);
   code.appendChild(codeInner);
   el.appendChild(code);
   return el;
@@ -266,9 +359,17 @@ function createSplitContent(
  * @param row 并排差异行
  * @returns 行元素（CSS 使用 display: contents 参与网格布局）
  */
-function createSplitRow(row: SplitDiffRow): HTMLElement {
+function createSplitRow(
+  row: SplitDiffRow,
+  lineMatches: LineMatchMap = null,
+  activeIndex?: number,
+): HTMLElement {
   const el = document.createElement('div');
   el.className = `gm-split-row gm-split-row-${row.kind}`;
+  const newLine = row.right?.newLine ?? row.left?.newLine;
+  const oldLine = row.left?.oldLine ?? row.right?.oldLine;
+  if (newLine !== undefined) el.setAttribute('data-new-line', String(newLine));
+  if (oldLine !== undefined) el.setAttribute('data-old-line', String(oldLine));
 
   const leftCounterpart = row.left?.type === 'delete' && row.right?.type === 'add'
     ? row.right
@@ -279,9 +380,21 @@ function createSplitRow(row: SplitDiffRow): HTMLElement {
 
   el.append(
     createSplitNumber(row.left, 'left'),
-    createSplitContent(row.left, 'left', leftCounterpart),
+    createSplitContent(
+      row.left,
+      'left',
+      leftCounterpart,
+      row.left && lineMatches ? lineMatches.get(row.left) : undefined,
+      activeIndex,
+    ),
     createSplitNumber(row.right, 'right'),
-    createSplitContent(row.right, 'right', rightCounterpart),
+    createSplitContent(
+      row.right,
+      'right',
+      rightCounterpart,
+      row.right && lineMatches ? lineMatches.get(row.right) : undefined,
+      activeIndex,
+    ),
   );
   return el;
 }
@@ -326,6 +439,7 @@ function renderCollapsed<T>(
   renderItem: (item: T) => HTMLElement,
   createGap: (hidden: number) => CollapsedGap,
   createNotice: () => HTMLElement,
+  collapseContext: boolean,
 ): void {
   let remaining = MAX_RENDERED_DIFF_LINES;
   let truncated = false;
@@ -338,6 +452,14 @@ function renderCollapsed<T>(
     remaining -= 1;
     return true;
   };
+
+  if (!collapseContext) {
+    for (const item of items) {
+      if (!emit(item)) break;
+    }
+    if (truncated) target.appendChild(createNotice());
+    return;
+  }
 
   let index = 0;
   while (index < items.length) {
@@ -403,12 +525,18 @@ function renderCollapsed<T>(
  * @param target 目标容器
  * @param lines 差异行
  */
-function renderUnifiedLines(target: HTMLElement, lines: DiffLine[]): void {
+function renderUnifiedLines(
+  target: HTMLElement,
+  lines: DiffLine[],
+  lineMatches: LineMatchMap,
+  activeIndex: number | undefined,
+  collapseContext: boolean,
+): void {
   renderCollapsed(
     target,
     lines,
     line => line.type === 'context',
-    line => createDiffLine(line),
+    line => createDiffLine(line, lineMatches?.get(line), activeIndex),
     (hidden) => {
       const button = html`
         <button type="button" class="gm-diff-gap">${t('file.expandLines', { n: hidden })}</button>
@@ -416,6 +544,7 @@ function renderUnifiedLines(target: HTMLElement, lines: DiffLine[]): void {
       return { element: button, button };
     },
     () => html`<div class="gm-diff-gap">${t('file.contentTruncated')}</div>`,
+    collapseContext,
   );
 }
 
@@ -429,7 +558,14 @@ function renderUnifiedLines(target: HTMLElement, lines: DiffLine[]): void {
  * @param lines 差异行
  * @param side 保留的一侧
  */
-function renderSingleSideSplit(stage: HTMLElement, lines: DiffLine[], side: 'left' | 'right'): void {
+function renderSingleSideSplit(
+  stage: HTMLElement,
+  lines: DiffLine[],
+  side: 'left' | 'right',
+  lineMatches: LineMatchMap,
+  activeIndex: number | undefined,
+  collapseContext: boolean,
+): void {
   const head = document.createElement('div');
   head.className = 'gm-split-head';
   const label = document.createElement('span');
@@ -445,7 +581,14 @@ function renderSingleSideSplit(stage: HTMLElement, lines: DiffLine[], side: 'lef
     (line) => {
       const row = document.createElement('div');
       row.className = `gm-split-row gm-split-row-${line.type === 'context' ? 'context' : 'change'}`;
-      row.append(createSplitNumber(line, side), createSplitContent(line, side));
+      const newLine = side === 'right' ? line.newLine : line.oldLine;
+      if (newLine !== undefined) {
+        row.setAttribute(side === 'right' ? 'data-new-line' : 'data-old-line', String(newLine));
+      }
+      row.append(
+        createSplitNumber(line, side),
+        createSplitContent(line, side, undefined, lineMatches?.get(line), activeIndex),
+      );
       return row;
     },
     (hidden) => {
@@ -461,6 +604,7 @@ function renderSingleSideSplit(stage: HTMLElement, lines: DiffLine[], side: 'lef
         <div class="gm-diff-gap">${t('file.contentTruncated')}</div>
       </div>
     `,
+    collapseContext,
   );
 }
 
@@ -548,7 +692,13 @@ function ensureSplitScrollSync(target: HTMLElement): void {
  * @param target 目标容器
  * @param lines 差异行
  */
-function renderSplitLines(target: HTMLElement, lines: DiffLine[]): void {
+function renderSplitLines(
+  target: HTMLElement,
+  lines: DiffLine[],
+  lineMatches: LineMatchMap,
+  activeIndex: number | undefined,
+  collapseContext: boolean,
+): void {
   target.classList.add('gm-split-diff');
   applySplitLongestLine(target, lines);
 
@@ -561,12 +711,12 @@ function renderSplitLines(target: HTMLElement, lines: DiffLine[]): void {
   const hasAdditions = lines.some(line => line.type === 'add');
   if (!hasDeletions && hasAdditions) {
     target.classList.add('gm-split-diff-single');
-    renderSingleSideSplit(stage, lines, 'right');
+    renderSingleSideSplit(stage, lines, 'right', lineMatches, activeIndex, collapseContext);
     return;
   }
   if (!hasAdditions && hasDeletions) {
     target.classList.add('gm-split-diff-single');
-    renderSingleSideSplit(stage, lines, 'left');
+    renderSingleSideSplit(stage, lines, 'left', lineMatches, activeIndex, collapseContext);
     return;
   }
 
@@ -575,7 +725,7 @@ function renderSplitLines(target: HTMLElement, lines: DiffLine[]): void {
     stage,
     buildSplitRows(lines),
     row => row.kind === 'context',
-    row => createSplitRow(row),
+    row => createSplitRow(row, lineMatches, activeIndex),
     (hidden) => {
       const element = html`
         <div class="gm-split-gap-row">
@@ -589,6 +739,7 @@ function renderSplitLines(target: HTMLElement, lines: DiffLine[]): void {
         <div class="gm-diff-gap">${t('file.contentTruncated')}</div>
       </div>
     `,
+    collapseContext,
   );
 }
 
@@ -614,9 +765,18 @@ export function renderDiffLines(
   ensureSplitScrollSync(target);
   if (lines.length === 0) return;
 
+  const search = options.search ?? null;
+  let lineMatches: LineMatchMap = null;
+  let activeIndex: number | undefined;
+  if (search && search.query.length > 0) {
+    const result = computeDiffMatches(lines, search);
+    lineMatches = indexMatchesByLine(lines, result.matches);
+    activeIndex = search.activeIndex;
+  }
+  const collapseContext = options.collapseContext !== false;
   if (options.layout === 'split') {
-    renderSplitLines(target, lines);
+    renderSplitLines(target, lines, lineMatches, activeIndex, collapseContext);
     return;
   }
-  renderUnifiedLines(target, lines);
+  renderUnifiedLines(target, lines, lineMatches, activeIndex, collapseContext);
 }

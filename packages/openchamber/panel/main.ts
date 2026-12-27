@@ -139,6 +139,7 @@ function persistableStateSignature(): string {
   return JSON.stringify([
     state.diffWrapLines,
     state.diffIgnoreWhitespace,
+    state.diffFullContext,
     state.diffViewMode,
     state.sortMode,
     state.displaySettings,
@@ -157,6 +158,7 @@ function collectPanelPreferences(): PanelPreferences {
     activeDetailTab,
     diffWrapLines: state.diffWrapLines,
     diffIgnoreWhitespace: state.diffIgnoreWhitespace,
+    diffFullContext: state.diffFullContext,
     diffViewMode: state.diffViewMode,
     sortMode: state.sortMode,
     displaySettings: { ...state.displaySettings },
@@ -211,6 +213,7 @@ async function hydratePreferences(): Promise<void> {
   setState(s => {
     s.diffWrapLines = prefs.diffWrapLines;
     s.diffIgnoreWhitespace = prefs.diffIgnoreWhitespace;
+    s.diffFullContext = prefs.diffFullContext;
     s.diffViewMode = prefs.diffViewMode;
     s.sortMode = prefs.sortMode;
     s.displaySettings = { ...prefs.displaySettings };

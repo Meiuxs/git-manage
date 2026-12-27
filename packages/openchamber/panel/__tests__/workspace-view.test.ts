@@ -202,7 +202,17 @@ describe('createWorkspaceView', () => {
     });
     const { view } = setup(service);
     await view.refreshNow();
+    // 文件数 ≤ 8 时默认自动扁平，不渲染目录行
+    expect(document.querySelectorAll('.gm-workspace-dir').length).toBe(0);
+    expect(
+      document.querySelector('.gm-workspace-section--unstaged [data-view="flat"]')?.getAttribute('aria-pressed'),
+    ).toBe('true');
+
+    (document.querySelector('.gm-workspace-section--unstaged [data-view="tree"]') as HTMLButtonElement).click();
     expect(document.querySelectorAll('.gm-workspace-dir').length).toBeGreaterThan(0);
+    expect(
+      document.querySelector('.gm-workspace-section--staged [data-view="tree"]')?.getAttribute('aria-pressed'),
+    ).toBe('true');
 
     (document.querySelector('.gm-workspace-section--unstaged [data-view="flat"]') as HTMLButtonElement).click();
     expect(document.querySelectorAll('.gm-workspace-dir').length).toBe(0);
@@ -1357,4 +1367,94 @@ describe('createWorkspaceView', () => {
     view.setActive(false);
   });
 
+
+  it('超过阈值且跨目录的变更默认按树状展示，手动选择扁平后保持', async () => {
+    const service = createService();
+    const unstaged = Array.from({ length: 10 }, (_, index) => ({
+      path: `dir${index % 3}/file-${index}.ts`,
+      status: 'modified' as const,
+      additions: 1,
+      deletions: 0,
+    }));
+    service.getWorkspaceStatus.mockResolvedValue({ ...baseStatus, staged: [], unstaged });
+    const { view } = setup(service);
+    await view.refreshNow();
+    expect(document.querySelectorAll('.gm-workspace-dir').length).toBeGreaterThan(0);
+    expect(
+      document.querySelector('.gm-workspace-section--unstaged [data-view="tree"]')?.getAttribute('aria-pressed'),
+    ).toBe('true');
+
+    (document.querySelector('.gm-workspace-section--unstaged [data-view="flat"]') as HTMLButtonElement).click();
+    expect(document.querySelectorAll('.gm-workspace-dir').length).toBe(0);
+    expect(document.querySelectorAll('.gm-workspace-section--unstaged [data-path]').length).toBe(10);
+    expect(
+      document.querySelector('.gm-workspace-section--unstaged [data-view="flat"]')?.getAttribute('aria-pressed'),
+    ).toBe('true');
+
+    // 手动选择后即使再次刷新也保持扁平，不再退回自动树状
+    await view.refreshNow();
+    expect(document.querySelectorAll('.gm-workspace-dir').length).toBe(0);
+    expect(
+      document.querySelector('.gm-workspace-section--unstaged [data-view="flat"]')?.getAttribute('aria-pressed'),
+    ).toBe('true');
+  });
+
+  it('切换完整文件选项时以 fullContext 重新获取当前工作区差异', async () => {
+    const service = createService();
+    service.getWorkspaceDiff.mockResolvedValue({
+      path: 'u1.ts',
+      additions: 1,
+      deletions: 0,
+      lines: [{ type: 'add', content: 'line', newLine: 1 }],
+    });
+    const { view } = setup(service);
+    await view.refreshNow();
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-action="diff-options"]')).toBeTruthy();
+    });
+
+    selectDiffOption(document, 'full-context');
+    await vi.waitFor(() => {
+      expect(getState().diffFullContext).toBe(true);
+      expect(service.getWorkspaceDiff).toHaveBeenLastCalledWith(
+        '/repo', 'u1.ts', 'unstaged', undefined, false, true,
+      );
+    });
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-action="diff-options"]')).toBeTruthy();
+    });
+    selectDiffOption(document, 'ignore');
+    await vi.waitFor(() => {
+      expect(service.getWorkspaceDiff).toHaveBeenLastCalledWith(
+        '/repo', 'u1.ts', 'unstaged', undefined, true, true,
+      );
+    });
+  });
+
+  it('预览区的 Ctrl/Cmd+F 用于差异内查找，不触发全局筛选焦点', async () => {
+    const service = createService();
+    service.getWorkspaceDiff.mockResolvedValue({
+      path: 'u1.ts',
+      additions: 1,
+      deletions: 0,
+      lines: [{ type: 'add', content: 'const value = 1;', newLine: 1 }],
+    });
+    const { view } = setup(service);
+    await view.refreshNow();
+    const content = document.querySelector('[data-role="diff-content"]') as HTMLElement;
+    expect(content).not.toBeNull();
+
+    const outer = vi.fn();
+    document.addEventListener('keydown', outer);
+    const event = new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true });
+    content.dispatchEvent(event);
+    document.removeEventListener('keydown', outer);
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(outer).not.toHaveBeenCalled();
+    const bar = document.querySelector('.gm-diff-search-bar') as HTMLElement;
+    expect(bar.hidden).toBe(false);
+    expect(document.activeElement).toBe(bar.querySelector('[data-role="search-input"]'));
+    expect(document.querySelector('.gm-workspace-filter')).toBeNull();
+  });
 });

@@ -19,6 +19,8 @@ import {
 } from './diff-layout-toggle';
 import { getStatusClass, type FileStatusLabel } from './file-status';
 import { canEditSource } from './file-diff-actions';
+import { createDiffSearchController } from './diff-search';
+import { createDiffSymbolControl } from './symbol-outline';
 
 /** 未选中时的统计合计（可选）：已知增删行数合计；存在未知统计的未跟踪文件时 unknown=true */
 export interface WorkspaceDiffEmptyStats {
@@ -189,8 +191,27 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
       contentEl.appendChild(messageElement(t('file.noDiff')));
       return;
     }
-    renderDiffLines(contentEl, diff.lines, { layout });
+    renderDiffLines(contentEl, diff.lines, {
+      layout,
+      collapseContext: !getState().diffFullContext,
+      search: search.renderOptions(),
+    });
+    if (search.isOpen()) search.refresh(false);
   };
+
+  /** 差异内查找控制器（状态在实例内保持，布局/选项重绘后仍可继续导航） */
+  const search = createDiffSearchController({
+    getLines: () => state.diff?.lines ?? [],
+    getContent: () => contentEl,
+    rerender: () => renderDiffBody(),
+  });
+
+  /** 符号跳转控件（从当前差异行提取函数/类型） */
+  const symbolControl = createDiffSymbolControl({
+    getPath: () => state.selection?.path ?? null,
+    getLines: () => state.diff?.lines ?? [],
+    getContent: () => contentEl,
+  });
 
   /**
    * 显示选项控件在实例生命周期内复用同一节点：
@@ -202,6 +223,7 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
       layout,
       wrapLines: getState().diffWrapLines,
       ignoreWhitespace: getState().diffIgnoreWhitespace,
+      fullContext: getState().diffFullContext,
     }),
     onLayoutChange: (next) => {
       layout = next;
@@ -220,6 +242,9 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
     },
     onIgnoreWhitespaceChange: (next) => {
       setState(st => { st.diffIgnoreWhitespace = next; });
+    },
+    onFullContextChange: (next) => {
+      setState(st => { st.diffFullContext = next; });
     },
   });
 
@@ -336,7 +361,14 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
       actions.appendChild(nextBtn);
     }
     if (hasLineContent) {
-      // 显示选项收进图标菜单：并排/统一、自动换行、忽略空白
+      const searchButton = html`
+        <button type="button" class="gm-file-diff-iconbtn" data-action="search-diff"
+          title="${t('file.searchInDiff')}" aria-label="${t('file.searchInDiff')}">${getIcon('search')}</button>
+      `;
+      searchButton.addEventListener('click', () => search.open());
+      actions.appendChild(searchButton);
+      actions.appendChild(symbolControl.element);
+      // 显示选项收进图标菜单：并排/统一、自动换行、忽略空白、完整文件
       actions.appendChild(optionsControl.element);
     }
     if (state.onExpand) {
@@ -350,10 +382,11 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
     if (actions.childElementCount > 0) title.appendChild(actions);
 
     root.appendChild(title);
+    root.appendChild(search.element);
 
     contentEl = html`
       <div class="gm-file-diff-content gm-workspace-diff-content${getState().diffWrapLines ? ' gm-wrap-lines' : ''}"
-        data-role="diff-content"></div>
+        data-role="diff-content" tabindex="-1"></div>
     `;
     root.appendChild(contentEl);
     renderDiffBody();
@@ -393,6 +426,26 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
     : null;
   resizeObserver?.observe(container);
 
+  /** 预览区内的 Ctrl/Cmd+F 聚焦差异查找，阻止全局「筛选当前视图」抢占 */
+  const onPreviewKeyDown = (event: KeyboardEvent): void => {
+    if (disposed) return;
+    const mod = event.ctrlKey || event.metaKey;
+    if (!mod || event.key.toLowerCase() !== 'f') return;
+    if (!state.selection || container.closest('[hidden]')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    search.open();
+  };
+  const onPreviewPointerDown = (event: PointerEvent): void => {
+    if (disposed || !contentEl) return;
+    const target = event.target as HTMLElement | null;
+    if (!target || !contentEl.contains(target)) return;
+    if (target.closest('button, input, select, textarea, a')) return;
+    contentEl.focus({ preventScroll: true });
+  };
+  container.addEventListener('keydown', onPreviewKeyDown);
+  container.addEventListener('pointerdown', onPreviewPointerDown);
+
   return {
     update: (next: WorkspaceDiffPreviewUpdate): void => {
       if (disposed) return;
@@ -419,7 +472,11 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
       window.removeEventListener('resize', onContainerResize);
       unsubscribeWrap();
       resizeObserver?.disconnect();
+      container.removeEventListener('keydown', onPreviewKeyDown);
+      container.removeEventListener('pointerdown', onPreviewPointerDown);
       optionsControl.dispose();
+      symbolControl.dispose();
+      search.dispose();
       contentEl = null;
       container.innerHTML = '';
     },

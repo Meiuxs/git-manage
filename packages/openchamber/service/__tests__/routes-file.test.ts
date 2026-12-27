@@ -134,6 +134,43 @@ describe('service 路由：单文件操作', () => {
       expect((res.data as { additions: number }).additions).toBe(2);
     });
 
+    it('fullContext=true 返回完整上下文，默认仅返回差异附近上下文', async () => {
+      const big = Array.from({ length: 30 }, (_, index) => `row-${index}`).join('\n') + '\n';
+      writeFileSync(join(repoDir, 'big.txt'), big);
+      await git(['add', 'big.txt']);
+      await git(['commit', '-m', 'add big']);
+      const beforeBig = await git(['rev-parse', 'HEAD']);
+
+      writeFileSync(join(repoDir, 'big.txt'), big.replace('row-0', 'row-0 changed'));
+      await git(['add', 'big.txt']);
+      await git(['commit', '-m', 'change big']);
+      const afterBig = await git(['rev-parse', 'HEAD']);
+
+      const short = await call('git-file-diff', {
+        directory: repoDir,
+        path: 'big.txt',
+        from: beforeBig,
+        to: afterBig,
+      });
+      expect(short.status).toBe(200);
+      expect((short.data as { lines: Array<{ content: string }> }).lines.some(l => l.content === 'row-20')).toBe(false);
+
+      const full = await call('git-file-diff', {
+        directory: repoDir,
+        path: 'big.txt',
+        from: beforeBig,
+        to: afterBig,
+        fullContext: true,
+      });
+      expect(full.status).toBe(200);
+      const fullLines = (full.data as { lines: Array<{ content: string }> }).lines;
+      expect(fullLines.length).toBeGreaterThan(
+        (short.data as { lines: unknown[] }).lines.length,
+      );
+      expect(fullLines.some(l => l.content === 'row-20')).toBe(true);
+      expect(fullLines.some(l => l.content === 'row-0 changed')).toBe(true);
+    });
+
     it('拒绝越出仓库的路径', async () => {
       const res = await call('git-file-diff', {
         directory: repoDir,

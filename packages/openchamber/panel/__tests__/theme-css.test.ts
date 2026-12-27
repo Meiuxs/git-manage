@@ -282,7 +282,7 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
   });
 
   it('分支树键盘焦点与加载错误条：treeitem focus-visible、错误/重试样式', () => {
-    expect(css).toMatch(/\[role="treeitem"\]:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--gm-focus\)/);
+    expect(css).toMatch(/\[role="treeitem"\]:focus-visible\s*\{[^}]*outline:\s*2px solid [^;]*var\(--gm-focus\)/);
     expect(css).toMatch(/\.gm-commit-error\s*\{[^}]*color:\s*var\(--gm-warning-text\)/);
     expect(css).toMatch(/\.gm-commit-error-retry\s*\{[^}]*color:\s*var\(--gm-primary-text\)/);
     expect(css).toMatch(/\.gm-branch-error\s*\{[^}]*color:\s*var\(--gm-warning-text\)/);
@@ -298,12 +298,24 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
     expect(css).toMatch(/\.gm-workspace-selection-btn--danger\s*\{[^}]*color:\s*var\(--gm-error-text\)/);
     expect(css).toMatch(/\.gm-file-diff-item--active\s*\{[^}]*box-shadow:\s*inset 0 0 0 1px var\(--gm-focus\)/);
     expect(css).toMatch(/\.gm-filediff-dialog--maximized\s*\{[^}]*width:\s*100vw[^}]*height:\s*100vh/);
-    expect(css).toMatch(/\.gm-filediff-window-list:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--gm-focus\)/);
-    expect(css).toMatch(/\.gm-file-diff-list:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--gm-focus\)/);
+    expect(css).toMatch(/\.gm-filediff-window-list:focus-visible\s*\{[^}]*outline:\s*2px solid [^;]*var\(--gm-focus\)/);
+    expect(css).toMatch(/\.gm-file-diff-list:focus-visible\s*\{[^}]*outline:\s*2px solid [^;]*var\(--gm-focus\)/);
     expect(css).toMatch(/\.gm-filediff-side-filter\[hidden\]\s*\{[^}]*display:\s*none/);
     expect(css).toMatch(/@container \(min-width: 520px\)\s*\{[\s\S]*?\.gm-file-diff-expand-label\s*\{[^}]*display:\s*inline/);
     expect(css).toMatch(/@media \(pointer: coarse\)\s*\{[\s\S]*?\.gm-file-diff-iconbtn[\s\S]*?min-width:\s*32px/);
     expect(css).toMatch(/\.gm-file-diff-skeleton-bar\s*\{[^}]*background:\s*var\(--gm-muted-surface\)/);
+  });
+
+  it('差异查找条、命中高亮与符号跳转使用语义变量并支持隐藏态', () => {
+    expect(css).toMatch(/\.gm-diff-search-bar\[hidden\]\s*\{[^}]*display:\s*none/);
+    expect(css).toMatch(/\.gm-diff-search-bar\s*\{[^}]*background:\s*var\(--gm-panel-bg/);
+    expect(css).toMatch(/\.gm-diff-search-hit\s*\{[^}]*var\(--gm-warning/);
+    expect(css).toMatch(/\.gm-diff-search-hit-active\s*\{[^}]*var\(--gm-primary/);
+    expect(css).toMatch(/\.gm-diff-symbol-target[^{]*\{[^}]*var\(--gm-primary/);
+    expect(css).toMatch(/\.gm-file-diff-content:focus-visible\s*\{[^}]*outline:\s*2px solid [^;]*var\(--gm-focus\)/);
+    expect(css).toMatch(/\.gm-workspace-dir-stats\s*\{[^}]*var\(--gm-text-2xs\)/);
+    expect(css).toMatch(/\.gm-compare-detail:focus,\s*\.gm-compare-file-content:focus\s*\{[^}]*outline:\s*none/);
+    expect(css).toMatch(/\.gm-compare-detail:focus-visible,\s*\.gm-compare-file-content:focus-visible\s*\{[^}]*outline:\s*2px solid [^;]*var\(--gm-focus\)/);
   });
 
   it('命令面板：顶部对齐、语义选中态、隐藏态与窄宽收敛', () => {

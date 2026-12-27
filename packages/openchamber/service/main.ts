@@ -731,6 +731,7 @@ async function dispatchRoute(
           { cwd: directory },
           oldPath,
           body.ignoreWhitespace === true,
+          body.fullContext === true,
         ));
       }
       case "/git-stage": {
@@ -1046,6 +1047,7 @@ async function dispatchRoute(
           { cwd: directory },
           typeof body.oldPath === "string" ? body.oldPath : undefined,
           body.ignoreWhitespace === true,
+          body.fullContext === true,
         );
         return Response.json(diff);
       }

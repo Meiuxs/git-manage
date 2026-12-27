@@ -61,6 +61,8 @@ describe('state', () => {
       expect(state.commitSearch).toBe('');
       expect(state.logBranch).toBeNull();
       expect(state.loading).toBe(false);
+      expect(state.diffFullContext).toBe(false);
+      expect(state.diffViewMode).toBe('auto');
       expect(state.favorites).toBeInstanceOf(Set);
       expect(state.favorites.size).toBe(0);
       expect(state.filterAuthor).toBe('');

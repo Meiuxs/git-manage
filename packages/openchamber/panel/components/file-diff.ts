@@ -22,10 +22,13 @@ import {
   type DiffOptionsControlHandle,
 } from './diff-layout-toggle';
 import { createFileDiffRow } from './file-row';
-import { renderFileTree, flattenFileTree } from './file-tree';
+import { renderFileTree, flattenFileTree, effectiveFileListViewMode } from './file-tree';
 import { getStatusClass, getStatusLabel } from './file-status';
 import { bindResizer, type ResizerHandle } from './resizer';
 import { copyDiffPath, editDiffSource, canEditSource } from './file-diff-actions';
+import { host } from '../host';
+import { createDiffSearchController, type DiffSearchController } from './diff-search';
+import { createDiffSymbolControl, type DiffSymbolControlHandle } from './symbol-outline';
 import {
   createFileListKeyboard,
   type FileListItem,
@@ -56,6 +59,13 @@ export function createFileDiffPanel(
   let listContainer: HTMLElement | null = null;
   let previewContainer: HTMLElement | null = null;
   let selectedPath: string | null = null;
+  /** 完整文件模式懒加载缓存与并发序号 */
+  let fullDiffCache: { key: string; diff: FileDiff } | null = null;
+  let fullDiffSeq = 0;
+  let fullDiffPendingKey: string | null = null;
+  /** 差异内查找与符号跳转 */
+  let search: DiffSearchController | null = null;
+  let symbolControl: DiffSymbolControlHandle | null = null;
   /** 列表键盘活动项（目录/文件） */
   let activeItem: FileListItem | null = null;
   let fileKeyboard: FileListKeyboardHandle | null = null;
@@ -77,22 +87,14 @@ export function createFileDiffPanel(
       layout: diffLayout,
       wrapLines: getState().diffWrapLines,
       ignoreWhitespace: getState().diffIgnoreWhitespace,
+      fullContext: getState().diffFullContext,
     }),
     onLayoutChange: (next) => {
       diffLayout = next;
       layoutPinned = true;
       console.debug(JSON.stringify({ prefix: '[file-diff]', event: 'layout_toggle', layout: diffLayout }));
-      // 只重绘差异内容，不重建标题栏：保留滚动位置
-      const current = selectedPath ? getState().diffs.find(d => d.path === selectedPath) ?? null : null;
-      const content = previewContainer?.querySelector<HTMLElement>('.gm-file-diff-content');
-      if (current && content && current.lines && current.lines.length > 0) {
-        const scrollTop = content.scrollTop;
-        const scrollLeft = content.scrollLeft;
-        renderDiffLines(content, current.lines, { layout: diffLayout });
-        content.scrollTop = scrollTop;
-        content.scrollLeft = scrollLeft;
-        syncSplitScroll(content);
-      }
+      // 只重绘差异内容，不重建标题栏：保留滚动位置与查找高亮状态
+      rerenderActiveDiffContent();
     },
     onWrapLinesChange: (next) => {
       setState(st => { st.diffWrapLines = next; });
@@ -101,7 +103,41 @@ export function createFileDiffPanel(
     onIgnoreWhitespaceChange: (next) => {
       setState(st => { st.diffIgnoreWhitespace = next; });
     },
+    onFullContextChange: (next) => {
+      setState(st => { st.diffFullContext = next; });
+    },
   });
+
+  /** 当前选中的差异条目 */
+  const selectedDiff = (): FileDiff | null => (
+    selectedPath ? getState().diffs.find(d => d.path === selectedPath) ?? null : null
+  );
+
+  /** 完整文件缓存键：路径/重命名/提交/忽略空白任一变化都需重新加载 */
+  const fullDiffKey = (diff: FileDiff): string => {
+    const state = getState();
+    const commit = state.selectedCommit;
+    return [
+      diff.path,
+      diff.oldPath ?? '',
+      commit?.hash ?? '',
+      commit?.parents[0] ?? '',
+      state.diffIgnoreWhitespace ? 'w' : '',
+    ].join('|');
+  };
+
+  const resetFullDiff = (): void => {
+    fullDiffSeq += 1;
+    fullDiffCache = null;
+    fullDiffPendingKey = null;
+  };
+
+  const fullDiffFor = (diff: FileDiff): FileDiff | null => {
+    if (!getState().diffFullContext || !fullDiffCache) return null;
+    return fullDiffCache.key === fullDiffKey(diff) ? fullDiffCache.diff : null;
+  };
+
+  const shownDiffOf = (diff: FileDiff): FileDiff => fullDiffFor(diff) ?? diff;
 
   /** 把列表比例写到内联 flex-basis（布局由 CSS 兜底默认值） */
   const applyListRatio = (): void => {
@@ -187,6 +223,19 @@ export function createFileDiffPanel(
       allowHostFiles,
       // 大窗口跟随侧栏当前差异列表：忽略空白切换后由主流程刷新 state.diffs
       getDiffs: () => getState().diffs,
+      loadFullContext: async (diff) => {
+        const commit = getState().selectedCommit;
+        if (!commit) throw new Error('missing commit');
+        return service.getFileDiff(
+          directory,
+          diff.path,
+          commit.parents[0] ?? '',
+          commit.hash,
+          diff.oldPath,
+          getState().diffIgnoreWhitespace,
+          true,
+        );
+      },
       onShowDiff: (path) => selectFile(path),
       // 大窗口内右键复用同一菜单；「显示差异」在大窗口内选中，同时同步侧栏预览
       onFileContextMenu: (event, diff, select) => {
@@ -201,6 +250,29 @@ export function createFileDiffPanel(
     });
   };
 
+  /** 查找条只在打开时挂载，避免无查找需求时占用预览 DOM 结构 */
+  const attachSearchBar = (): void => {
+    if (!search || !previewContainer) return;
+    if (previewContainer.contains(search.element)) return;
+    const content = previewContainer.querySelector<HTMLElement>('.gm-file-diff-content');
+    if (content && content.parentElement === previewContainer) {
+      previewContainer.insertBefore(search.element, content);
+    } else {
+      previewContainer.appendChild(search.element);
+    }
+  };
+
+  const detachSearchBar = (): void => {
+    if (search && search.element.parentElement === previewContainer) {
+      search.element.remove();
+    }
+  };
+
+  const openSearch = (): void => {
+    attachSearchBar();
+    search?.open();
+  };
+
   const renderPreview = (diff: FileDiff | null) => {
     if (!previewContainer) return;
     previewContainer.innerHTML = '';
@@ -213,11 +285,14 @@ export function createFileDiffPanel(
           <span>${t('file.selectDiff')}</span>
           <span class="gm-file-diff-empty-hint">${t('file.selectDiffHint')}</span>
         </div>`;
+      if (search?.isOpen()) attachSearchBar();
       return;
     }
 
+    const shown = shownDiffOf(diff);
+    const shownLines = shown.lines ?? [];
     const diffContent = html`
-      <div class="gm-file-diff-content ${getState().diffWrapLines ? 'gm-wrap-lines' : ''}"></div>
+      <div class="gm-file-diff-content ${getState().diffWrapLines ? 'gm-wrap-lines' : ''}" tabindex="-1"></div>
     `;
 
     const pathLabel = diff.oldPath ? `${diff.oldPath} → ${diff.path}` : diff.path;
@@ -242,6 +317,10 @@ export function createFileDiffPanel(
             title="${t('file.prevFile')}" aria-label="${t('file.prevFile')}">↑</button>
           <button type="button" class="gm-file-diff-wrap" data-action="next-file"
             title="${t('file.nextFile')}" aria-label="${t('file.nextFile')}">↓</button>
+          ${shownLines.length > 0
+            ? html`<button type="button" class="gm-file-diff-iconbtn" data-action="search-diff"
+                title="${t('file.searchInDiff')}" aria-label="${t('file.searchInDiff')}">${getIcon('search')}</button>`
+            : ''}
           ${optionsControl.element}
           <button type="button" class="gm-file-diff-expand gm-file-diff-expand--labeled" data-action="expand"
             aria-label="${t('file.expand')}" title="${t('file.expand')}">⤢<span class="gm-file-diff-expand-label">${t('file.expand')}</span></button>
@@ -268,20 +347,35 @@ export function createFileDiffPanel(
       event.stopPropagation();
       navigateFile(1);
     });
+    title.querySelector('[data-action="search-diff"]')?.addEventListener('click', (event) => {
+      event.stopPropagation();
+      openSearch();
+    });
+    if (shownLines.length > 0 && symbolControl) {
+      const actions = title.querySelector('.gm-file-diff-preview-actions');
+      actions?.insertBefore(symbolControl.element, optionsControl.element);
+    }
     // 与工作区预览一致：双击标题栏快速打开差异大窗口
     title.addEventListener('dblclick', (event) => {
       if ((event.target as HTMLElement).closest('button, input, select, textarea')) return;
       openWindow();
     });
     previewContainer.appendChild(title);
+    if (search?.isOpen()) attachSearchBar();
 
-    if (diff.lines && diff.lines.length > 0) {
-      renderDiffLines(diffContent, diff.lines, { layout: diffLayout });
+    if (shownLines.length > 0) {
+      renderDiffLines(diffContent, shownLines, {
+        layout: diffLayout,
+        collapseContext: !getState().diffFullContext,
+        search: search?.renderOptions() ?? null,
+      });
     } else {
       diffContent.innerHTML = `<div class="gm-file-diff-empty-inline">${t('file.noDiff')}</div>`;
     }
 
     previewContainer.appendChild(diffContent);
+    if (search?.isOpen()) search.refresh(false);
+    ensureFullDiff(diff);
   };
 
   /**
@@ -297,13 +391,87 @@ export function createFileDiffPanel(
     }
     const scrollTop = content.scrollTop;
     const scrollLeft = content.scrollLeft;
-    if (diff.lines && diff.lines.length > 0) {
-      renderDiffLines(content, diff.lines, { layout: diffLayout });
+    const shownLines = shownDiffOf(diff).lines ?? [];
+    if (shownLines.length > 0) {
+      renderDiffLines(content, shownLines, {
+        layout: diffLayout,
+        collapseContext: !getState().diffFullContext,
+        search: search?.renderOptions() ?? null,
+      });
+    } else {
+      content.innerHTML = `<div class="gm-file-diff-empty-inline">${t('file.noDiff')}</div>`;
     }
     content.scrollTop = scrollTop;
     content.scrollLeft = scrollLeft;
     syncSplitScroll(content);
+    if (search?.isOpen()) search.refresh(false);
   };
+
+  /** 重绘当前选中预览内容（查找关闭/选项切换时使用，保留标题栏与查找条） */
+  const rerenderActiveDiffContent = (): void => {
+    const diff = selectedDiff();
+    if (!diff) return;
+    rerenderPreviewContent(diff);
+  };
+
+  /**
+   * 完整文件模式下懒加载当前文件完整上下文差异
+   * 先展示已有仅差异内容，加载完成后原地重绘并保持滚动位置
+   */
+  function ensureFullDiff(diff: FileDiff): void {
+    if (disposed) return;
+    if (!getState().diffFullContext) {
+      resetFullDiff();
+      return;
+    }
+    const commit = getState().selectedCommit;
+    if (!commit) return;
+    const key = fullDiffKey(diff);
+    if (fullDiffCache?.key === key || fullDiffPendingKey === key) return;
+    const seq = ++fullDiffSeq;
+    fullDiffPendingKey = key;
+    service.getFileDiff(
+      directory,
+      diff.path,
+      commit.parents[0] ?? '',
+      commit.hash,
+      diff.oldPath,
+      getState().diffIgnoreWhitespace,
+      true,
+    ).then((full) => {
+      if (disposed || seq !== fullDiffSeq || fullDiffPendingKey !== key) return;
+      fullDiffPendingKey = null;
+      fullDiffCache = { key, diff: { ...diff, ...full } };
+      const current = selectedDiff();
+      if (current && fullDiffKey(current) === key) {
+        rerenderPreviewContent(current);
+      }
+    }).catch((error) => {
+      if (disposed || seq !== fullDiffSeq || fullDiffPendingKey !== key) return;
+      fullDiffPendingKey = null;
+      console.error(JSON.stringify({ prefix: '[file-diff]', event: 'full_context_error', error: String(error) }));
+      void host.toast({ kind: 'error', message: t('file.fullContextLoadFailed') }).catch(() => {});
+    });
+  }
+
+  search = createDiffSearchController({
+    getLines: () => {
+      const diff = selectedDiff();
+      return diff ? shownDiffOf(diff).lines ?? [] : [];
+    },
+    getContent: () => previewContainer?.querySelector<HTMLElement>('.gm-file-diff-content') ?? null,
+    rerender: () => rerenderActiveDiffContent(),
+    onClose: () => detachSearchBar(),
+  });
+
+  symbolControl = createDiffSymbolControl({
+    getPath: () => selectedPath,
+    getLines: () => {
+      const diff = selectedDiff();
+      return diff ? shownDiffOf(diff).lines ?? [] : [];
+    },
+    getContent: () => previewContainer?.querySelector<HTMLElement>('.gm-file-diff-content') ?? null,
+  });
 
   /** 打开文件右键菜单（传入当前提交上下文与内联选中回调） */
   const openFileMenu = (event: MouseEvent, diff: FileDiff): void => {
@@ -334,7 +502,8 @@ export function createFileDiffPanel(
 
   /** 更新视图切换按钮的按下态 */
   const updateViewButtons = (): void => {
-    const listView = getState().diffViewMode;
+    const state = getState();
+    const listView = effectiveFileListViewMode(state.diffViewMode, state.diffs.map(diff => diff.path));
     titleEl?.querySelectorAll<HTMLElement>('[data-view]').forEach((btn) => {
       const active = btn.getAttribute('data-view') === listView;
       btn.setAttribute('aria-pressed', active ? 'true' : 'false');
@@ -347,7 +516,7 @@ export function createFileDiffPanel(
 
     // 标题 + 视图工具
     const state = getState();
-    const listView = state.diffViewMode;
+    const listView = effectiveFileListViewMode(state.diffViewMode, state.diffs.map(diff => diff.path));
     titleEl = html`
       <div class="gm-file-diff-title">
         <span class="gm-file-diff-title-label">
@@ -550,7 +719,7 @@ export function createFileDiffPanel(
 
     // 订阅 diffs / selectedCommit，变化时局部更新标题计数 + 文件列表 + 待命态
     if (unsubscribe) unsubscribe();
-    unsubscribe = subscribeFields(['diffs', 'selectedCommit', 'diffWrapLines', 'diffViewMode'], (changed) => {
+    unsubscribe = subscribeFields(['diffs', 'selectedCommit', 'diffWrapLines', 'diffViewMode', 'diffFullContext', 'diffIgnoreWhitespace'], (changed) => {
       if (disposed) return;
       if (changed.includes('diffViewMode')) {
         updateViewButtons();
@@ -564,11 +733,21 @@ export function createFileDiffPanel(
           syncSplitScroll(content);
         }
       }
+      if (changed.includes('diffIgnoreWhitespace')) {
+        resetFullDiff();
+      }
+      if (changed.includes('diffFullContext') && !changed.includes('diffs')) {
+        const current = selectedDiff();
+        if (current) {
+          renderPreview(current);
+          updateSelectionClasses();
+        }
+      }
       if (changed.includes('diffs')) {
         updateTitleCount();
         renderFileList();
-        const diffs = getState().diffs;
-        const current = selectedPath ? diffs.find(d => d.path === selectedPath) : null;
+        updateViewButtons();
+        const current = selectedDiff();
         if (current) {
           renderPreview(current);
           updateSelectionClasses();
@@ -599,7 +778,8 @@ export function createFileDiffPanel(
   const renderFileList = () => {
     if (!listContainer) return;
     const state = getState();
-    listContainer.setAttribute('role', state.diffViewMode === 'tree' ? 'tree' : 'listbox');
+    const viewMode = effectiveFileListViewMode(state.diffViewMode, state.diffs.map(diff => diff.path));
+    listContainer.setAttribute('role', viewMode === 'tree' ? 'tree' : 'listbox');
     listContainer.setAttribute('aria-label', t('file.changedFiles'));
     listContainer.innerHTML = '';
     if (state.diffs.length === 0) {
@@ -609,7 +789,7 @@ export function createFileDiffPanel(
       return;
     }
 
-    if (state.diffViewMode === 'tree') {
+    if (viewMode === 'tree') {
       currentListItems = flattenFileTree(state.diffs, collapsedDirs).map(row => (
         row.kind === 'file'
           ? { id: `file:${row.diff.id ?? row.diff.path}`, kind: 'file' as const, key: row.diff.id ?? row.diff.path, depth: row.depth }
@@ -658,6 +838,29 @@ export function createFileDiffPanel(
     fileKeyboard?.sync();
   };
 
+  /** 内联差异区 Ctrl/Cmd+F 查找差异内容；点击内容让容器可聚焦 */
+  const onPreviewKeyDown = (event: KeyboardEvent): void => {
+    if (disposed) return;
+    const mod = event.ctrlKey || event.metaKey;
+    if (!mod || event.key.toLowerCase() !== 'f') return;
+    if (!selectedPath || container.closest('[hidden]')) return;
+    const target = event.target as HTMLElement | null;
+    if (!previewContainer || !target || !previewContainer.contains(target)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    openSearch();
+  };
+  const onPreviewPointerDown = (event: PointerEvent): void => {
+    if (disposed) return;
+    const target = event.target as HTMLElement | null;
+    const content = previewContainer?.querySelector<HTMLElement>('.gm-file-diff-content');
+    if (!content || !target || !content.contains(target)) return;
+    if (target.closest('button, input, select, textarea, a')) return;
+    content.focus({ preventScroll: true });
+  };
+  container.addEventListener('keydown', onPreviewKeyDown);
+  container.addEventListener('pointerdown', onPreviewPointerDown);
+
   /**
    * 窗口宽度变化时自动切换默认布局
    * 用户手动选过布局（layoutPinned）后不再干预。
@@ -684,9 +887,15 @@ export function createFileDiffPanel(
     window.removeEventListener('resize', onWindowResize);
     window.removeEventListener(NAV_DIFF_FILE_EVENT, onNavFile);
     resizeObserver?.disconnect();
+    container.removeEventListener('keydown', onPreviewKeyDown);
+    container.removeEventListener('pointerdown', onPreviewPointerDown);
     resizerHandle?.dispose();
     resizerHandle = null;
     optionsControl.dispose();
+    symbolControl?.dispose();
+    symbolControl = null;
+    search?.dispose();
+    search = null;
     document.body.classList.remove('gm-resizing-v');
     if (unsubscribe) {
       unsubscribe();

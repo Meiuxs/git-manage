@@ -51,13 +51,16 @@ describe('file-diff-window', () => {
     document.body.innerHTML = '';
   });
 
-  it('默认树状展示全部文件，并渲染初始选中文件的差异', () => {
+  it('小集合自动扁平展示全部文件，并渲染初始选中文件的差异', () => {
     setLocale('zh-CN');
     const handle = openWindow();
     const overlay = document.getElementById('git-file-diff-window')!;
 
-    expect(overlay.querySelector('[data-dir-path="src"]')).toBeTruthy();
+    expect(overlay.querySelector('[data-dir-path="src"]')).toBeNull();
+    expect(overlay.querySelector('.gm-file-tree')).toBeNull();
     expect(overlay.querySelectorAll('[data-path]')).toHaveLength(3);
+    expect(overlay.querySelector('.gm-filediff-window-list')?.getAttribute('role')).toBe('listbox');
+    expect(overlay.querySelector('[data-view="flat"]')?.getAttribute('aria-pressed')).toBe('true');
     expect(overlay.querySelector('[data-role="preview-path"]')?.textContent).toBe('src/app.ts');
     // 大窗口默认并排：上下文行 + 新增行各占一行，旧/新两列同时渲染
     expect(overlay.querySelector('[data-role="content"]')?.classList.contains('gm-split-diff')).toBe(true);
@@ -352,6 +355,7 @@ describe('file-diff-window', () => {
   });
 
   it('树状列表使用 tree/treeitem 语义，方向键切换文件并可折叠/展开目录', () => {
+    setState(s => { s.diffViewMode = 'tree'; });
     openWindow();
     const overlay = document.getElementById('git-file-diff-window')!;
     const list = overlay.querySelector('.gm-filediff-window-list') as HTMLElement;
@@ -493,5 +497,129 @@ describe('file-diff-window', () => {
     expect(document.getElementById('git-file-diff-window')).toBeTruthy();
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(document.getElementById('git-file-diff-window')).toBeNull();
+  });
+
+  it('超过阈值且跨目录时默认树状展示，小集合自动扁平', () => {
+    const many: FileDiff[] = Array.from({ length: 10 }, (_, index) => ({
+      path: `dir${index % 3}/file-${index}.ts`,
+      additions: 1,
+      deletions: 0,
+      lines: [],
+    }));
+    const handle = openWindow({ diffs: many, selectedPath: many[0]!.path });
+    const overlay = document.getElementById('git-file-diff-window')!;
+    expect(overlay.querySelector('.gm-file-tree')).not.toBeNull();
+    expect(overlay.querySelector('[data-view="tree"]')?.getAttribute('aria-pressed')).toBe('true');
+    (overlay.querySelector('[data-view="flat"]') as HTMLElement).click();
+    expect(overlay.querySelector('.gm-file-tree')).toBeNull();
+    expect(overlay.querySelectorAll('[data-path]')).toHaveLength(10);
+    handle.close();
+  });
+
+  it('窗口内 Ctrl/Cmd+F 打开差异查找条，输入高亮计数且 Esc 只关闭查找条', () => {
+    const searchDiffs: FileDiff[] = [{
+      path: 'src/search.ts',
+      additions: 2,
+      deletions: 0,
+      lines: [
+        { type: 'add', content: 'const alpha = 1;', newLine: 1 },
+        { type: 'add', content: 'const beta = 2;', newLine: 2 },
+      ],
+    }];
+    openWindow({ diffs: searchDiffs, selectedPath: 'src/search.ts' });
+    const overlay = document.getElementById('git-file-diff-window')!;
+    const content = overlay.querySelector('[data-role="content"]') as HTMLElement;
+    const outer = vi.fn();
+    document.addEventListener('keydown', outer);
+    const event = new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true });
+    content.dispatchEvent(event);
+    document.removeEventListener('keydown', outer);
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(outer).not.toHaveBeenCalled();
+    const bar = overlay.querySelector('.gm-diff-search-bar') as HTMLElement;
+    expect(bar.hidden).toBe(false);
+    const input = bar.querySelector('[data-role="search-input"]') as HTMLInputElement;
+    expect(document.activeElement).toBe(input);
+
+    input.value = 'const';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(bar.querySelector('[data-role="search-count"]')?.textContent).toBe('1/2');
+    expect(overlay.querySelectorAll('mark.gm-diff-search-hit').length).toBeGreaterThanOrEqual(2);
+
+    // 查找条内的 Esc 只关闭查找并清理高亮，不关闭大窗口
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(bar.hidden).toBe(true);
+    expect(document.getElementById('git-file-diff-window')).not.toBeNull();
+    expect(overlay.querySelectorAll('mark.gm-diff-search-hit')).toHaveLength(0);
+  });
+
+  it('窗口内符号按钮可跳转到当前文件函数并高亮目标行', () => {
+    const symbolDiffs: FileDiff[] = [{
+      path: 'src/sym.ts',
+      additions: 2,
+      deletions: 0,
+      lines: [
+        { type: 'add', content: 'export function alpha() {', newLine: 5 },
+        { type: 'add', content: 'export function beta() {', newLine: 9 },
+      ],
+    }];
+    openWindow({ diffs: symbolDiffs, selectedPath: 'src/sym.ts' });
+    const overlay = document.getElementById('git-file-diff-window')!;
+    const button = overlay.querySelector('[data-action="symbol-jump"]') as HTMLButtonElement;
+    expect(button).not.toBeNull();
+    button.click();
+    const items = Array.from(document.querySelectorAll<HTMLElement>('#git-dropdown-menu .gm-dropdown-item'));
+    expect(items).toHaveLength(2);
+    expect(items[1]!.textContent).toContain('beta');
+    items[1]!.click();
+    const row = overlay.querySelector('[data-new-line="9"]') as HTMLElement;
+    expect(row.classList.contains('gm-diff-symbol-target')).toBe(true);
+  });
+
+  it('loadFullContext 在完整文件开启时懒加载并重绘，关闭后回退并清理缓存', async () => {
+    setState(s => { s.diffFullContext = true; });
+    const full: FileDiff = {
+      path: 'src/app.ts',
+      additions: 3,
+      deletions: 1,
+      lines: [
+        { type: 'add', content: 'full-window-line-1', newLine: 1 },
+        ...Array.from({ length: 12 }, (_, index) => ({
+          type: 'context' as const,
+          content: `full-window-context-${index}`,
+          oldLine: index + 1,
+          newLine: index + 2,
+        })),
+      ],
+    };
+    const loadFullContext = vi.fn(async (): Promise<FileDiff> => full);
+    openWindow({ loadFullContext });
+    const overlay = document.getElementById('git-file-diff-window')!;
+    await vi.waitFor(() => {
+      expect(loadFullContext).toHaveBeenCalledWith(expect.objectContaining({ path: 'src/app.ts' }));
+      expect(overlay.querySelector('[data-role="content"]')?.textContent).toContain('full-window-context-11');
+    });
+    expect(diffOptionChecked(overlay, 'full-context')).toBe(true);
+
+    // 关闭完整文件后回到原始短差异且不渲染折叠入口（短差异本身无长上下文）
+    selectDiffOption(overlay, 'full-context');
+    expect(getState().diffFullContext).toBe(false);
+    expect(overlay.querySelector('[data-role="content"]')?.textContent).not.toContain('full-window-context-11');
+    expect(diffOptionChecked(overlay, 'full-context')).toBe(false);
+
+    // 再次开启会重新懒加载（缓存已清理）
+    loadFullContext.mockClear();
+    selectDiffOption(overlay, 'full-context');
+    await vi.waitFor(() => {
+      expect(loadFullContext).toHaveBeenCalledTimes(1);
+      expect(overlay.querySelector('[data-role="content"]')?.textContent).toContain('full-window-context-11');
+    });
+
+    // 切换文件时旧完整差异不串台并加载新文件完整差异
+    (overlay.querySelector('[data-path="README.md"]') as HTMLElement).click();
+    await vi.waitFor(() => {
+      expect(loadFullContext).toHaveBeenCalledTimes(2);
+    });
   });
 });

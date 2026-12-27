@@ -27,6 +27,7 @@ describe('panel preferences', () => {
       activeDetailTab: 'nope',
       diffWrapLines: false,
       diffIgnoreWhitespace: 'yes',
+      diffFullContext: 'yes',
       diffViewMode: 'flat',
       sortMode: 'author-asc',
       displaySettings: {
@@ -43,6 +44,7 @@ describe('panel preferences', () => {
     expect(normalized.activeDetailTab).toBe('changes');
     expect(normalized.diffWrapLines).toBe(false);
     expect(normalized.diffIgnoreWhitespace).toBe(false);
+    expect(normalized.diffFullContext).toBe(false);
     expect(normalized.diffViewMode).toBe('flat');
     expect(normalized.sortMode).toBe('author-asc');
     expect(normalized.displaySettings).toEqual({
@@ -54,6 +56,19 @@ describe('panel preferences', () => {
       preferCommitDate: false,
       referencesOnLeft: false,
     });
+  });
+
+  it('完整文件上下文与视图模式按默认值归一化，合法值保留', () => {
+    const defaults = defaultPanelPreferences();
+    expect(defaults.diffFullContext).toBe(false);
+    expect(defaults.diffViewMode).toBe('auto');
+
+    const enabled = normalizePanelPreferences({ diffFullContext: true, diffViewMode: 'auto' });
+    expect(enabled.diffFullContext).toBe(true);
+    expect(enabled.diffViewMode).toBe('auto');
+    expect(normalizePanelPreferences({ diffViewMode: 'tree' }).diffViewMode).toBe('tree');
+    expect(normalizePanelPreferences({ diffViewMode: 'bogus' }).diffViewMode).toBe('auto');
+    expect(normalizePanelPreferences({ diffFullContext: 1 }).diffFullContext).toBe(false);
   });
 
   it('读取使用扩展存储键，存储异常时回退默认值', async () => {

@@ -111,6 +111,7 @@ export function showFileContextMenu(
     extra: {
       getDiffs?: () => FileDiff[];
       reloadDiffs?: (ignoreWhitespace: boolean) => Promise<FileDiff[]>;
+      loadFullContext?: (diff: FileDiff) => Promise<FileDiff>;
     } = {},
   ): void => {
     showFileDiffWindow({
@@ -148,9 +149,22 @@ export function showFileContextMenu(
         const diffs = options.diffs?.length ? options.diffs : [fileDiff];
         // 仅当传入列表就是全局状态中的差异时跟随其刷新（忽略空白切换后 state.diffs 会更新）
         const followsState = getState().diffs === diffs;
-        openWindow(diffs, fileDiff.path, t('file.changedFiles'), commit && followsState
-          ? { getDiffs: () => getState().diffs }
-          : {});
+        openWindow(diffs, fileDiff.path, t('file.changedFiles'), {
+          ...(commit && followsState ? { getDiffs: () => getState().diffs } : {}),
+          ...(commit
+            ? {
+                loadFullContext: (diff: FileDiff) => service.getFileDiff(
+                  directory,
+                  diff.path,
+                  base ?? '',
+                  commit,
+                  diff.oldPath,
+                  getState().diffIgnoreWhitespace,
+                  true,
+                ),
+              }
+            : {}),
+        });
       },
     },
     { type: 'separator' },
@@ -171,6 +185,15 @@ export function showFileContextMenu(
           const target = diffs.find(d => d.path === fileDiff.path || d.oldPath === fileDiff.path) ?? diffs[0]!;
           openWindow(diffs, target.path, `${t('file.compareLocal')} · ${shortHash(commit)}`, {
             reloadDiffs: (ignoreWhitespace) => service.diffVsLocal(directory, commit, ignoreWhitespace),
+            loadFullContext: (diff) => service.getFileDiff(
+              directory,
+              diff.path,
+              commit,
+              '',
+              diff.oldPath,
+              getState().diffIgnoreWhitespace,
+              true,
+            ),
           });
         } catch (error) {
           showOperationError(error, 'file.compareFailed', '[file-context-menu]', 'compare_local_error');
@@ -191,6 +214,15 @@ export function showFileContextMenu(
             reloadDiffs: async (ignoreWhitespace) => [
               await service.getFileDiff(directory, fileDiff.path, base, '', fileDiff.oldPath, ignoreWhitespace),
             ],
+            loadFullContext: (target) => service.getFileDiff(
+              directory,
+              target.path,
+              base,
+              '',
+              target.oldPath,
+              getState().diffIgnoreWhitespace,
+              true,
+            ),
           });
         } catch (error) {
           showOperationError(error, 'file.compareFailed', '[file-context-menu]', 'compare_before_local_error');

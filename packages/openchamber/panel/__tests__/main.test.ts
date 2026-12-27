@@ -1047,6 +1047,7 @@ describe('main 底部页签（Kit mountTabs）', () => {
             activeDetailTab: 'details',
             diffWrapLines: false,
             diffIgnoreWhitespace: true,
+            diffFullContext: true,
             diffViewMode: 'flat',
             sortMode: 'author-asc',
             displaySettings: { showAuthor: false },
@@ -1066,6 +1067,7 @@ describe('main 底部页签（Kit mountTabs）', () => {
       expect((root.querySelector('#gm-detail-changes') as HTMLElement).hidden).toBe(true);
       expect(state.getState().diffWrapLines).toBe(false);
       expect(state.getState().diffIgnoreWhitespace).toBe(true);
+      expect(state.getState().diffFullContext).toBe(true);
       expect(state.getState().diffViewMode).toBe('flat');
       expect(state.getState().sortMode).toBe('author-asc');
       expect(state.getState().displaySettings.showAuthor).toBe(false);

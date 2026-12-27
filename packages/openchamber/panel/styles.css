@@ -1741,6 +1741,135 @@ body.gm-resizing-v {
   line-height: 1.55;
 }
 
+.gm-file-diff-content:focus {
+  outline: none;
+}
+
+.gm-file-diff-content:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--gm-focus) 45%, transparent);
+  outline-offset: -2px;
+}
+
+/* 差异内查找条 */
+.gm-diff-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  padding: 4px 8px;
+  background: var(--gm-panel-bg);
+  box-shadow: inset 0 -0.5px 0 var(--gm-hairline);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-2xs);
+  color: var(--gm-fg);
+}
+
+.gm-diff-search-bar[hidden] {
+  display: none;
+}
+
+.gm-diff-search-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--gm-muted);
+}
+
+.gm-diff-search-input {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  border: none;
+  border-radius: var(--gm-small-radius);
+  background: var(--gm-field-bg);
+  box-shadow: var(--gm-field-shadow);
+  color: var(--gm-fg);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-xs);
+  outline: none;
+}
+
+.gm-diff-search-input:focus-visible {
+  box-shadow: var(--gm-field-shadow), var(--gm-focus-ring);
+}
+
+.gm-diff-search-input--invalid {
+  box-shadow: var(--gm-field-shadow), inset 0 0 0 1px var(--gm-error);
+}
+
+.gm-diff-search-toggle,
+.gm-diff-search-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: var(--gm-small-radius);
+  background: transparent;
+  color: var(--gm-muted);
+  font-family: var(--gm-mono);
+  font-size: var(--gm-text-2xs);
+  cursor: pointer;
+  transition: background-color var(--gm-dur-fast) ease-out, color var(--gm-dur-fast) ease-out;
+}
+
+.gm-diff-search-toggle:hover,
+.gm-diff-search-btn:hover {
+  background: var(--gm-hover);
+  color: var(--gm-fg);
+}
+
+.gm-diff-search-toggle[aria-pressed="true"] {
+  background: var(--gm-accent-tint);
+  color: var(--gm-primary-text);
+}
+
+.gm-diff-search-toggle[aria-pressed="true"]:hover {
+  background: var(--gm-accent-tint);
+  color: var(--gm-primary-text);
+}
+
+.gm-diff-search-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.gm-diff-search-btn:disabled:hover {
+  background: transparent;
+  color: var(--gm-muted);
+}
+
+.gm-diff-search-count {
+  flex-shrink: 0;
+  min-width: 34px;
+  text-align: center;
+  color: var(--gm-muted);
+  font-size: var(--gm-text-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 查找命中高亮：普通命中用警告色，当前命中用主色并加描边 */
+.gm-diff-search-hit {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--gm-warning) 34%, transparent);
+  color: inherit;
+}
+
+.gm-diff-search-hit-active {
+  background: color-mix(in srgb, var(--gm-primary) 52%, transparent);
+  box-shadow: 0 0 0 1px var(--gm-primary);
+}
+
+/* 符号跳转目标行短暂高亮 */
+.gm-diff-symbol-target,
+.gm-split-row.gm-diff-symbol-target {
+  background: color-mix(in srgb, var(--gm-primary) 14%, var(--gm-bg));
+  box-shadow: inset 2px 0 0 var(--gm-primary);
+}
+
 /* 差异行 */
 .gm-diff-line {
   display: flex;
@@ -2338,6 +2467,17 @@ body.gm-resizing-v {
   overflow-y: auto;
   padding: 8px;
   font-size: var(--gm-text-sm);
+}
+
+.gm-compare-detail:focus,
+.gm-compare-file-content:focus {
+  outline: none;
+}
+
+.gm-compare-detail:focus-visible,
+.gm-compare-file-content:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--gm-focus) 45%, transparent);
+  outline-offset: -2px;
 }
 
 /* 区域标题栏 */
@@ -6669,6 +6809,15 @@ body.gm-resizing-h {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.gm-workspace-dir-stats {
+  display: inline-flex;
+  gap: 4px;
+  margin-left: 4px;
+  flex-shrink: 0;
+  font-size: var(--gm-text-2xs);
+  font-variant-numeric: tabular-nums;
 }
 
 .gm-workspace-dir-count {

@@ -177,6 +177,33 @@ describe('service 工作区路由', () => {
     expect(invalid.status).toBe(400);
   });
 
+  it('fullContext=true 返回完整上下文，默认仅返回差异附近上下文', async () => {
+    const big = Array.from({ length: 30 }, (_, index) => `row-${index}`).join('\n') + '\n';
+    writeFileSync(join(repoDir, 'big.txt'), big);
+    await git(['add', 'big.txt']);
+    await git(['commit', '-m', 'add big']);
+    writeFileSync(join(repoDir, 'big.txt'), big.replace('row-0', 'row-0 changed'));
+
+    const short = await call<FileDiffLike>('git-workspace-diff', {
+      directory: repoDir,
+      path: 'big.txt',
+      section: 'unstaged',
+    });
+    expect(short.status).toBe(200);
+    expect(short.data.lines.some(l => l.content === 'row-20')).toBe(false);
+
+    const full = await call<FileDiffLike>('git-workspace-diff', {
+      directory: repoDir,
+      path: 'big.txt',
+      section: 'unstaged',
+      fullContext: true,
+    });
+    expect(full.status).toBe(200);
+    expect(full.data.lines.length).toBeGreaterThan(short.data.lines.length);
+    expect(full.data.lines.some(l => l.content === 'row-20')).toBe(true);
+    expect(full.data.lines.some(l => l.content === 'row-0 changed')).toBe(true);
+  });
+
   it('staged 重命名可传 oldPath 取到重命名差异，非法 oldPath 返回 400', async () => {
     await git(['mv', 'a.txt', 'renamed.txt']);
     const renamed = await call<FileDiffLike>('git-workspace-diff', {

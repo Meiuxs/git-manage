@@ -41,6 +41,7 @@ import { createWorkspaceDiffPreview } from './workspace-diff-preview';
 import { hideWorkspaceContextMenu, showWorkspaceContextMenu } from './workspace-context-menu';
 import { bindResizer } from './resizer';
 import { getStatusLabel } from './file-status';
+import { effectiveFileListViewMode } from './file-tree';
 import { canEditSource, looksBinaryContent } from './file-diff-actions';
 import { showFileDiffWindow } from './file-diff-window';
 
@@ -192,8 +193,8 @@ export function createWorkspaceView(
   let disposed = false;
   let active = false;
   let busy = false;
-  /** 未暂存/已暂存两个列表共享的展示方式（会话内保持） */
-  let fileViewMode: WorkspaceFileListMode = 'tree';
+  /** 未暂存/已暂存两个列表共享的展示方式（auto 按文件集合自动扁平，手动切换后保持） */
+  let fileViewMode: 'auto' | WorkspaceFileListMode = 'auto';
   /** 未暂存/已暂存各自的多选集合；同一时刻只允许在一侧多选 */
   const multiSelection: Record<WorkspaceSection, Set<string>> = {
     unstaged: new Set<string>(),
@@ -530,11 +531,14 @@ export function createWorkspaceView(
       options.onCleanChange?.(workspaceClean);
     }
 
+    const resolveViewMode = (list: WorkspaceFileEntry[]): WorkspaceFileListMode => (
+      effectiveFileListViewMode(fileViewMode, list.map(entry => entry.path))
+    );
     unstagedList.update({
       entries: unstaged,
       selectedPath: selected?.section === 'unstaged' ? selected.path : null,
       busy,
-      viewMode: fileViewMode,
+      viewMode: resolveViewMode(unstaged),
       emptyMessage: workspaceClean ? t('workspace.cleanBody') : null,
       otherSidePaths: stagedPaths,
       multiSelectedPaths: multiSection === 'unstaged' ? multiSelection.unstaged : undefined,
@@ -548,7 +552,7 @@ export function createWorkspaceView(
       entries: staged,
       selectedPath: selected?.section === 'staged' ? selected.path : null,
       busy,
-      viewMode: fileViewMode,
+      viewMode: resolveViewMode(staged),
       emptyMessage: null,
       otherSidePaths: unstagedPaths,
       multiSelectedPaths: multiSection === 'staged' ? multiSelection.staged : undefined,
@@ -678,6 +682,29 @@ export function createWorkspaceView(
     }
   }
 
+  /** 请求单个文件差异；未开启完整上下文/忽略空白时保持旧参数形态，避免多余请求字段 */
+  const requestWorkspaceDiff = (
+    path: string,
+    section: WorkspaceDiffSection,
+    oldPath: string | undefined,
+    ignoreWs: boolean,
+    fullContext: boolean,
+  ): Promise<FileDiff> => {
+    if (fullContext) {
+      return oldPath
+        ? options.service.getWorkspaceDiff(options.directory, path, section, oldPath, ignoreWs, true)
+        : options.service.getWorkspaceDiff(options.directory, path, section, undefined, ignoreWs, true);
+    }
+    if (ignoreWs) {
+      return oldPath
+        ? options.service.getWorkspaceDiff(options.directory, path, section, oldPath, true)
+        : options.service.getWorkspaceDiff(options.directory, path, section, undefined, true);
+    }
+    return oldPath
+      ? options.service.getWorkspaceDiff(options.directory, path, section, oldPath)
+      : options.service.getWorkspaceDiff(options.directory, path, section);
+  };
+
   /**
    * 载入选中文件差异（序号防串台）
    * @param selection 选中项
@@ -725,14 +752,13 @@ export function createWorkspaceView(
         ? 'staged'
         : (entry?.status === 'untracked' || entry?.status === 'conflicted') ? 'untracked' : 'unstaged';
       // 重命名条目把 oldPath 一起带给 service，避免 staged 侧再跑全量 status 反查来源
-      const ignoreWs = getState().diffIgnoreWhitespace;
-      const fetched = ignoreWs
-        ? (entry?.oldPath
-            ? await options.service.getWorkspaceDiff(options.directory, selection.path, section, entry.oldPath, true)
-            : await options.service.getWorkspaceDiff(options.directory, selection.path, section, undefined, true))
-        : (entry?.oldPath
-            ? await options.service.getWorkspaceDiff(options.directory, selection.path, section, entry.oldPath)
-            : await options.service.getWorkspaceDiff(options.directory, selection.path, section));
+      const fetched = await requestWorkspaceDiff(
+        selection.path,
+        section,
+        entry?.oldPath,
+        getState().diffIgnoreWhitespace,
+        getState().diffFullContext,
+      );
       if (disposed || seq !== diffSeq) return;
       const workspaceNow = getState().workspace;
       const statusNow = workspaceNow.status;
@@ -1260,15 +1286,13 @@ export function createWorkspaceView(
     const diffSection: WorkspaceDiffSection = section === 'staged'
       ? 'staged'
       : (meta.status === 'untracked' || meta.status === 'conflicted') ? 'untracked' : 'unstaged';
-    const ignoreWs = getState().diffIgnoreWhitespace;
-    if (ignoreWs) {
-      return meta.oldPath
-        ? await options.service.getWorkspaceDiff(options.directory, meta.path, diffSection, meta.oldPath, true)
-        : await options.service.getWorkspaceDiff(options.directory, meta.path, diffSection, undefined, true);
-    }
-    return meta.oldPath
-      ? await options.service.getWorkspaceDiff(options.directory, meta.path, diffSection, meta.oldPath)
-      : await options.service.getWorkspaceDiff(options.directory, meta.path, diffSection);
+    return requestWorkspaceDiff(
+      meta.path,
+      diffSection,
+      meta.oldPath,
+      getState().diffIgnoreWhitespace,
+      getState().diffFullContext,
+    );
   };
 
   /** 打开本地更改差异大窗口（全屏分析，列表选择与主面板选中保持同步） */
@@ -1371,7 +1395,7 @@ export function createWorkspaceView(
     entries: [],
     selectedPath: null,
     busy: false,
-    viewMode: fileViewMode,
+    viewMode: 'flat',
     otherSidePaths: new Set(),
     onSelect: (path, modifiers) => select(path, 'unstaged', modifiers),
     onAction: path => { void runAction('stage', path, 'unstaged'); },
@@ -1390,7 +1414,7 @@ export function createWorkspaceView(
     entries: [],
     selectedPath: null,
     busy: false,
-    viewMode: fileViewMode,
+    viewMode: 'flat',
     otherSidePaths: new Set(),
     onSelect: (path, modifiers) => select(path, 'staged', modifiers),
     onAction: path => { void runAction('unstage', path, 'staged'); },
@@ -1815,7 +1839,7 @@ export function createWorkspaceView(
   const onRefreshRequest = (): void => {
     void refreshNow();
   };
-  const unsubscribeWhitespace = subscribeFields(['diffIgnoreWhitespace'], () => {
+  const unsubscribeWhitespace = subscribeFields(['diffIgnoreWhitespace', 'diffFullContext'], () => {
     if (disposed) return;
     const selected = getState().workspace.selected;
     if (selected) void loadDiff(selected);

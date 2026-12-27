@@ -7,7 +7,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { showCompareBranchesView } from '../components/compare-view';
 import { setLocale } from '../i18n';
+import { createInitialState, getState, setState } from '../state';
 import type { CommitInfo, Branch, FileDiff } from '../state';
+import { host } from '../host';
+import { diffOptionChecked, selectDiffOption } from './diff-options-helpers';
 import type { ServiceClient } from '../service';
 
 /** 等待异步链路完成 */
@@ -41,6 +44,7 @@ describe('compare-view', () => {
 
   beforeEach(() => {
     setLocale('zh-CN');
+    setState(s => Object.assign(s, createInitialState()));
   });
 
   afterEach(() => {
@@ -442,5 +446,227 @@ describe('compare-view', () => {
       second.dispose();
       second.dispose();
     }).not.toThrow();
+  });
+
+  it('展开文件后可通过按钮或 Ctrl/Cmd+F 搜索差异，Esc 只关闭查找条且布局切换保留查询', async () => {
+    const target = commit('aaaaaaa1', 'feat: 搜索差异');
+    const withLines: FileDiff = {
+      path: 'src/sym.ts',
+      additions: 2,
+      deletions: 0,
+      lines: [
+        { type: 'add', content: 'export function alpha() {', newLine: 1 },
+        { type: 'add', content: 'export function beta() {', newLine: 2 },
+      ],
+    };
+    const service = {
+      getLog: vi.fn(async (_dir: string, range?: string) => (range === 'main..feature' ? [target] : [])),
+      getCommitDetail: vi.fn(async () => ({ ...target, diffs: [withLines] })),
+    } as unknown as ServiceClient;
+
+    const handle = showCompareBranchesView(
+      service, '/repo', [branch('feature'), branch('main', true)], 'feature', 'main');
+    disposed = handle.dispose;
+    await flush();
+
+    (document.querySelector('#compare-left-list [data-hash]') as HTMLElement).click();
+    await flush();
+    const root = document.getElementById('git-compare-branches')!;
+    const searchButton = root.querySelector('#compare-search-btn') as HTMLButtonElement;
+    expect(searchButton.hidden).toBe(true);
+
+    (root.querySelector('[data-compare-path="src/sym.ts"]') as HTMLElement).click();
+    expect(searchButton.hidden).toBe(false);
+    const content = root.querySelector('[data-compare-diff="src/sym.ts"]') as HTMLElement;
+    expect(root.querySelector('.gm-diff-search-bar')?.hasAttribute('hidden')).toBe(true);
+    expect(root.querySelectorAll('mark.gm-diff-search-hit')).toHaveLength(0);
+
+    const outer = vi.fn();
+    document.addEventListener('keydown', outer);
+    const ctrlF = new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true });
+    content.dispatchEvent(ctrlF);
+    document.removeEventListener('keydown', outer);
+    expect(ctrlF.defaultPrevented).toBe(true);
+    expect(outer).not.toHaveBeenCalled();
+
+    const bar = root.querySelector('.gm-diff-search-bar') as HTMLElement;
+    expect(bar.hidden).toBe(false);
+    const input = bar.querySelector('[data-role="search-input"]') as HTMLInputElement;
+    expect(document.activeElement).toBe(input);
+    input.value = 'function';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(bar.querySelector('[data-role="search-count"]')?.textContent).toBe('1/2');
+    expect(root.querySelectorAll('mark.gm-diff-search-hit')).toHaveLength(2);
+
+    bar.querySelector('[data-role="search-next"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(bar.querySelector('[data-role="search-count"]')?.textContent).toBe('2/2');
+
+    // 查找条内 Esc 只关闭查找并清理高亮，不关闭比较视图
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(bar.hidden).toBe(true);
+    expect(document.getElementById('git-compare-branches')).not.toBeNull();
+    expect(root.querySelectorAll('mark.gm-diff-search-hit')).toHaveLength(0);
+
+    // 再次打开保留查询；切换布局只重绘内容，查询、命中数与高亮保持
+    searchButton.click();
+    expect(bar.hidden).toBe(false);
+    expect(bar.querySelector('[data-role="search-count"]')?.textContent).toBe('1/2');
+    (root.querySelector('[data-layout="unified"]') as HTMLElement).click();
+    expect(bar.hidden).toBe(false);
+    expect(bar.querySelector('[data-role="search-count"]')?.textContent).toBe('1/2');
+    expect(root.querySelectorAll('mark.gm-diff-search-hit').length).toBeGreaterThan(0);
+    expect(root.querySelector('[data-compare-diff="src/sym.ts"]')?.classList.contains('gm-split-diff')).toBe(false);
+  });
+
+  it('完整文件开关懒加载展开文件的完整上下文并缓存，关闭后回退短差异', async () => {
+    const target = commit('aaaaaaa1', 'feat: 完整文件');
+    target.parents = ['parent111'];
+    const shortLines: FileDiff['lines'] = [
+      { type: 'add', content: 'short-top', newLine: 1 },
+      ...Array.from({ length: 20 }, (_, index) => ({
+        type: 'context' as const,
+        content: `short-ctx-${index}`,
+        oldLine: index + 1,
+        newLine: index + 2,
+      })),
+      { type: 'add', content: 'short-bottom', newLine: 22 },
+    ];
+    const fullLines: FileDiff['lines'] = [
+      { type: 'add', content: 'full-top', newLine: 1 },
+      ...Array.from({ length: 20 }, (_, index) => ({
+        type: 'context' as const,
+        content: `full-ctx-${index}`,
+        oldLine: index + 1,
+        newLine: index + 2,
+      })),
+      { type: 'add', content: 'full-bottom', newLine: 22 },
+    ];
+    const shortDiff: FileDiff = { path: 'src/a.ts', additions: 2, deletions: 0, lines: shortLines };
+    const getFileDiff = vi.fn(async () => ({
+      path: 'src/a.ts',
+      additions: 2,
+      deletions: 0,
+      lines: fullLines,
+    }));
+    const service = {
+      getLog: vi.fn(async (_dir: string, range?: string) => (range === 'main..feature' ? [target] : [])),
+      getCommitDetail: vi.fn(async () => ({ ...target, diffs: [shortDiff] })),
+      getFileDiff,
+    } as unknown as ServiceClient;
+
+    const handle = showCompareBranchesView(
+      service, '/repo', [branch('feature'), branch('main', true)], 'feature', 'main');
+    disposed = handle.dispose;
+    await flush();
+    (document.querySelector('#compare-left-list [data-hash]') as HTMLElement).click();
+    await flush();
+    const root = document.getElementById('git-compare-branches')!;
+    (root.querySelector('[data-compare-path="src/a.ts"]') as HTMLElement).click();
+    let content = root.querySelector('[data-compare-diff="src/a.ts"]') as HTMLElement;
+    expect(content.querySelector('.gm-diff-gap')).not.toBeNull();
+    expect(diffOptionChecked(root, 'full-context')).toBe(false);
+
+    selectDiffOption(root, 'full-context');
+    expect(getState().diffFullContext).toBe(true);
+    await vi.waitFor(() => {
+      expect(getFileDiff).toHaveBeenCalledWith(
+        '/repo', 'src/a.ts', 'parent111', 'aaaaaaa1', undefined, false, true,
+      );
+      expect(content.textContent).toContain('full-ctx-19');
+    });
+    expect(content.querySelector('.gm-diff-gap')).toBeNull();
+    expect(content.textContent).not.toContain('short-top');
+
+    // 关闭完整文件回到原始短差异，并重新出现折叠入口
+    selectDiffOption(root, 'full-context');
+    expect(getState().diffFullContext).toBe(false);
+    content = root.querySelector('[data-compare-diff="src/a.ts"]') as HTMLElement;
+    expect(content.textContent).toContain('short-top');
+    expect(content.textContent).not.toContain('full-ctx-19');
+    expect(content.querySelector('.gm-diff-gap')).not.toBeNull();
+
+    // 再次开启复用缓存，不重复请求
+    selectDiffOption(root, 'full-context');
+    content = root.querySelector('[data-compare-diff="src/a.ts"]') as HTMLElement;
+    expect(content.textContent).toContain('full-ctx-19');
+    expect(getFileDiff).toHaveBeenCalledTimes(1);
+  });
+
+  it('完整文件加载失败时保留原差异并提示错误', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const toastSpy = vi.spyOn(host, 'toast').mockResolvedValue(undefined as never);
+    const target = commit('aaaaaaa1', 'feat: 完整文件失败');
+    target.parents = ['parent111'];
+    const shortDiff: FileDiff = {
+      path: 'src/a.ts',
+      additions: 1,
+      deletions: 0,
+      lines: [{ type: 'add', content: 'short-only', newLine: 1 }],
+    };
+    const service = {
+      getLog: vi.fn(async (_dir: string, range?: string) => (range === 'main..feature' ? [target] : [])),
+      getCommitDetail: vi.fn(async () => ({ ...target, diffs: [shortDiff] })),
+      getFileDiff: vi.fn(async () => { throw new Error('full boom'); }),
+    } as unknown as ServiceClient;
+
+    const handle = showCompareBranchesView(
+      service, '/repo', [branch('feature'), branch('main', true)], 'feature', 'main');
+    disposed = handle.dispose;
+    await flush();
+    (document.querySelector('#compare-left-list [data-hash]') as HTMLElement).click();
+    await flush();
+    const root = document.getElementById('git-compare-branches')!;
+    (root.querySelector('[data-compare-path="src/a.ts"]') as HTMLElement).click();
+    selectDiffOption(root, 'full-context');
+
+    await vi.waitFor(() => {
+      expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ kind: 'error' }));
+    });
+    const content = root.querySelector('[data-compare-diff="src/a.ts"]') as HTMLElement;
+    expect(content.textContent).toContain('short-only');
+    expect(errorSpy).toHaveBeenCalled();
+  });
+
+  it('显示选项菜单支持换行与忽略空白，忽略空白变化重新加载详情并保留展开文件', async () => {
+    const target = commit('aaaaaaa1', 'feat: 选项');
+    const withLines: FileDiff = {
+      path: 'src/a.ts',
+      additions: 1,
+      deletions: 0,
+      lines: [{ type: 'add', content: 'const value = 1;', newLine: 1 }],
+    };
+    const getCommitDetail = vi.fn(async () => ({ ...target, diffs: [withLines] }));
+    const service = {
+      getLog: vi.fn(async (_dir: string, range?: string) => (range === 'main..feature' ? [target] : [])),
+      getCommitDetail,
+    } as unknown as ServiceClient;
+
+    const handle = showCompareBranchesView(
+      service, '/repo', [branch('feature'), branch('main', true)], 'feature', 'main');
+    disposed = handle.dispose;
+    await flush();
+    (document.querySelector('#compare-left-list [data-hash]') as HTMLElement).click();
+    await flush();
+    const root = document.getElementById('git-compare-branches')!;
+    (root.querySelector('[data-compare-path="src/a.ts"]') as HTMLElement).click();
+    let content = root.querySelector('[data-compare-diff="src/a.ts"]') as HTMLElement;
+    expect(content.classList.contains('gm-wrap-lines')).toBe(true);
+    expect(diffOptionChecked(root, 'wrap')).toBe(true);
+
+    selectDiffOption(root, 'wrap');
+    expect(getState().diffWrapLines).toBe(false);
+    content = root.querySelector('[data-compare-diff="src/a.ts"]') as HTMLElement;
+    expect(content.classList.contains('gm-wrap-lines')).toBe(false);
+    expect(diffOptionChecked(root, 'wrap')).toBe(false);
+
+    selectDiffOption(root, 'ignore');
+    await vi.waitFor(() => {
+      expect(getState().diffIgnoreWhitespace).toBe(true);
+      expect(getCommitDetail).toHaveBeenLastCalledWith('/repo', 'aaaaaaa1', true);
+    });
+    await vi.waitFor(() => {
+      expect(root.querySelector('[data-compare-diff="src/a.ts"]')?.classList.contains('gm-compare-file-content-active')).toBe(true);
+      expect(root.querySelector('[data-compare-diff="src/a.ts"]')?.textContent).toContain('const value = 1;');
+    });
   });
 });

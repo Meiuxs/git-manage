@@ -117,6 +117,10 @@ export const ICONS: Record<string, Icon> = {
   regex: {
     svg: `<svg width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M3 7C3 5 5 3 7 3C9 3 11 5 11 7C11 9 9 11 7 11" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><path d="M4 4L2 2M10 4L12 2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>`,
   },
+  // 符号跳转 (代码大括号 + 定位箭头)
+  symbols: {
+    svg: `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M5.5 2.5C4.1 2.5 3.5 3.1 3.5 4.5V6.2C3.5 7.1 3 7.7 2 8C3 8.3 3.5 8.9 3.5 9.8V11.5C3.5 12.9 4.1 13.5 5.5 13.5M10.5 2.5C11.9 2.5 12.5 3.1 12.5 4.5V6.2C12.5 7.1 13 7.7 14 8C13 8.3 12.5 8.9 12.5 9.8V11.5C12.5 12.9 11.9 13.5 10.5 13.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M6.2 8H9.8M8.4 6.4L10 8L8.4 9.6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  },
   // 搜索 (magnifier)
   search: {
     svg: `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`,
