@@ -33,6 +33,10 @@ describe('classifyGitError', () => {
   it('认证失败应归类为认证问题', () => {
     expect(classifyGitError('fatal: Authentication failed for repo')).toBe('op.authFailed');
     expect(classifyGitError('Permission denied (publickey)')).toBe('op.authFailed');
+    expect(classifyGitError('fatal: unable to access: The requested URL returned error: 403')).toBe('op.authFailed');
+    expect(classifyGitError('HTTP/1.1 401 Unauthorized')).toBe('op.authFailed');
+    // 路径中的 403 字样不应被误判为认证失败
+    expect(classifyGitError('fatal: cannot stat 403.html: No such file or directory')).toBe('op.fileNotFound');
   });
 
   it('网络不可达应归类为不可达', () => {
@@ -56,6 +60,9 @@ describe('classifyGitError', () => {
 
   it('同一仓库并发更新应归类为更新进行中', () => {
     expect(classifyGitError('409 {"code":"UPDATE_IN_PROGRESS","message":"Another branch update is already running for this repository."}'))
+      .toBe('op.updateInProgress');
+    // service 互斥锁返回的通用并发文案
+    expect(classifyGitError('409 Another git operation is already running for this repository.'))
       .toBe('op.updateInProgress');
   });
 

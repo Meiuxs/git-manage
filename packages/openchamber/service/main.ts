@@ -4,14 +4,21 @@ import { realpathSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
 import {
   getBranches,
-  getCommitLog,
+  getLog,
+  countLog,
+  resolveRevision,
   getCommitDetail,
   getCommitFileDiffs,
   getStatus,
   checkout,
   checkoutNew,
   checkoutSmart,
-  stash,
+  stashCreate,
+  stashApply,
+  stashPopAt,
+  stashDropAt,
+  getStashFiles,
+  listStashes,
   merge,
   deleteBranch,
   localBranchExists,
@@ -83,7 +90,17 @@ import {
   unstageAll,
   discardFiles,
   createCommit,
+  getOperationProgress,
+  continueOperation,
+  abortOperation,
+  skipOperation,
+  isSequenceOperation,
+  getConflictDiff,
+  resolveWithCurrent,
+  resolveWithIncoming,
+  markResolved,
 } from "../../core/dist/index.js";
+import type { ConflictDiffSide, LogOptions, SequenceOperation } from "../../core/dist/index.js";
 
 /** 获取环境变量 */
 const PORT = parseInt(process.env.OPENCHAMBER_SERVICE_PORT || "0", 10);
@@ -421,6 +438,77 @@ function readPaths(value: unknown): string[] {
   return value.filter((item): item is string => typeof item === "string" && item.length > 0);
 }
 
+/** 读取进行中操作类型：只接受 merge / rebase / cherry-pick / revert（值会作为 git 子命令） */
+function readSequenceOperation(value: unknown): SequenceOperation | null {
+  return isSequenceOperation(value) ? value : null;
+}
+
+/** 读取冲突差异视图：只接受 working / ours / theirs */
+function readConflictDiffSide(value: unknown): ConflictDiffSide | null {
+  return value === "working" || value === "ours" || value === "theirs" ? value : null;
+}
+
+/** 冲突解决动作：采用当前版本 / 采用传入版本 / 保留工作区内容并标记已解决 */
+type ConflictResolveAction = "ours" | "theirs" | "mark-resolved";
+
+/** 读取冲突解决动作：只接受 ours / theirs / mark-resolved */
+function readConflictResolveAction(value: unknown): ConflictResolveAction | null {
+  return value === "ours" || value === "theirs" || value === "mark-resolved" ? value : null;
+}
+
+/** /git-log 单次请求的条数上限：需覆盖面板「按已加载条数重取」与跳转分页查找的用量（2000 条） */
+const MAX_LOG_LIMIT = 5000;
+/** 日志查询文本类参数（搜索词 / 作者 / 日期）的长度上限 */
+const MAX_LOG_TEXT_LENGTH = 512;
+
+/**
+ * 读取并校验 /git-log、/git-log-count 的查询选项（排序 / 图选项 / 全历史搜索条件）
+ * 非法值一律拒绝为 400 而不静默忽略：忽略会让用户以为筛选已生效而结果却对不上
+ * @param body 请求体
+ * @returns 合法选项；或第一个非法字段名（invalid 标记）
+ */
+function readLogOptions(body: Record<string, unknown>): { value: LogOptions } | { invalid: string } {
+  const value: LogOptions = {};
+  if (body.order !== undefined) {
+    if (body.order !== "date" && body.order !== "topo") return { invalid: "order" };
+    value.order = body.order;
+  }
+  for (const flag of ["firstParent", "noMerges", "grepIgnoreCase"] as const) {
+    const raw = body[flag];
+    if (raw === undefined) continue;
+    if (typeof raw !== "boolean") return { invalid: flag };
+    value[flag] = raw;
+  }
+  if (body.grepMode !== undefined) {
+    if (body.grepMode !== "literal" && body.grepMode !== "regex") return { invalid: "grepMode" };
+    value.grepMode = body.grepMode;
+  }
+  for (const field of ["grep", "author", "since", "until"] as const) {
+    const raw = body[field];
+    // 空串等价于不过滤（与面板「未设置」的语义一致）
+    if (raw === undefined || raw === "") continue;
+    if (typeof raw !== "string" || raw.length > MAX_LOG_TEXT_LENGTH || /[\0\r\n]/.test(raw)) {
+      return { invalid: field };
+    }
+    value[field] = raw;
+  }
+  return { value };
+}
+
+/**
+ * 读取分页数值参数：缺省回落默认值，出现负数 / 小数 / 非数值时判为非法
+ * @param raw 请求值
+ * @param fallback 缺省值
+ * @returns 合法数值；或 invalid 标记
+ */
+function readLogNumber(raw: unknown, fallback: number): { value: number } | { invalid: true } {
+  if (raw === undefined) return { value: fallback };
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0 || !Number.isInteger(raw)) {
+    return { invalid: true };
+  }
+  return { value: raw };
+}
+
 /**
  * 校验路径都是仓库相对路径
  * @param paths 路径列表
@@ -435,6 +523,27 @@ function invalidRepoPath(paths: string[]): string | null {
     }
   }
   return null;
+}
+
+/**
+ * 解析并校验贮藏序号：只接受非负整数（数字或纯数字字符串），其余返回 null
+ * @param value 原始请求值
+ * @returns 序号；非法返回 null
+ */
+function readStashIndex(value: unknown): number | null {
+  const raw = typeof value === "string" && /^\d{1,9}$/.test(value) ? Number(value) : value;
+  return typeof raw === "number" && Number.isSafeInteger(raw) && raw >= 0 ? raw : null;
+}
+
+/**
+ * 记录贮藏写操作失败（与 delete-branch 等路由的 GIT_ERROR 日志格式一致），再交由上层统一回传
+ * @param op 操作名
+ * @param index 贮藏序号；创建时为 null
+ * @param error 捕获到的异常
+ */
+function logStashError(op: "create" | "apply" | "pop" | "drop", index: number | null, error: unknown): void {
+  const message = error instanceof Error ? error.message : String(error);
+  console.error(`[git-manager-service] ${JSON.stringify({ event: `stash-${op}`, code: "GIT_ERROR", index, message })}`);
 }
 
 /**
@@ -530,6 +639,10 @@ const LOCKED_WRITE_ROUTES = new Set([
   "/git-checkout-new",
   "/git-stash",
   "/git-stash-now",
+  "/git-stash-create",
+  "/git-stash-apply",
+  "/git-stash-pop",
+  "/git-stash-drop",
   "/git-merge",
   "/git-delete-branch",
   "/git-create-branch",
@@ -555,6 +668,9 @@ const LOCKED_WRITE_ROUTES = new Set([
   "/git-worktree-prune",
   "/git-revert",
   "/git-undo-commit",
+  "/git-operation-abort",
+  "/git-operation-skip",
+  "/git-conflict-resolve",
 ]);
 
 /** 需要引用安全校验的路由字段：值会作为 revision/分支名传给 git */
@@ -582,6 +698,8 @@ const REVISION_FIELDS: Record<string, string[]> = {
   "/git-undo-commit": ["hash"],
   "/git-branch-diff": ["from", "to"],
   "/git-log": ["branch"],
+  "/git-log-count": ["branch"],
+  "/git-resolve-revision": ["revision"],
   "/git-show": ["hash"],
   "/git-commit-detail": ["hash"],
   "/git-diff": ["hash"],
@@ -713,7 +831,12 @@ async function dispatchRoute(
         return Response.json(status);
       }
       case "/git-workspace-status": {
-        return Response.json(await getWorkspaceStatus({ cwd: directory }));
+        const workspaceStatus = await getWorkspaceStatus({ cwd: directory });
+        // 仅在确有进行中操作时补读进度（状态文件检查，不额外 spawn git），干净仓库零开销
+        if (workspaceStatus.operation) {
+          workspaceStatus.operationProgress = await getOperationProgress({ cwd: directory });
+        }
+        return Response.json(workspaceStatus);
       }
       case "/git-workspace-diff": {
         const section = body.section;
@@ -795,7 +918,8 @@ async function dispatchRoute(
         return Response.json({ success: true, ...result });
       }
       case "/git-stash": {
-        await stash({ cwd: directory });
+        // 兼容旧客户端：不带选项的贮藏，响应形状保持 { success: true }
+        await stashCreate({}, { cwd: directory });
         return Response.json({ success: true });
       }
       case "/git-merge": {
@@ -989,6 +1113,61 @@ async function dispatchRoute(
         await cherryPickCommit(body.hash as string, { cwd: directory });
         return Response.json({ success: true });
       }
+      case "/git-operation-progress": {
+        // 进行中操作（merge / rebase / cherry-pick / revert）的进度：变基第 n / m 个、是否停在 edit、序列剩余数
+        return Response.json(await getOperationProgress({ cwd: directory }));
+      }
+      case "/git-operation-continue": {
+        // 统一的「继续」：operation 决定 git 子命令；继续变基可能要应用后续提交，按后台任务执行
+        const operation = readSequenceOperation(body.operation);
+        if (!operation) return new Response("Invalid operation", { status: 400 });
+        const jobId = startExclusiveRepoJob(directory, () =>
+          continueOperation(operation, { cwd: directory, timeout: LONG_OP_TIMEOUT_MS })
+        );
+        if (!jobId) return repoBusyResponse();
+        return Response.json({ jobId }, { status: 202 });
+      }
+      case "/git-operation-abort": {
+        const operation = readSequenceOperation(body.operation);
+        if (!operation) return new Response("Invalid operation", { status: 400 });
+        await abortOperation(operation, { cwd: directory });
+        return Response.json({ success: true, status: await getWorkspaceStatus({ cwd: directory }) });
+      }
+      case "/git-operation-skip": {
+        const operation = readSequenceOperation(body.operation);
+        if (!operation) return new Response("Invalid operation", { status: 400 });
+        await skipOperation(operation, { cwd: directory });
+        return Response.json({ success: true, status: await getWorkspaceStatus({ cwd: directory }) });
+      }
+      case "/git-conflict-diff": {
+        // 冲突文件的差异视图：working=当前版本与含冲突标记的工作区文件，ours / theirs=各版本相对共同祖先
+        const side = readConflictDiffSide(body.side);
+        if (!side) return new Response("Invalid side", { status: 400 });
+        const conflictPath = typeof body.path === "string" ? body.path : "";
+        if (!conflictPath) return new Response("Invalid path", { status: 400 });
+        const invalidConflictPath = invalidRepoPath([conflictPath]);
+        if (invalidConflictPath) return new Response(`Invalid path: ${invalidConflictPath}`, { status: 400 });
+        return Response.json(await getConflictDiff(
+          conflictPath,
+          side,
+          { cwd: directory },
+          body.ignoreWhitespace === true,
+          body.fullContext === true,
+        ));
+      }
+      case "/git-conflict-resolve": {
+        // 单文件解决冲突：ours / theirs=采用某一版本并标记已解决，mark-resolved=保留工作区内容并暂存
+        const action = readConflictResolveAction(body.action);
+        if (!action) return new Response("Invalid action", { status: 400 });
+        const path = typeof body.path === "string" ? body.path : "";
+        if (!path) return new Response("Invalid path", { status: 400 });
+        const invalid = invalidRepoPath([path]);
+        if (invalid) return new Response(`Invalid path: ${invalid}`, { status: 400 });
+        if (action === "ours") await resolveWithCurrent(path, { cwd: directory });
+        else if (action === "theirs") await resolveWithIncoming(path, { cwd: directory });
+        else await markResolved(path, { cwd: directory });
+        return Response.json({ success: true, status: await getWorkspaceStatus({ cwd: directory }) });
+      }
       case "/git-branch-diff": {
         const diffs = await getBranchDiffFiles(
           body.from as string,
@@ -1001,10 +1180,37 @@ async function dispatchRoute(
       case "/git-log": {
         const branch = body.branch as string | undefined;
         const path = body.path as string | string[] | undefined;
-        const limit = typeof body.limit === "number" ? body.limit : undefined;
-        const skip = typeof body.skip === "number" ? body.skip : 0;
-        const commits = await getCommitLog(directory, limit, branch, path, skip);
+        // 分页数值非法（负数 / 小数）直接 400；limit 夹取到 [1, MAX_LOG_LIMIT]，limit=0 不再被当成「不限制」
+        const limitIn = readLogNumber(body.limit, 50);
+        if ("invalid" in limitIn) return new Response("Invalid limit", { status: 400 });
+        const skipIn = readLogNumber(body.skip, 0);
+        if ("invalid" in skipIn) return new Response("Invalid skip", { status: 400 });
+        const limit = Math.min(MAX_LOG_LIMIT, Math.max(1, limitIn.value));
+        // 排序 / first-parent / no-merges 与全历史搜索条件（grep / author / since / until）透传给 git log
+        const options = readLogOptions(body);
+        if ("invalid" in options) return new Response(`Invalid ${options.invalid}`, { status: 400 });
+        const commits = await getLog(
+          { ...options.value, maxCount: limit, skip: skipIn.value, branch, path },
+          { cwd: directory },
+        );
         return Response.json(commits);
+      }
+      case "/git-log-count": {
+        // 统计满足条件的提交总数（不受分页影响），供「全历史搜索结果 · N 条」横幅使用
+        const branch = body.branch as string | undefined;
+        const path = body.path as string | string[] | undefined;
+        const options = readLogOptions(body);
+        if ("invalid" in options) return new Response(`Invalid ${options.invalid}`, { status: 400 });
+        const count = await countLog({ ...options.value, branch, path }, { cwd: directory });
+        return Response.json({ count });
+      }
+      case "/git-resolve-revision": {
+        // 把分支 / 标签 / 哈希前缀解析为完整提交哈希；无法解析返回 null（不是错误）
+        const revision = typeof body.revision === "string" ? body.revision.trim() : "";
+        if (!revision || revision.length > 256) {
+          return new Response("Invalid revision", { status: 400 });
+        }
+        return Response.json({ hash: await resolveRevision(revision, { cwd: directory }) });
       }
       case "/git-files": {
         const files = await listTrackedFiles(directory);
@@ -1227,8 +1433,68 @@ async function dispatchRoute(
         return Response.json([]);
       }
       case "/git-stash-now": {
-        await stash({ cwd: directory });
+        // 兼容旧客户端：不带选项的「立即贮藏」，响应形状保持 { success: true }
+        await stashCreate({}, { cwd: directory });
         return Response.json({ success: true });
+      }
+      case "/git-stash-list": {
+        // 最近一条在前；加载失败由 GitError 走 500，不以空列表掩盖
+        return Response.json(await listStashes({ cwd: directory }));
+      }
+      case "/git-stash-create": {
+        const message = typeof body.message === "string" ? body.message.trim() : "";
+        if (message.includes("\0")) return new Response("Invalid message", { status: 400 });
+        try {
+          const result = await stashCreate(
+            {
+              message: message || undefined,
+              includeUntracked: body.includeUntracked === true,
+              keepIndex: body.keepIndex === true,
+            },
+            { cwd: directory },
+          );
+          // 工作区没有可贮藏的改动时 created=false（退出码为 0，不算失败）
+          return Response.json({ success: true, ...result });
+        } catch (error) {
+          logStashError("create", null, error);
+          throw error;
+        }
+      }
+      case "/git-stash-apply":
+      case "/git-stash-pop": {
+        const index = readStashIndex(body.index);
+        if (index === null) return new Response("Invalid stash index", { status: 400 });
+        const input = { index, reinstateIndex: body.reinstateIndex === true };
+        try {
+          if (path === "/git-stash-apply") await stashApply(input, { cwd: directory });
+          else await stashPopAt(input, { cwd: directory });
+        } catch (error) {
+          logStashError(path === "/git-stash-apply" ? "apply" : "pop", index, error);
+          // Git 以退出码 1 报告冲突 / 本地改动会被覆盖（贮藏条目已保留）：按 409 回传原始说明
+          if (error instanceof GitError && error.result.exitCode === 1) {
+            return new Response(error.message, { status: 409 });
+          }
+          throw error;
+        }
+        return Response.json({ success: true });
+      }
+      case "/git-stash-drop": {
+        const index = readStashIndex(body.index);
+        if (index === null) return new Response("Invalid stash index", { status: 400 });
+        let hash: string;
+        try {
+          hash = await stashDropAt(index, { cwd: directory });
+        } catch (error) {
+          logStashError("drop", index, error);
+          throw error;
+        }
+        // 回传被删条目的提交哈希，供面板提示与后续恢复入口使用
+        return Response.json({ success: true, hash });
+      }
+      case "/git-stash-show": {
+        const index = readStashIndex(body.index);
+        if (index === null) return new Response("Invalid stash index", { status: 400 });
+        return Response.json(await getStashFiles(index, { cwd: directory }));
       }
       case "/git-fetch": {
         // 不写死 origin：按当前分支 upstream 所属远程解析（fork 工作流可能只有 upstream/fork/gitlab）
