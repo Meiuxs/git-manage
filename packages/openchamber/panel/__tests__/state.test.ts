@@ -63,6 +63,7 @@ describe('state', () => {
       expect(state.loading).toBe(false);
       expect(state.diffFullContext).toBe(false);
       expect(state.diffViewMode).toBe('auto');
+      expect(state.ignoreUntrackedFiles).toBe(false);
       expect(state.favorites).toBeInstanceOf(Set);
       expect(state.favorites.size).toBe(0);
       expect(state.filterAuthor).toBe('');

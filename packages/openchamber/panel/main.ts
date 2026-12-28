@@ -143,6 +143,7 @@ function persistableStateSignature(): string {
     state.diffIgnoreWhitespace,
     state.diffFullContext,
     state.diffViewMode,
+    state.ignoreUntrackedFiles,
     state.sortMode,
     state.displaySettings,
     state.logOptions,
@@ -163,6 +164,7 @@ function collectPanelPreferences(): PanelPreferences {
     diffIgnoreWhitespace: state.diffIgnoreWhitespace,
     diffFullContext: state.diffFullContext,
     diffViewMode: state.diffViewMode,
+    ignoreUntrackedFiles: state.ignoreUntrackedFiles,
     sortMode: state.sortMode,
     displaySettings: { ...state.displaySettings },
     logOptions: { ...state.logOptions },
@@ -219,6 +221,7 @@ async function hydratePreferences(): Promise<void> {
     s.diffIgnoreWhitespace = prefs.diffIgnoreWhitespace;
     s.diffFullContext = prefs.diffFullContext;
     s.diffViewMode = prefs.diffViewMode;
+    s.ignoreUntrackedFiles = prefs.ignoreUntrackedFiles;
     s.sortMode = prefs.sortMode;
     s.displaySettings = { ...prefs.displaySettings };
     s.logOptions = { ...prefs.logOptions };
@@ -577,7 +580,8 @@ async function render(): Promise<void> {
     /** 进度条控制器（fetch 等操作期间显示/隐藏），赋值给模块级变量供各操作使用 */
     progress = createProgressBar(progressBar);
 
-    // 顶部状态栏：当前分支 + ahead/behind + 仓库路径 + 最近刷新时间 + 同步动作
+    // 顶部状态栏：当前分支 + ahead/behind + 最近刷新时间 + 同步动作
+    // 仓库完整路径不常驻顶部（窄侧栏会换行挤压内容），通过项目切换器按钮悬停查看
     const statusBar = html`
       <div class="gm-status-bar">
         <span class="gm-status-branch">
@@ -587,7 +591,6 @@ async function render(): Promise<void> {
           <span class="gm-status-badge gm-status-ahead" data-role="status-ahead" hidden></span>
           <span class="gm-status-badge gm-status-behind" data-role="status-behind" hidden></span>
         </span>
-        <span class="gm-status-repo" data-role="status-repo"></span>
         <span class="gm-status-override" data-role="status-override" hidden>
           <span class="gm-status-override-text">${t('project.overrideBanner')}</span>
           <button type="button" class="gm-status-link" data-action="status-return">${t('project.returnToSession')}</button>
@@ -629,7 +632,6 @@ async function render(): Promise<void> {
     const statusUpstream = statusBar.querySelector<HTMLElement>('[data-role="status-upstream"]')!;
     const statusAhead = statusBar.querySelector<HTMLElement>('[data-role="status-ahead"]')!;
     const statusBehind = statusBar.querySelector<HTMLElement>('[data-role="status-behind"]')!;
-    const statusRepo = statusBar.querySelector<HTMLElement>('[data-role="status-repo"]')!;
     const statusOverride = statusBar.querySelector<HTMLElement>('[data-role="status-override"]')!;
     const statusRefreshed = statusBar.querySelector<HTMLElement>('[data-role="status-refreshed"]')!;
     let statusBusy = false;
@@ -667,8 +669,6 @@ async function render(): Promise<void> {
       statusAhead.textContent = ahead > 0 ? `${ahead}↑` : '';
       statusBehind.hidden = behind <= 0;
       statusBehind.textContent = behind > 0 ? `${behind}↓` : '';
-      statusRepo.textContent = directory ?? '';
-      statusRepo.title = directory ?? '';
       statusOverride.hidden = !activeOverrideName;
       statusRefreshed.textContent = state.lastRefreshedAt
         ? t('status.refreshedAt', { time: formatRefreshedTime(state.lastRefreshedAt) })
@@ -697,7 +697,11 @@ async function render(): Promise<void> {
           : kind === 'fetch'
             ? 'sidebar.fetch'
             : 'sidebar.refresh';
-      const endOperation = beginOperation(t('op.inProgress', { action: t(labelKey) }));
+      // fetch 由 runSidebarFetch 自己管理全局操作状态与防重入；
+      // 这里不能再提前 beginOperation，否则 runSidebarFetch 的 isOperationActive() 会把自己拦下
+      const endOperation = kind === 'fetch'
+        ? null
+        : beginOperation(t('op.inProgress', { action: t(labelKey) }));
       try {
         await action();
         if (successKey) {
@@ -706,7 +710,7 @@ async function render(): Promise<void> {
       } catch (e) {
         showOperationError(e, 'op.failed', '[status-bar]', `${kind}_error`);
       } finally {
-        endOperation();
+        endOperation?.();
         if (kind !== 'fetch') progress.done();
         statusBusy = false;
         syncStatusButtons();
@@ -1893,6 +1897,17 @@ async function render(): Promise<void> {
           label: state.branchPanelHidden ? t('sidebar.showBranches') : t('sidebar.hideBranches'),
           keywords: ['branch panel', 'sidebar', 'toggle', '分支面板', '侧栏'],
           run: toggleBranchDrawer,
+        },
+        {
+          id: 'toggle-ignore-untracked',
+          category: 'view',
+          label: state.ignoreUntrackedFiles
+            ? t('workspace.showUntrackedFiles')
+            : t('settings.ignoreUntrackedFiles'),
+          keywords: ['untracked', 'ignore', 'hidden files', '未跟踪', '忽略'],
+          run: () => {
+            setState(s => { s.ignoreUntrackedFiles = !s.ignoreUntrackedFiles; });
+          },
         },
         {
           id: 'toggle-console',

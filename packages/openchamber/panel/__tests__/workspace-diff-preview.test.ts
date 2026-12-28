@@ -758,4 +758,26 @@ describe('workspace-diff-preview 完整上下文、查找与符号', () => {
     handle.dispose();
     container.remove();
   });
+
+  it('差异内容区右键回传当前文件，标题栏按钮不拦截', () => {
+    const onContextMenu = vi.fn();
+    const onCopyPath = vi.fn();
+    const { container, handle } = setup({ ...sampleUpdate, onContextMenu, onCopyPath });
+
+    const content = container.querySelector('[data-role="diff-content"]') as HTMLElement;
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    content.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(onContextMenu).toHaveBeenCalledTimes(1);
+    expect(onContextMenu.mock.calls[0]![1]).toBe(sampleDiff);
+
+    onContextMenu.mockClear();
+    const copy = container.querySelector('[data-action="copy-path"]') as HTMLElement;
+    const buttonEvent = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    copy.dispatchEvent(buttonEvent);
+    expect(onContextMenu).not.toHaveBeenCalled();
+    expect(buttonEvent.defaultPrevented).toBe(false);
+    handle.dispose();
+    container.remove();
+  });
 });

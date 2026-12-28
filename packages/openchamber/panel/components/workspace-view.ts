@@ -222,6 +222,8 @@ export function createWorkspaceView(
   /** 最近一次状态请求耗时与文件数：用于自适应轮询节奏 */
   let lastRefreshDurationMs = 0;
   let workspaceFileCount = 0;
+  /** 最近一次服务端原始状态（未过滤未跟踪文件）；用于切换忽略开关后即时重算 */
+  let latestRawStatus: WorkspaceStatus | null = null;
   let statusSeq = 0;
   let diffSeq = 0;
   /** 当前选中文件差异加载 Promise（跨文件更改跳转等待加载完成后再落点） */
@@ -299,6 +301,14 @@ export function createWorkspaceView(
       <button type="button" data-action="retry">${t('workspace.retry')}</button>
     </div>
   `;
+  const ignoreHint = html`
+    <div class="gm-workspace-ignore-hint" data-role="ignore-untracked-hint" hidden>
+      <span data-role="ignore-untracked-text"></span>
+      <button type="button" class="gm-workspace-ignore-show" data-action="show-untracked-files">
+        ${t('workspace.showUntrackedFiles')}
+      </button>
+    </div>
+  `;
   const operationBanner = html`
     <div class="gm-workspace-operation" role="status" hidden>
       <span class="gm-workspace-operation-title" data-role="op-title"></span>
@@ -335,11 +345,14 @@ export function createWorkspaceView(
     </div>
   `;
   const root = html`<div class="gm-workspace"></div>`;
-  root.append(toolbar, selectionBar, operationBanner, refreshError, listsHost, cleanState, commitBar);
+  root.append(toolbar, selectionBar, operationBanner, refreshError, ignoreHint, listsHost, cleanState, commitBar);
   center.appendChild(root);
 
   refreshError.querySelector('[data-action="retry"]')?.addEventListener('click', () => {
     void manualRefresh();
+  });
+  ignoreHint.querySelector('[data-action="show-untracked-files"]')?.addEventListener('click', () => {
+    setState(s => { s.ignoreUntrackedFiles = false; });
   });
   cleanState.querySelector('[data-action="view-history"]')?.addEventListener('click', () => {
     options.onViewHistory?.();
@@ -396,6 +409,23 @@ export function createWorkspaceView(
   const previewHandle = createWorkspaceDiffPreview(preview);
 
   const currentStatus = (): WorkspaceStatus | null => getState().workspace.status;
+
+  /** 按当前「忽略未跟踪文件」偏好过滤服务端状态（只影响视图，不改 Git 实际状态） */
+  const filterIgnoredUntracked = (raw: WorkspaceStatus): WorkspaceStatus => {
+    if (!getState().ignoreUntrackedFiles) return raw;
+    if (!raw.unstaged.some(entry => entry.status === 'untracked')) return raw;
+    return {
+      ...raw,
+      unstaged: raw.unstaged.filter(entry => entry.status !== 'untracked'),
+    };
+  };
+
+  /** 被当前偏好隐藏的未跟踪文件数量（用于顶部提示与一键恢复） */
+  const hiddenUntrackedCount = (): number => (
+    getState().ignoreUntrackedFiles
+      ? (latestRawStatus?.unstaged.filter(entry => entry.status === 'untracked').length ?? 0)
+      : 0
+  );
 
   /** 限制比例，保证两侧至少保留可读高度 */
   const clampSplitRatio = (ratio: number): number => {
@@ -686,6 +716,12 @@ export function createWorkspaceView(
       }
     }
     refreshError.hidden = !refreshFailed;
+    const hiddenCount = hiddenUntrackedCount();
+    ignoreHint.hidden = hiddenCount === 0;
+    if (hiddenCount > 0) {
+      const hintText = ignoreHint.querySelector<HTMLElement>('[data-role="ignore-untracked-text"]');
+      if (hintText) hintText.textContent = t('workspace.ignoredUntracked', { n: hiddenCount });
+    }
 
     const entry = status && selected ? findEntry(status, selected) : null;
     // 未跟踪与冲突要显示专门文案，不能落成普通 A/M 状态字符
@@ -732,6 +768,13 @@ export function createWorkspaceView(
       onCopyPath: entry ? () => { void copyPath(entry.path); } : undefined,
       onEditSource: entry && sourceEditable && options.allowHostFiles !== false
         ? () => { void editSource(entry.path); }
+        : undefined,
+      onContextMenu: entry && selected
+        ? (event, diff) => {
+            openMenu(event, selected.path, selected.section, {
+              binary: diff.binary === true,
+            });
+          }
         : undefined,
       emptyStats,
       onPrevFile: () => navigateFile(-1),
@@ -845,6 +888,8 @@ export function createWorkspaceView(
         getState().diffFullContext,
       );
       if (disposed || seq !== diffSeq) return;
+      const latestSelected = getState().workspace.selected;
+      if (!latestSelected || latestSelected.path !== selection.path || latestSelected.section !== selection.section) return;
       const workspaceNow = getState().workspace;
       const statusNow = workspaceNow.status;
       const previousDiff = workspaceNow.diff;
@@ -1018,7 +1063,9 @@ export function createWorkspaceView(
   };
 
   /** 应用新状态并尽量保持选中 */
-  const applyStatus = (status: WorkspaceStatus): void => {
+  const applyStatus = (rawStatus: WorkspaceStatus): void => {
+    latestRawStatus = rawStatus;
+    const status = filterIgnoredUntracked(rawStatus);
     const previous = getState().workspace.status;
     const current = getState().workspace.selected;
     const merged = mergeKnownStats(status, previous);
@@ -1081,9 +1128,10 @@ export function createWorkspaceView(
     if (disposed || seq !== statusSeq) return null;
     failureCount = 0;
     lastRefreshDurationMs = Date.now() - startedAt;
-    workspaceFileCount = status.staged.length + status.unstaged.length;
+    const visibleForMetrics = filterIgnoredUntracked(status);
+    workspaceFileCount = visibleForMetrics.staged.length + visibleForMetrics.unstaged.length;
     // 无变化时指数退避，有变化立即恢复基础节奏；大仓库/慢请求使用更长的间隔与上限
-    const signature = statusSignature(status);
+    const signature = statusSignature(visibleForMetrics);
     if (signature === lastStatusSignature) {
       pollDelay = Math.min(
         Math.max(pollDelay * 2, currentBasePollInterval()),
@@ -1096,7 +1144,7 @@ export function createWorkspaceView(
     lastStatusAt = Date.now();
     setState(s => { s.lastRefreshedAt = lastStatusAt; });
     applyStatus(status);
-    return status;
+    return visibleForMetrics;
   };
 
   /** 操作后的下一个选中项 */
@@ -1159,8 +1207,10 @@ export function createWorkspaceView(
           : await options.service.discardFiles(options.directory, [path]);
       // 让在途轮询的旧快照失效，避免它覆盖操作后的新状态
       statusSeq += 1;
-      const next = nextSelectionAfter(result.status, section, path, originalIndex);
-      const merged = mergeKnownStats(result.status, currentStatus());
+      latestRawStatus = result.status;
+      const visibleResult = filterIgnoredUntracked(result.status);
+      const next = nextSelectionAfter(visibleResult, section, path, originalIndex);
+      const merged = mergeKnownStats(visibleResult, currentStatus());
       pruneMultiSelection(merged);
       patchWorkspace({
         status: merged,
@@ -1194,13 +1244,18 @@ export function createWorkspaceView(
       // 整侧走 addAll/unstageAll：避免数千路径拼命令行，也能正确处理 staged rename
       const result = section === 'staged'
         ? await options.service.unstageAll(options.directory)
-        : await options.service.stageAll(options.directory);
+        : getState().ignoreUntrackedFiles
+          // 忽略未跟踪时只暂存当前可见的已跟踪改动，避免把隐藏的未跟踪文件一起 add
+          ? await options.service.stageFiles(options.directory, source.map(entry => entry.path))
+          : await options.service.stageAll(options.directory);
       statusSeq += 1;
+      latestRawStatus = result.status;
+      const visibleResult = filterIgnoredUntracked(result.status);
       // 整侧搬空后切到另一侧第一个文件，而不是清空右栏
       const otherSection: WorkspaceSection = section === 'staged' ? 'unstaged' : 'staged';
-      const otherList = otherSection === 'staged' ? result.status.staged : result.status.unstaged;
+      const otherList = otherSection === 'staged' ? visibleResult.staged : visibleResult.unstaged;
       const next = otherList[0] ? { path: otherList[0].path, section: otherSection } : null;
-      const merged = mergeKnownStats(result.status, currentStatus());
+      const merged = mergeKnownStats(visibleResult, currentStatus());
       clearMultiSelection();
       patchWorkspace({
         status: merged,
@@ -1260,7 +1315,8 @@ export function createWorkspaceView(
           ? await options.service.unstageFiles(options.directory, targetPaths)
           : await options.service.discardFiles(options.directory, targetPaths);
       statusSeq += 1;
-      const merged = mergeKnownStats(result.status, currentStatus());
+      latestRawStatus = result.status;
+      const merged = mergeKnownStats(filterIgnoredUntracked(result.status), currentStatus());
       for (const entry of entries) {
         multiSelection.unstaged.delete(entry.path);
         multiSelection.staged.delete(entry.path);
@@ -1423,7 +1479,8 @@ export function createWorkspaceView(
     try {
       const result = await options.service.resolveConflict(options.directory, path, action);
       statusSeq += 1;
-      const merged = mergeKnownStats(result.status, currentStatus());
+      latestRawStatus = result.status;
+      const merged = mergeKnownStats(filterIgnoredUntracked(result.status), currentStatus());
       pruneMultiSelection(merged);
       // 解决后文件会被 git add 进入已暂存侧；保持选中，找不到时回退到列表首个文件
       const inStaged = merged.staged.find(entry => entry.path === path);
@@ -2085,6 +2142,11 @@ export function createWorkspaceView(
     const selected = getState().workspace.selected;
     if (selected) void loadDiff(selected);
   });
+  const unsubscribeIgnoreUntracked = subscribeFields(['ignoreUntrackedFiles'], () => {
+    if (disposed) return;
+    if (latestRawStatus) applyStatus(latestRawStatus);
+    else sync();
+  });
   const onNavFile = (event: Event): void => {
     if (!active || disposed) return;
     const delta = Number((event as CustomEvent<{ delta?: number }>).detail?.delta ?? 0);
@@ -2167,6 +2229,7 @@ export function createWorkspaceView(
       window.removeEventListener(NAV_DIFF_FILE_EVENT, onNavFile);
       window.removeEventListener(NAV_DIFF_CHANGE_EVENT, onNavChange);
       unsubscribeWhitespace();
+      unsubscribeIgnoreUntracked();
       if (focusTimer !== null) window.clearTimeout(focusTimer);
       if (draftSaveTimer !== null) window.clearTimeout(draftSaveTimer);
       draftSaveTimer = null;

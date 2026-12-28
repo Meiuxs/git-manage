@@ -1753,6 +1753,12 @@ body.gm-resizing-v {
   white-space: nowrap;
 }
 
+/* 文件行：状态标记放在文件名右侧（主流 SCM 列表习惯），增删统计只在预览标题栏展示 */
+.gm-file-diff-item > .gm-file-diff-status {
+  margin-right: 0;
+  margin-left: 6px;
+}
+
 /* 新增计数 */
 .gm-file-diff-additions {
   margin-left: 8px;
@@ -1783,7 +1789,7 @@ body.gm-resizing-v {
   box-shadow: inset 0 0.5px 0 var(--gm-hairline);
 }
 
-/* 预览标题：两行网格（状态/路径/统计 + 所在侧/操作），路径稳定占满首行剩余宽度，
+/* 预览标题：两行网格（状态/路径 + 所在侧/操作），路径稳定占满首行剩余宽度，
  * 窄栏下不会被操作组挤成几个字符 */
 .gm-file-diff-preview-title {
   display: grid;
@@ -4843,7 +4849,7 @@ body.gm-resizing-v {
   opacity: 0;
 }
 
-/* 顶部状态栏：当前分支 + 同步 + 仓库路径 + 最近刷新时间 */
+/* 顶部状态栏：当前分支 + 同步 + 最近刷新时间 */
 .gm-status-bar {
   display: flex;
   align-items: center;
@@ -4913,17 +4919,6 @@ body.gm-resizing-v {
 
 .gm-status-behind {
   color: var(--gm-info-text);
-}
-
-.gm-status-repo {
-  min-width: 0;
-  max-width: 42%;
-  color: var(--gm-subtle);
-  font-family: var(--gm-mono);
-  font-size: var(--gm-text-2xs);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .gm-status-override {
@@ -5062,14 +5057,6 @@ body.gm-resizing-v {
 
   .gm-status-btn {
     padding: 0 5px;
-  }
-}
-
-@media (max-width: 1040px) {
-  .gm-status-repo {
-    max-width: 100%;
-    flex-basis: 100%;
-    order: 5;
   }
 }
 
@@ -6225,14 +6212,6 @@ body.gm-resizing-v {
   white-space: nowrap;
 }
 
-.gm-file-tree-stats {
-  display: inline-flex;
-  gap: 4px;
-  flex-shrink: 0;
-  font-size: var(--gm-text-xs);
-  opacity: 0.85;
-}
-
 /* 差异大窗口 */
 .gm-filediff-overlay {
   position: fixed;
@@ -7285,23 +7264,6 @@ body.gm-resizing-h {
   white-space: nowrap;
 }
 
-.gm-workspace-dir-stats {
-  display: inline-flex;
-  gap: 4px;
-  margin-left: 4px;
-  flex-shrink: 0;
-  font-size: var(--gm-text-2xs);
-  font-variant-numeric: tabular-nums;
-}
-
-.gm-workspace-dir-count {
-  margin-left: 8px;
-  flex-shrink: 0;
-  color: var(--gm-muted);
-  font-size: var(--gm-text-xs);
-  font-variant-numeric: tabular-nums;
-}
-
 .gm-workspace-file {
   position: relative;
   margin: 1px 6px;
@@ -7460,6 +7422,46 @@ body.gm-resizing-h {
 
 .gm-workspace-refresh-error button:hover {
   background: var(--gm-hover);
+}
+
+/* 忽略未跟踪文件提示：说明被隐藏的数量，并提供一键恢复 */
+.gm-workspace-ignore-hint {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 6px 10px;
+  background: var(--gm-muted-surface);
+  box-shadow: inset 0 -0.5px 0 var(--gm-hairline);
+  color: var(--gm-muted);
+  font-size: var(--gm-text-2xs);
+}
+
+.gm-workspace-ignore-hint[hidden] {
+  display: none;
+}
+
+.gm-workspace-ignore-show {
+  margin-left: auto;
+  height: 24px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--gm-control-radius);
+  background: transparent;
+  color: var(--gm-primary-text);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-xs);
+  cursor: pointer;
+  transition: background-color 120ms ease-out;
+}
+
+.gm-workspace-ignore-show:hover {
+  background: var(--gm-hover);
+}
+
+.gm-workspace-ignore-show:focus-visible {
+  outline: 2px solid var(--gm-focus);
+  outline-offset: -2px;
 }
 
 /* 进行中的合并/变基横幅：重新打开面板后仍可继续或放弃 */
@@ -7646,6 +7648,11 @@ body.gm-resizing-h {
 }
 
 /* 工作区右键菜单：复用 .gm-ctx-* 外观，按钮元素补上无边框与整行点击 */
+.gm-workspace-menu {
+  /* 需高于差异大窗口遮罩（--gm-z-overlay-top），放大后右键菜单才可见可点 */
+  z-index: var(--gm-z-menu-raised);
+}
+
 .gm-workspace-menu .gm-ctx-item {
   display: block;
   width: 100%;

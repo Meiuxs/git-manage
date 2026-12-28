@@ -939,8 +939,20 @@ export function createFileDiffPanel(
     if (target.closest('button, input, select, textarea, a')) return;
     content.focus({ preventScroll: true });
   };
+  /** 内联预览内容区右键：与列表行、大窗口一致打开当前文件菜单 */
+  const onPreviewContextMenu = (event: MouseEvent): void => {
+    if (disposed || !previewContainer) return;
+    const target = event.target as HTMLElement | null;
+    if (!target || !previewContainer.contains(target)) return;
+    if (target.closest('button, input, select, textarea, a')) return;
+    const diff = selectedDiff();
+    if (!diff) return;
+    event.preventDefault();
+    openFileMenu(event, diff);
+  };
   container.addEventListener('keydown', onPreviewKeyDown);
   container.addEventListener('pointerdown', onPreviewPointerDown);
+  container.addEventListener('contextmenu', onPreviewContextMenu);
 
   /**
    * 窗口宽度变化时自动切换默认布局
@@ -971,6 +983,7 @@ export function createFileDiffPanel(
     resizeObserver?.disconnect();
     container.removeEventListener('keydown', onPreviewKeyDown);
     container.removeEventListener('pointerdown', onPreviewPointerDown);
+    container.removeEventListener('contextmenu', onPreviewContextMenu);
     resizerHandle?.dispose();
     resizerHandle = null;
     optionsControl.dispose();

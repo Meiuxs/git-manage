@@ -474,8 +474,9 @@ describe('settings-menu', () => {
       const keydown = (key: string) =>
         document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
 
-      // 菜单共 11 项（7 显示 + 3 图选项 + 恢复默认）：End 落到第 10 项，↑ 三次到第 1 个图选项
+      // 菜单共 12 项（7 显示 + 3 图选项 + 1 本地更改 + 恢复默认）：End 落到恢复默认，↑ 四次到第 1 个图选项
       keydown('End');
+      keydown('ArrowUp');
       keydown('ArrowUp');
       keydown('ArrowUp');
       keydown('ArrowUp');
@@ -502,6 +503,44 @@ describe('settings-menu', () => {
       expect(toggleLogOption(base, 'firstParent')).toEqual({ ...snapshot, firstParent: true });
       expect(toggleLogOption(base, 'noMerges')).toEqual({ ...snapshot, noMerges: true });
       expect(base).toEqual(snapshot);
+    });
+  });
+
+  describe('本地更改选项（忽略未跟踪文件）', () => {
+    const getWorkspaceItem = (): HTMLElement => {
+      const item = getMenu().querySelector<HTMLElement>('[data-workspace-key="ignoreUntrackedFiles"]');
+      expect(item).toBeTruthy();
+      return item as HTMLElement;
+    };
+
+    it('默认未勾选，点击切换 ignoreUntrackedFiles 并保持菜单打开', () => {
+      showSettingsMenu(createClickEvent());
+      vi.runAllTimers();
+      const item = getWorkspaceItem();
+      expect(item.textContent).toContain('忽略未跟踪文件');
+      expect(item.getAttribute('aria-checked')).toBe('false');
+      expect(item.getAttribute('role')).toBe('menuitemcheckbox');
+
+      item.click();
+      expect(getState().ignoreUntrackedFiles).toBe(true);
+      expect(getWorkspaceItem().getAttribute('aria-checked')).toBe('true');
+      expect(getWorkspaceItem().querySelector('.git-settings-check svg')).toBeTruthy();
+      expect(document.getElementById('git-settings-menu')).toBeTruthy();
+
+      getWorkspaceItem().click();
+      expect(getState().ignoreUntrackedFiles).toBe(false);
+      expect(getWorkspaceItem().getAttribute('aria-checked')).toBe('false');
+    });
+
+    it('恢复默认会关闭忽略未跟踪文件', () => {
+      setState(s => { s.ignoreUntrackedFiles = true; });
+      showSettingsMenu(createClickEvent());
+      vi.runAllTimers();
+      expect(getWorkspaceItem().getAttribute('aria-checked')).toBe('true');
+
+      getMenu().querySelector<HTMLElement>('[data-action="reset-defaults"]')!.click();
+      expect(getState().ignoreUntrackedFiles).toBe(false);
+      expect(getWorkspaceItem().getAttribute('aria-checked')).toBe('false');
     });
   });
 });

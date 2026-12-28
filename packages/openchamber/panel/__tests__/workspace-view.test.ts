@@ -6,6 +6,7 @@ import {
   createInitialState,
   stateManager,
   getState,
+  setState,
   type WorkspaceStatus,
   NAV_DIFF_FILE_EVENT,
   NAV_DIFF_CHANGE_EVENT,
@@ -159,6 +160,81 @@ describe('createWorkspaceView', () => {
     service.getWorkspaceStatus.mockResolvedValue({ ...baseStatus, staged: [], unstaged: [] });
     await view.refreshNow();
     expect(() => view.focusFilter()).not.toThrow();
+  });
+
+  it('忽略未跟踪文件：即时隐藏列表与大窗口条目，显示提示并可一键恢复', async () => {
+    const service = createService();
+    const { view } = setup(service);
+    await view.refreshNow();
+    expect(document.querySelector('[data-path="u2.ts"]')).not.toBeNull();
+    const callsBefore = service.getWorkspaceStatus.mock.calls.length;
+
+    setState(s => { s.ignoreUntrackedFiles = true; });
+    expect(document.querySelector('.gm-workspace-section--unstaged [data-path="u2.ts"]')).toBeNull();
+    expect(document.querySelector('.gm-workspace-section--unstaged [data-path="u1.ts"]')).not.toBeNull();
+    expect(document.querySelector('.gm-workspace-section--staged [data-path="s.ts"]')).not.toBeNull();
+    // 切换偏好即时生效，不需要重新请求服务
+    expect(service.getWorkspaceStatus.mock.calls.length).toBe(callsBefore);
+    const hint = document.querySelector('[data-role="ignore-untracked-hint"]') as HTMLElement;
+    expect(hint.hidden).toBe(false);
+    expect(hint.textContent).toContain(t('workspace.ignoredUntracked', { n: 1 }));
+
+    // 本地更改大窗口同样不包含被忽略的未跟踪文件
+    (document.querySelector('.gm-workspace-diff-preview [data-action="expand"]') as HTMLElement).click();
+    const windowEl = document.getElementById('git-file-diff-window') as HTMLElement;
+    expect(windowEl).not.toBeNull();
+    expect(windowEl.querySelector('[data-key="unstaged:u2.ts"]')).toBeNull();
+    expect(windowEl.querySelector('[data-key="unstaged:u1.ts"]')).not.toBeNull();
+    (windowEl.querySelector('[data-action="close"]') as HTMLElement).click();
+
+    // 一键恢复：重新显示未跟踪文件并隐藏提示
+    (hint.querySelector('[data-action="show-untracked-files"]') as HTMLElement).click();
+    expect(getState().ignoreUntrackedFiles).toBe(false);
+    expect(document.querySelector('.gm-workspace-section--unstaged [data-path="u2.ts"]')).not.toBeNull();
+    expect((document.querySelector('[data-role="ignore-untracked-hint"]') as HTMLElement).hidden).toBe(true);
+  });
+
+  it('忽略未跟踪文件后只要还有未跟踪改动就仍显示干净态与忽略提示', async () => {
+    const service = createService();
+    service.getWorkspaceStatus.mockResolvedValue({
+      ...baseStatus,
+      staged: [],
+      unstaged: [{ path: 'only-untracked.ts', status: 'untracked' }],
+    });
+    setState(s => { s.ignoreUntrackedFiles = true; });
+    const { view } = setup(service);
+
+    const status = await view.refreshNow();
+    expect(status?.unstaged).toEqual([]);
+    expect(getState().workspace.status?.unstaged).toEqual([]);
+    const clean = document.querySelector('.gm-workspace-clean') as HTMLElement;
+    expect(clean.hidden).toBe(false);
+    const hint = document.querySelector('[data-role="ignore-untracked-hint"]') as HTMLElement;
+    expect(hint.hidden).toBe(false);
+    expect(hint.textContent).toContain(t('workspace.ignoredUntracked', { n: 1 }));
+  });
+
+  it('忽略未跟踪文件时「全部暂存」只暂存可见的已跟踪文件，不调用 stageAll', async () => {
+    const service = createService();
+    service.stageFiles.mockResolvedValue({
+      success: true,
+      status: {
+        ...baseStatus,
+        staged: [...baseStatus.staged, baseStatus.unstaged[0]],
+        unstaged: [baseStatus.unstaged[1]],
+      },
+    });
+    setState(s => { s.ignoreUntrackedFiles = true; });
+    const { view } = setup(service);
+    await view.refreshNow();
+
+    (document.querySelector('.gm-workspace-section--unstaged [data-action="all"]') as HTMLElement).click();
+    await vi.waitFor(() => {
+      expect(service.stageFiles).toHaveBeenCalledWith('/repo', ['u1.ts']);
+    });
+    expect(service.stageAll).not.toHaveBeenCalled();
+    // 操作返回的新状态仍过滤掉隐藏的未跟踪文件
+    expect(document.querySelector('.gm-workspace-section--unstaged [data-path="u2.ts"]')).toBeNull();
   });
 
   it('按条目是否为空切换分区空态类', async () => {
@@ -618,7 +694,8 @@ describe('createWorkspaceView', () => {
     const entry = getState().workspace.status?.unstaged.find(item => item.path === 'u2.ts');
     expect(entry?.additions).toBe(7);
     expect(entry?.deletions).toBe(0);
-    expect(document.querySelector('[data-path="u2.ts"] .gm-file-diff-additions')?.textContent).toBe('+7');
+    expect(document.querySelector('[data-path="u2.ts"] .gm-file-diff-additions')).toBeNull();
+    expect(document.querySelector('.gm-file-diff-preview-title .gm-file-diff-additions')?.textContent).toBe('+7');
   });
 
   it('连续 3 次刷新失败显示提示条，恢复成功后隐藏', async () => {
@@ -1293,6 +1370,32 @@ describe('createWorkspaceView', () => {
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(document.getElementById('git-file-diff-window')).toBeNull();
+  });
+
+  it('本地更改大窗口右键文件行弹出与内联一致的工作区菜单，可直接暂存', async () => {
+    const service = createService();
+    const { view } = setup(service);
+    await view.refreshNow();
+
+    (document.querySelector('.gm-workspace-diff-preview [data-action="expand"]') as HTMLElement).click();
+    await vi.waitFor(() => {
+      expect(service.getWorkspaceDiff).toHaveBeenCalledWith('/repo', 'u1.ts', 'unstaged');
+    });
+    const windowEl = document.getElementById('git-file-diff-window') as HTMLElement;
+    const row = windowEl.querySelector('[data-key="unstaged:u1.ts"]') as HTMLElement;
+    expect(row).not.toBeNull();
+
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 });
+    row.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    const menu = document.querySelector('#gm-workspace-menu') as HTMLElement;
+    expect(menu).not.toBeNull();
+    expect(menu.classList.contains('gm-workspace-menu')).toBe(true);
+    expect(menu.querySelector('[data-action="stage"]')).not.toBeNull();
+    (menu.querySelector('[data-action="stage"]') as HTMLElement).click();
+    await vi.waitFor(() => {
+      expect(service.stageFiles).toHaveBeenCalledWith('/repo', ['u1.ts']);
+    });
   });
 
   it('同一文件同时在未暂存与已暂存时，大窗口区分两侧并分别加载', async () => {
