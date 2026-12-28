@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { getRepoChangeId } from "./repo-watch";
+import { getRepoChangeId, waitForRepoChange } from "./repo-watch";
 import { realpathSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
 import {
@@ -53,12 +53,13 @@ import {
   getFileHistoryUpTo,
   assertRepoRelativePath,
   assertSafeRevision,
-  fetch as fetchRemote,
+  fetchWithOptions,
   pull,
   updateBranches,
   pullRemoteIntoCurrent,
-  push,
+  pushWithOptions,
   forcePush,
+  getBranchSyncStatuses,
   listTrackedFiles,
   findMyBranches,
   isHeadCommit,
@@ -96,11 +97,16 @@ import {
   skipOperation,
   isSequenceOperation,
   getConflictDiff,
+  getConflictSides,
+  resolveConflictWithContent,
   resolveWithCurrent,
   resolveWithIncoming,
   markResolved,
+  applyPartialStage,
+  getRebasePlan,
+  executeInteractiveRebase,
 } from "../../core/dist/index.js";
-import type { ConflictDiffSide, LogOptions, SequenceOperation } from "../../core/dist/index.js";
+import type { ConflictDiffSide, LogOptions, SequenceOperation, RebasePlanEntry } from "../../core/dist/index.js";
 
 /** 获取环境变量 */
 const PORT = parseInt(process.env.OPENCHAMBER_SERVICE_PORT || "0", 10);
@@ -456,6 +462,54 @@ function readConflictResolveAction(value: unknown): ConflictResolveAction | null
   return value === "ours" || value === "theirs" || value === "mark-resolved" ? value : null;
 }
 
+/** 读取逐行/按块暂存选择：hunks 与 lines 为非负整数数组 */
+function readPartialSelection(value: unknown): { hunks?: number[]; lines?: number[] } | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const parse = (raw: unknown): number[] | null | undefined => {
+    if (raw === undefined) return undefined;
+    if (!Array.isArray(raw) || raw.length > 5000) return null;
+    const out: number[] = [];
+    for (const item of raw) {
+      if (typeof item !== "number" || !Number.isSafeInteger(item) || item < 0) return null;
+      out.push(item);
+    }
+    return out;
+  };
+  const hunks = parse(record.hunks);
+  if (hunks === null) return null;
+  const lines = parse(record.lines);
+  if (lines === null) return null;
+  if ((!hunks || hunks.length === 0) && (!lines || lines.length === 0)) return null;
+  return {
+    ...(hunks && hunks.length > 0 ? { hunks } : {}),
+    ...(lines && lines.length > 0 ? { lines } : {}),
+  };
+}
+
+/** 读取交互式变基计划条目 */
+function readRebaseEntries(value: unknown): RebasePlanEntry[] | null {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 1000) return null;
+  const allowed = new Set(['pick', 'reword', 'edit', 'squash', 'fixup', 'drop']);
+  const entries: RebasePlanEntry[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+    const record = item as Record<string, unknown>;
+    const hash = record.hash;
+    const action = record.action;
+    if (typeof hash !== "string" || !/^[0-9a-fA-F]{4,40}$/.test(hash)) return null;
+    if (typeof action !== "string" || !allowed.has(action)) return null;
+    const message = record.message;
+    if (message !== undefined && (typeof message !== "string" || message.length > 10000)) return null;
+    entries.push({
+      hash,
+      action: action as RebasePlanEntry['action'],
+      ...(typeof message === "string" ? { message } : {}),
+    });
+  }
+  return entries;
+}
+
 /** /git-log 单次请求的条数上限：需覆盖面板「按已加载条数重取」与跳转分页查找的用量（2000 条） */
 const MAX_LOG_LIMIT = 5000;
 /** 日志查询文本类参数（搜索词 / 作者 / 日期）的长度上限 */
@@ -671,6 +725,8 @@ const LOCKED_WRITE_ROUTES = new Set([
   "/git-operation-abort",
   "/git-operation-skip",
   "/git-conflict-resolve",
+  "/git-conflict-apply",
+  "/git-partial-stage",
 ]);
 
 /** 需要引用安全校验的路由字段：值会作为 revision/分支名传给 git */
@@ -714,6 +770,8 @@ const REVISION_FIELDS: Record<string, string[]> = {
   "/git-file-apply": ["hash"],
   "/git-worktree-add": ["branch", "startPoint"],
   "/git-push": ["remote", "branch", "localBranch"],
+  "/git-fetch": ["remote", "branch"],
+  "/git-rebase-execute": ["base"],
   "/git-pull-into-current": ["remote", "branch"],
 };
 
@@ -817,6 +875,16 @@ async function dispatchRoute(
         // 外部 git 操作监听：面板低频轮询变更序号，变化后再刷新数据
         return Response.json(await getRepoChangeId(directory));
       }
+      case "/git-watch": {
+        // 文件系统 watcher 长轮询：since 与当前一致时挂起等待变更（最长 timeoutMs，默认 8s）
+        const since = typeof body.since === "string" ? body.since : null;
+        const rawTimeout = typeof body.timeoutMs === "number" ? body.timeoutMs : 8000;
+        const timeoutMs = Math.max(0, Math.min(25000, Math.floor(rawTimeout)));
+        return Response.json(await waitForRepoChange(directory, since, timeoutMs));
+      }
+      case "/git-branch-sync": {
+        return Response.json(await getBranchSyncStatuses({ cwd: directory }));
+      }
       case "/git-version": {
         // 供面板核对本机 git 是否满足最低版本（UOS 自带 2.20.1）
         const version = await getGitVersion({ cwd: directory });
@@ -877,6 +945,18 @@ async function dispatchRoute(
           if (invalid) return new Response(`Invalid path: ${invalid}`, { status: 400 });
           await unstage(paths, { cwd: directory });
         }
+        return Response.json({ success: true, status: await getWorkspaceStatus({ cwd: directory }) });
+      }
+      case "/git-partial-stage": {
+        const path = typeof body.path === "string" ? body.path : "";
+        if (!path) return new Response("Invalid path", { status: 400 });
+        const invalid = invalidRepoPath([path]);
+        if (invalid) return new Response(`Invalid path: ${invalid}`, { status: 400 });
+        const section = body.section === "staged" || body.section === "unstaged" ? body.section : null;
+        if (!section) return new Response("Invalid section", { status: 400 });
+        const selection = readPartialSelection(body.selection);
+        if (!selection) return new Response("Invalid selection", { status: 400 });
+        await applyPartialStage(path, section, selection, { cwd: directory });
         return Response.json({ success: true, status: await getWorkspaceStatus({ cwd: directory }) });
       }
       case "/git-discard": {
@@ -1088,7 +1168,36 @@ async function dispatchRoute(
         return Response.json({ success: true });
       }
       case "/git-rebase": {
+        // 变基到指定分支（后台任务，前端轮询 /git-job-status）
         const jobId = startExclusiveRepoJob(directory, () => rebase(body.branch as string, { cwd: directory, timeout: LONG_OP_TIMEOUT_MS }));
+        if (!jobId) return repoBusyResponse();
+        return Response.json({ jobId }, { status: 202 });
+      }
+      case "/git-rebase-plan": {
+        const base = typeof body.base === "string" && body.base ? body.base : null;
+        if (base) {
+          try {
+            assertSafeRevision(base);
+          } catch {
+            return new Response("Invalid base", { status: 400 });
+          }
+        }
+        return Response.json(await getRebasePlan(base, { cwd: directory }));
+      }
+      case "/git-rebase-execute": {
+        const base = typeof body.base === "string" && body.base ? body.base : null;
+        if (base) {
+          try {
+            assertSafeRevision(base);
+          } catch {
+            return new Response("Invalid base", { status: 400 });
+          }
+        }
+        const entries = readRebaseEntries(body.entries);
+        if (!entries) return new Response("Invalid entries", { status: 400 });
+        const jobId = startExclusiveRepoJob(directory, () =>
+          executeInteractiveRebase(base, entries, { cwd: directory, timeout: LONG_OP_TIMEOUT_MS }),
+        );
         if (!jobId) return repoBusyResponse();
         return Response.json({ jobId }, { status: 202 });
       }
@@ -1166,6 +1275,24 @@ async function dispatchRoute(
         if (action === "ours") await resolveWithCurrent(path, { cwd: directory });
         else if (action === "theirs") await resolveWithIncoming(path, { cwd: directory });
         else await markResolved(path, { cwd: directory });
+        return Response.json({ success: true, status: await getWorkspaceStatus({ cwd: directory }) });
+      }
+      case "/git-conflict-sides": {
+        const conflictPath = typeof body.path === "string" ? body.path : "";
+        if (!conflictPath) return new Response("Invalid path", { status: 400 });
+        const invalid = invalidRepoPath([conflictPath]);
+        if (invalid) return new Response(`Invalid path: ${invalid}`, { status: 400 });
+        return Response.json(await getConflictSides(conflictPath, { cwd: directory }));
+      }
+      case "/git-conflict-apply": {
+        const path = typeof body.path === "string" ? body.path : "";
+        if (!path) return new Response("Invalid path", { status: 400 });
+        const invalid = invalidRepoPath([path]);
+        if (invalid) return new Response(`Invalid path: ${invalid}`, { status: 400 });
+        if (typeof body.content !== "string" || body.content.length > 2 * 1024 * 1024) {
+          return new Response("Invalid content", { status: 400 });
+        }
+        await resolveConflictWithContent(path, body.content, { cwd: directory });
         return Response.json({ success: true, status: await getWorkspaceStatus({ cwd: directory }) });
       }
       case "/git-branch-diff": {
@@ -1404,19 +1531,55 @@ async function dispatchRoute(
         const branch = typeof body.branch === "string" && body.branch ? body.branch : undefined;
         const localBranch = typeof body.localBranch === "string" && body.localBranch ? body.localBranch : undefined;
         const setUpstream = body.setUpstream === true;
+        const dryRun = body.dryRun === true;
+        const forceWithLease = body.forceWithLease === true;
         if (remote) assertSafeRevision(remote);
         if (branch) assertSafeRevision(branch);
         if (localBranch) assertSafeRevision(localBranch);
-        // 本地分支名与远端目标分支名不同时用 refspec，避免 git push 按本地同名分支解析
-        const target = branch && localBranch && localBranch !== branch
-          ? `${localBranch}:${branch}`
-          : branch;
-        const jobId = startExclusiveRepoJob(directory, () => push({ cwd: directory, timeout: LONG_OP_TIMEOUT_MS }, remote, target, setUpstream));
+        let tags: boolean | string[] | undefined;
+        if (body.tags === true) {
+          tags = true;
+        } else if (Array.isArray(body.tags)) {
+          const tagList: string[] = [];
+          for (const item of body.tags) {
+            if (typeof item !== "string" || !item || item.length > 200) {
+              return new Response("Invalid tags", { status: 400 });
+            }
+            try {
+              assertSafeRevision(item);
+            } catch {
+              return new Response("Invalid tags", { status: 400 });
+            }
+            tagList.push(item);
+          }
+          if (tagList.length > 0) tags = tagList;
+        } else if (body.tags !== undefined) {
+          return new Response("Invalid tags", { status: 400 });
+        }
+        const jobId = startExclusiveRepoJob(directory, () => pushWithOptions(
+          { cwd: directory, timeout: LONG_OP_TIMEOUT_MS },
+          {
+            ...(remote ? { remote } : {}),
+            ...(branch ? { branch } : {}),
+            ...(localBranch ? { localBranch } : {}),
+            ...(setUpstream ? { setUpstream: true } : {}),
+            ...(tags !== undefined ? { tags } : {}),
+            ...(dryRun ? { dryRun: true } : {}),
+            ...(forceWithLease ? { forceWithLease: true } : {}),
+          },
+        ));
         if (!jobId) return repoBusyResponse();
         return Response.json({ jobId }, { status: 202 });
       }
       case "/git-force-push": {
-        const jobId = startExclusiveRepoJob(directory, () => forcePush({ cwd: directory, timeout: LONG_OP_TIMEOUT_MS }));
+        const remote = typeof body.remote === "string" && body.remote ? body.remote : undefined;
+        const branch = typeof body.branch === "string" && body.branch ? body.branch : undefined;
+        const dryRun = body.dryRun === true;
+        if (remote) assertSafeRevision(remote);
+        if (branch) assertSafeRevision(branch);
+        const jobId = startExclusiveRepoJob(directory, () =>
+          forcePush({ cwd: directory, timeout: LONG_OP_TIMEOUT_MS }, remote, branch, { ...(dryRun ? { dryRun: true } : {}) }),
+        );
         if (!jobId) return repoBusyResponse();
         return Response.json({ jobId }, { status: 202 });
       }
@@ -1497,8 +1660,26 @@ async function dispatchRoute(
         return Response.json(await getStashFiles(index, { cwd: directory }));
       }
       case "/git-fetch": {
-        // 不写死 origin：按当前分支 upstream 所属远程解析（fork 工作流可能只有 upstream/fork/gitlab）
-        const jobId = startExclusiveRepoJob(directory, () => fetchRemote({ cwd: directory, timeout: LONG_OP_TIMEOUT_MS }, undefined, undefined, true));
+        // 不写死 origin：按当前分支 upstream 所属远程解析；支持 prune/tags/all/dryRun 选项
+        const remote = typeof body.remote === "string" && body.remote ? body.remote : undefined;
+        const branch = typeof body.branch === "string" && body.branch ? body.branch : undefined;
+        if (remote) assertSafeRevision(remote);
+        if (branch) assertSafeRevision(branch);
+        const prune = body.prune !== false;
+        const tags = body.tags === true;
+        const all = body.all === true;
+        const dryRun = body.dryRun === true;
+        const jobId = startExclusiveRepoJob(directory, () => fetchWithOptions(
+          { cwd: directory, timeout: LONG_OP_TIMEOUT_MS },
+          {
+            ...(remote ? { remote } : {}),
+            ...(branch ? { branch } : {}),
+            prune,
+            ...(tags ? { tags: true } : {}),
+            ...(all ? { all: true } : {}),
+            ...(dryRun ? { dryRun: true } : {}),
+          },
+        ));
         if (!jobId) return repoBusyResponse();
         return Response.json({ jobId }, { status: 202 });
       }
