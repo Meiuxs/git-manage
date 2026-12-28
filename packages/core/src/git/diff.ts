@@ -50,13 +50,15 @@ function parseDiffLine(
   line: string,
   lineType: DiffLine['type'],
   newLineNum: number,
-  oldLineNum: number
+  oldLineNum: number,
+  hunkIndex?: number,
 ): DiffLine {
   return {
     type: lineType,
     content: line.substring(1),
     newLine: lineType !== 'delete' ? newLineNum : undefined,
     oldLine: lineType !== 'add' ? oldLineNum : undefined,
+    ...(hunkIndex !== undefined ? { hunkIndex } : {}),
   };
 }
 
@@ -72,12 +74,14 @@ function parseUnifiedDiff(diffOutput: string): DiffLine[] {
   let inHunk = false;
   let oldRemaining = 0;
   let newRemaining = 0;
+  let hunkIndex = -1;
 
   for (const line of diffOutput.split('\n')) {
     // 解析 hunk 头部
     if (line.startsWith('@@')) {
       const match = line.match(/@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
       if (match) {
+        hunkIndex += 1;
         oldLineNum = parseInt(match[1], 10) - 1;
         newLineNum = parseInt(match[3], 10) - 1;
         oldRemaining = match[2] === undefined ? 1 : parseInt(match[2], 10);
@@ -96,16 +100,16 @@ function parseUnifiedDiff(diffOutput: string): DiffLine[] {
 
     if (line.startsWith('+')) {
       newLineNum++;
-      lines.push(parseDiffLine(line, 'add', newLineNum, oldLineNum));
+      lines.push(parseDiffLine(line, 'add', newLineNum, oldLineNum, hunkIndex));
       newRemaining -= 1;
     } else if (line.startsWith('-')) {
       oldLineNum++;
-      lines.push(parseDiffLine(line, 'delete', newLineNum, oldLineNum));
+      lines.push(parseDiffLine(line, 'delete', newLineNum, oldLineNum, hunkIndex));
       oldRemaining -= 1;
     } else if (line.startsWith(' ')) {
       newLineNum++;
       oldLineNum++;
-      lines.push(parseDiffLine(line, 'context', newLineNum, oldLineNum));
+      lines.push(parseDiffLine(line, 'context', newLineNum, oldLineNum, hunkIndex));
       oldRemaining -= 1;
       newRemaining -= 1;
     } else {

@@ -1,3 +1,5 @@
+import { stat } from 'node:fs/promises';
+import { isAbsolute, join, resolve } from 'node:path';
 import { gitExec, gitExecStrict } from './executor.js';
 import { resolveCurrentBranch } from './current-branch.js';
 import { getBranchUpstream } from './branches.js';
@@ -169,6 +171,57 @@ export async function resolveCurrentRemote(options: GitCommandOptions): Promise<
   return null;
 }
 
+/** Fetch 选项：远程/分支/裁剪/标签/全部远程/演练 */
+export interface FetchOptions {
+  /** 目标远程名（省略时按 upstream/origin 解析；all=true 时忽略） */
+  remote?: string;
+  /** 目标分支名（可选，需要与 remote 一起使用） */
+  branch?: string;
+  /** 删除远端已不存在的跟踪分支（--prune） */
+  prune?: boolean;
+  /** 同时获取标签（--tags） */
+  tags?: boolean;
+  /** 抓取全部远程（--all） */
+  all?: boolean;
+  /** 仅演练不实际更新引用（--dry-run） */
+  dryRun?: boolean;
+}
+
+/**
+ * 拉取远程更改（可选项版本）
+ * @param options - Git 命令选项
+ * @param opts - Fetch 选项
+ */
+export async function fetchWithOptions(
+  options: GitCommandOptions,
+  opts: FetchOptions = {}
+): Promise<void> {
+  const args: string[] = ['fetch'];
+  if (opts.all) args.push('--all');
+  if (opts.prune) args.push('--prune');
+  if (opts.tags) args.push('--tags');
+  if (opts.dryRun) args.push('--dry-run');
+
+  if (opts.all) {
+    if (opts.remote || opts.branch) throw new Error('fetch --all 不能同时指定 remote/branch');
+    await gitExecStrict(args, options);
+    return;
+  }
+
+  const targetRemote = opts.remote || await resolveCurrentRemote(options);
+  if (!targetRemote) {
+    const remoteNames = await listRemoteNames(options);
+    if (remoteNames.length > 1) {
+      await gitExecStrict([...args, '--all'], options);
+      return;
+    }
+    // 保持与 git 自身一致的错误语义，便于上层归类为「远程仓库不存在」
+    throw new Error("no such remote: no remote repository configured");
+  }
+  if (opts.branch) await gitExecStrict(args.concat(targetRemote, opts.branch), options);
+  else await gitExecStrict(args.concat(targetRemote), options);
+}
+
 /**
  * 拉取远程更改
  * @param options - Git 命令选项
@@ -183,23 +236,11 @@ export async function fetch(
   branch?: string,
   prune: boolean = false
 ): Promise<void> {
-  const targetRemote = remote ?? await resolveCurrentRemote(options);
-  if (!targetRemote) {
-    const remoteNames = await listRemoteNames(options);
-    if (remoteNames.length > 1) {
-      await gitExecStrict(['fetch', ...(prune ? ['--prune'] : []), '--all'], options);
-      return;
-    }
-    // 保持与 git 自身一致的错误语义，便于上层归类为「远程仓库不存在」
-    throw new Error("no such remote: no remote repository configured");
-  }
-  const args = [
-    'fetch',
-    ...(prune ? ['--prune'] : []),
-    targetRemote,
-    ...(branch ? [branch] : []),
-  ];
-  await gitExecStrict(args, options);
+  await fetchWithOptions(options, {
+    ...(remote ? { remote } : {}),
+    ...(branch ? { branch } : {}),
+    prune,
+  });
 }
 
 /**
@@ -217,6 +258,80 @@ export async function pull(
   await gitExecStrict(args, options);
 }
 
+/** Push 选项：远程/分支/upstream/标签/演练/强推租约 */
+export interface PushOptions {
+  /** 目标远程名 */
+  remote?: string;
+  /** 远端目标分支名 */
+  branch?: string;
+  /** 本地来源分支名（与 branch 不同时生成 refspec） */
+  localBranch?: string;
+  /** 使用 -u 设置 upstream（需要 branch 或 localBranch） */
+  setUpstream?: boolean;
+  /** true 推送所有标签（--tags）；字符串数组推送指定标签 */
+  tags?: boolean | string[];
+  /** 仅演练不实际推送（--dry-run） */
+  dryRun?: boolean;
+  /** 使用 --force-with-lease 推送（需调用方先确认） */
+  forceWithLease?: boolean;
+}
+
+/**
+ * 推送到远程（可选项版本）
+ * 始终使用 --force-with-lease 而不是裸 --force；无显式目标且已配置 upstream 时
+ * 仍直接交给 git 按 upstream 推送，保持原有行为。
+ */
+export async function pushWithOptions(
+  options: GitCommandOptions,
+  opts: PushOptions = {}
+): Promise<void> {
+  const tagNames = Array.isArray(opts.tags) ? opts.tags.filter(Boolean) : [];
+  const pushAllTags = opts.tags === true;
+  const hasExplicitTarget = Boolean(opts.remote || opts.branch || opts.localBranch || opts.setUpstream || pushAllTags || tagNames.length > 0);
+  if (opts.setUpstream && !opts.branch && !opts.localBranch) {
+    throw new Error('设置 upstream 时必须指定分支');
+  }
+
+  const baseFlags: string[] = [];
+  if (opts.dryRun) baseFlags.push('--dry-run');
+  if (opts.forceWithLease) baseFlags.push('--force-with-lease');
+
+  if (!hasExplicitTarget) {
+    const currentBranch = await resolveCurrentBranch(options);
+    if (currentBranch !== 'HEAD') {
+      try {
+        const upstream = await getBranchUpstream(currentBranch, options);
+        if (upstream) {
+          await gitExecStrict(['push', ...baseFlags], options);
+          return;
+        }
+      } catch {
+        // 忽略解析失败，走远程回退
+      }
+    }
+  }
+
+  let targetRemote = opts.remote;
+  if (!targetRemote) {
+    targetRemote = await resolveCurrentRemote(options) ?? undefined;
+    if (!targetRemote) {
+      throw new Error('no such remote: no remote repository configured');
+    }
+  }
+
+  const args = ['push', ...baseFlags];
+  if (opts.setUpstream) args.push('-u');
+  if (pushAllTags) args.push('--tags');
+  args.push(targetRemote);
+  const remoteBranch = opts.branch || opts.localBranch;
+  const refspec = opts.branch && opts.localBranch && opts.localBranch !== opts.branch
+    ? `${opts.localBranch}:${opts.branch}`
+    : remoteBranch;
+  if (refspec) args.push(refspec);
+  for (const tag of tagNames) args.push(`refs/tags/${tag}`);
+  await gitExecStrict(args, options);
+}
+
 /**
  * 推送到远程
  * @param options - Git 命令选项
@@ -230,72 +345,28 @@ export async function push(
   branch?: string,
   setUpstream: boolean = false
 ): Promise<void> {
-  // `-u` 只对显式分支有意义：`git push -u origin` 无法确定要跟踪哪个分支
-  if (setUpstream && !branch) throw new Error('设置 upstream 时必须指定分支');
-
-  let targetRemote = remote;
-  if (!targetRemote) {
-    if (!branch && !setUpstream) {
-      // 无任何显式参数：若有 upstream，直接交给 git 按 upstream（远程名与分支名都可不同）
-      const currentBranch = await resolveCurrentBranch(options);
-      if (currentBranch !== 'HEAD') {
-        try {
-          const upstream = await getBranchUpstream(currentBranch, options);
-          if (upstream) {
-            await gitExecStrict(['push'], options);
-            return;
-          }
-        } catch {
-          // 忽略解析失败，走远程回退
-        }
-      }
-    }
-    targetRemote = await resolveCurrentRemote(options) ?? undefined;
-    if (!targetRemote) {
-      throw new Error('no such remote: no remote repository configured');
-    }
-  }
-
-  const args = ['push', ...(setUpstream ? ['-u'] : []), targetRemote, ...(branch ? [branch] : [])];
-  await gitExecStrict(args, options);
+  await pushWithOptions(options, {
+    ...(remote ? { remote } : {}),
+    ...(branch ? { branch } : {}),
+    ...(setUpstream ? { setUpstream: true } : {}),
+  });
 }
 
 /**
- * 强制推送到远程
- * @param options - Git 命令选项
- * @param remote - 远程名称；省略时按当前分支 upstream 解析
- * @param branch - 分支名称（默认当前分支 upstream 的分支）
+ * 强制推送到远程（使用 --force-with-lease，可指定 dry-run 等）
  */
 export async function forcePush(
   options: GitCommandOptions,
   remote?: string,
-  branch?: string
+  branch?: string,
+  extra: { dryRun?: boolean } = {}
 ): Promise<void> {
-  let targetRemote = remote;
-  if (!targetRemote && !branch) {
-    const currentBranch = await resolveCurrentBranch(options);
-    if (currentBranch !== 'HEAD') {
-      try {
-        const upstream = await getBranchUpstream(currentBranch, options);
-        if (upstream) {
-          // 优先使用 --force-with-lease：远端在本地 fetch 之后被他人更新时拒绝覆盖，避免静默丢失提交
-          await gitExecStrict(['push', '--force-with-lease'], options);
-          return;
-        }
-      } catch {
-        // 忽略解析失败，走远程回退
-      }
-    }
-  }
-  if (!targetRemote) {
-    targetRemote = await resolveCurrentRemote(options) ?? undefined;
-    if (!targetRemote) {
-      throw new Error('no such remote: no remote repository configured');
-    }
-  }
-  // 与 upstream 路径一致：用 --force-with-lease 替代裸 --force，强推前校验远端未被他人推进
-  const args = ['push', '--force-with-lease', targetRemote, ...(branch ? [branch] : [])];
-  await gitExecStrict(args, options);
+  await pushWithOptions(options, {
+    ...(remote ? { remote } : {}),
+    ...(branch ? { branch } : {}),
+    ...(extra.dryRun ? { dryRun: true } : {}),
+    forceWithLease: true,
+  });
 }
 
 /**
@@ -314,4 +385,67 @@ export async function setUpstream(
     ['branch', `--set-upstream-to=${remote}/${currentBranch}`, currentBranch],
     options
   );
+}
+
+
+/** 分支同步状态（全部分支的 ahead/behind） */
+export interface BranchSyncStatus {
+  name: string;
+  isRemote: boolean;
+  upstream?: string;
+  ahead: number;
+  behind: number;
+}
+
+/** 读取全部本地/远程分支的跟踪 ahead/behind 与最近一次 fetch 时间 */
+export async function getBranchSyncStatuses(
+  options: GitCommandOptions
+): Promise<{ branches: BranchSyncStatus[]; lastFetchAt: number | null }> {
+  const [refsResult, fetchAt] = await Promise.all([
+    gitExec(
+      ['for-each-ref', '--format=%(refname:short)\t%(upstream:short)\t%(upstream:track,nobracket)', 'refs/heads', 'refs/remotes'],
+      options
+    ),
+    getLastFetchAt(options),
+  ]);
+  const branches: BranchSyncStatus[] = [];
+  for (const line of refsResult.stdout.split('\n')) {
+    if (!line) continue;
+    const parts = line.split('\t');
+    const name = parts[0] || '';
+    if (!name || name.endsWith('/HEAD')) continue;
+    const upstream = parts[1] || undefined;
+    const track = parts[2] || '';
+    const aheadMatch = /ahead (\d+)/.exec(track);
+    const behindMatch = /behind (\d+)/.exec(track);
+    branches.push({
+      name,
+      isRemote: false,
+      ...(upstream ? { upstream } : {}),
+      ahead: aheadMatch ? Number(aheadMatch[1]) : 0,
+      behind: behindMatch ? Number(behindMatch[1]) : 0,
+    });
+  }
+  const localResult = await gitExec(['for-each-ref', '--format=%(refname:short)', 'refs/heads'], options);
+  const locals = new Set(localResult.stdout.split('\n').filter(Boolean));
+  for (const branch of branches) branch.isRemote = !locals.has(branch.name);
+  return { branches, lastFetchAt: fetchAt };
+}
+
+/**
+ * 读取最近一次 fetch 的时间（.git/FETCH_HEAD 修改时间）
+ * @param options Git 命令选项
+ * @returns 毫秒时间戳；未 fetch 过或读取失败返回 null
+ */
+export async function getLastFetchAt(options: GitCommandOptions): Promise<number | null> {
+  try {
+    const gitDirResult = await gitExec(['rev-parse', '--git-dir'], options);
+    if (gitDirResult.exitCode !== 0 || !gitDirResult.stdout.trim()) return null;
+    const raw = gitDirResult.stdout.trim();
+    const gitDir = isAbsolute(raw) ? raw : resolve(options.cwd, raw);
+    const info = await stat(join(gitDir, 'FETCH_HEAD'));
+    return Number.isFinite(info.mtimeMs) ? info.mtimeMs : null;
+  } catch {
+    return null;
+  }
 }

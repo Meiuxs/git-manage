@@ -167,6 +167,8 @@ export interface DiffLine {
   newLine?: number;
   /** 旧文件行号 */
   oldLine?: number;
+  /** 所属 git hunk 序号（0 起，仅逐文件 patch 解析时提供） */
+  hunkIndex?: number;
 }
 
 /**

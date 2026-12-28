@@ -179,9 +179,14 @@ export {
   pull,
   push,
   forcePush,
+  fetchWithOptions,
+  pushWithOptions,
+  getBranchSyncStatuses,
+  getLastFetchAt,
   resolveCurrentRemote,
   setUpstream,
 } from './git/remote.js';
+export type { FetchOptions, PushOptions, BranchSyncStatus } from './git/remote.js';
 
 // 冲突解决
 export {
@@ -206,6 +211,28 @@ export {
   isSequenceOperation,
   getConflictDiff,
 } from './git/conflict.js';
+
+// 冲突三方内容与合并结果写回（三方合并编辑器）
+export { getConflictSides, resolveConflictWithContent } from './git/conflict-sides.js';
+export type { ConflictSides } from './git/conflict-sides.js';
+
+// 逐行 / 按块暂存
+export {
+  parsePatchHunks,
+  buildPartialPatch,
+  getPartialPatch,
+  applyPartialStage,
+} from './git/staging-patch.js';
+export type {
+  PartialStageSection,
+  PartialStageSelection,
+  ParsedPatch,
+  ParsedPatchHunk,
+} from './git/staging-patch.js';
+
+// 交互式变基
+export { getRebasePlan, executeInteractiveRebase } from './git/interactive-rebase.js';
+export type { RebaseAction, RebaseCommit, RebasePlanEntry } from './git/interactive-rebase.js';
 
 // 分支更新（对齐 IDEA Update Branch / Pull into Current）
 export {
