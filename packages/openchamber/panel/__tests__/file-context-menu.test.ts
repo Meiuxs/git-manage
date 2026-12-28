@@ -349,7 +349,10 @@ describe('file-context-menu', () => {
 
       const overlay = document.getElementById('git-file-diff-window');
       expect(overlay).toBeTruthy();
-      expect(overlay!.textContent).toContain('src/app.ts');
+      const row = overlay!.querySelector('[data-path="src/app.ts"]') as HTMLElement;
+      expect(row.querySelector('.gm-file-path-name')?.textContent).toBe('app.ts');
+      expect(row.querySelector('.gm-file-path-dir')?.textContent).toBe('src');
+      expect(row.getAttribute('title')).toBe('src/app.ts');
       expect(document.getElementById('git-file-context-menu')).toBeNull();
     });
 

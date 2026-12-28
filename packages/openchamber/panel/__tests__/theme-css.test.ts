@@ -403,6 +403,19 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
     expect(css).toMatch(/\.gm-workspace-dir\s*\{[^}]*font-size:\s*var\(--gm-text-sm\)/);
   });
 
+  it('变更文件路径文件名优先：目录弱化后置并优先让出宽度，覆盖列表/比较/预览', () => {
+    // 列表行、分支比较行与预览标题共用同一套弹性路径布局，避免长目录挤掉文件名
+    expect(css).toMatch(/\.gm-file-diff-path,\s*\.gm-compare-file-path,\s*\.gm-file-diff-preview-path\s*\{[^}]*display:\s*flex[^}]*min-width:\s*0/);
+    expect(css).toMatch(/\.gm-file-diff-path\s*\{[^}]*flex:\s*1/);
+    // 文件名主文本：仅在自身超长且目录已让出宽度后才收缩省略
+    expect(css).toMatch(/\.gm-file-path-name\s*\{[^}]*flex:\s*0 1 auto[^}]*min-width:\s*0[^}]*text-overflow:\s*ellipsis[^}]*color:\s*var\(--gm-fg\)/);
+    // 目录次要信息：弱化色、flex-basis 0 优先被截断/隐藏
+    expect(css).toMatch(/\.gm-file-path-dir\s*\{[^}]*flex:\s*1 1 0[^}]*min-width:\s*0[^}]*text-overflow:\s*ellipsis[^}]*color:\s*var\(--gm-muted\)/);
+    // 树状目录行名字仍可收缩且不挤坏统计
+    expect(css).toMatch(/\.gm-file-tree-name\s*\{[^}]*min-width:\s*0/);
+    expect(css).toMatch(/\.gm-workspace-dir-name\s*\{[^}]*min-width:\s*0/);
+  });
+
   it('差异工具栏按 IDEA 模型区分 ↑/↓ 文件内更改与 ← 1/2 files → 文件导航，当前变更块高亮', () => {
     // 标题操作组允许换行，避免新增控件后在窄栏被裁切
     expect(css).toMatch(/\.gm-file-diff-preview-actions\s*\{[^}]*flex-wrap:\s*wrap/);

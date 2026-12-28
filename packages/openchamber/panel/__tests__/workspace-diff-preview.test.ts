@@ -270,6 +270,21 @@ describe('createWorkspaceDiffPreview', () => {
     expect(container.querySelector('.gm-file-diff-preview-path')?.textContent).toBe('old.ts → new.ts');
   });
 
+  it('普通路径标签文件名优先并弱化目录路径，title 保留完整路径', () => {
+    const { container } = setup({
+      ...sampleUpdate,
+      pathLabel: 'packages/core/src/git/diff.ts',
+      selection: { path: 'packages/core/src/git/diff.ts', section: 'unstaged' },
+      statusLabel: 'M',
+    });
+    const pathEl = container.querySelector('.gm-file-diff-preview-path') as HTMLElement;
+    expect(pathEl.querySelector('.gm-file-path-name')?.textContent).toBe('diff.ts');
+    expect(pathEl.querySelector('.gm-file-path-dir')?.textContent).toBe('packages/core/src/git');
+    expect(pathEl.getAttribute('title')).toBe('packages/core/src/git/diff.ts');
+    expect(pathEl.children[0]?.classList.contains('gm-file-path-name')).toBe(true);
+    expect(pathEl.children[1]?.classList.contains('gm-file-path-dir')).toBe(true);
+  });
+
   it('显示选项菜单的并排/统一切换会重绘差异内容并保持标题与按钮', () => {
     const { container } = setup(sampleUpdate);
     const content = () => container.querySelector('[data-role="diff-content"]') as HTMLElement;

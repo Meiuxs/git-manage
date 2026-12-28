@@ -29,6 +29,7 @@ import {
   type DiffOptionsControlHandle,
 } from './diff-layout-toggle';
 import { createFileDiffRow } from './file-row';
+import { createFilePathElement } from './file-path';
 import { renderFileTree, flattenFileTree, effectiveFileListViewMode } from './file-tree';
 import { getStatusClass, getStatusLabel } from './file-status';
 import { bindResizer, type ResizerHandle } from './resizer';
@@ -363,10 +364,15 @@ export function createFileDiffPanel(
     const pathLabel = diff.oldPath ? `${diff.oldPath} → ${diff.path}` : diff.path;
     const statusLabel = getStatusLabel(diff);
     const statusClass = getStatusClass(statusLabel);
+    const previewPath = createFilePathElement(diff.path, {
+      className: 'gm-file-diff-preview-path',
+      suffix: diff.listSuffix,
+    });
+    previewPath.title = pathLabel;
     const title = html`
       <div class="gm-file-diff-preview-title">
         <span class="gm-file-diff-status ${statusClass}" title="${statusLabel}">${statusLabel}</span>
-        <span class="gm-file-diff-preview-path" title="${pathLabel}">${pathLabel}</span>
+        ${previewPath}
         <span class="gm-file-diff-preview-stats" aria-hidden="true">
           <span class="gm-file-diff-additions">+${diff.additions}</span>
           <span class="gm-file-diff-deletions">-${diff.deletions}</span>

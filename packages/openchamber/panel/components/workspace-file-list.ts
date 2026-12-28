@@ -13,6 +13,7 @@ import { getIcon } from '../icons';
 import { t } from '../i18n';
 import type { FileDiff, WorkspaceFileEntry, WorkspaceSection } from '../state';
 import { buildFileTree, compactDir, type FileTreeDir, type FileTreeNode } from './file-tree';
+import { createFilePathElement } from './file-path';
 import { getStatusClass, getStatusLabel } from './file-status';
 import { treeCaret } from './tree-caret';
 
@@ -92,7 +93,8 @@ type FlatRow =
   | {
       kind: 'file';
       diff: FileDiff;
-      name: string;
+      /** 是否展示弱化目录路径（树状模式只显示文件名） */
+      showDir: boolean;
       depth: number;
     };
 
@@ -208,7 +210,7 @@ export function createWorkspaceFileList(
   };
 
   /** 渲染单行文件 */
-  const renderRow = (diff: FileDiff, name: string, depth: number): HTMLElement => {
+  const renderRow = (diff: FileDiff, showDir: boolean, depth: number): HTMLElement => {
     const entry = entryByPath.get(diff.path);
     const baseLabel = getStatusLabel(diff);
     const statusClass = getStatusClass(baseLabel);
@@ -218,6 +220,7 @@ export function createWorkspaceFileList(
     const multiSelected = Boolean(options.multiSelectedPaths?.has(diff.path));
     const otherSide = options.otherSidePaths.has(diff.path);
     const title = diff.oldPath ? `${diff.oldPath} → ${diff.path}` : diff.path;
+    const pathElement = createFilePathElement(diff.path, { suffix: diff.listSuffix, showDir });
     const label = actionLabel();
 
     const rowId = `${instanceId}-row-${rowSeq++}`;
@@ -235,7 +238,7 @@ export function createWorkspaceFileList(
         id="${rowId}" data-path="${diff.path}" role="option" aria-selected="${selected || multiSelected ? 'true' : 'false'}"
         draggable="true"
         style="padding-left: ${TREE_BASE_INDENT + depth * TREE_INDENT_STEP + treeIndent}px" title="${title}">
-        <span class="gm-file-diff-path">${name}</span>
+        ${pathElement}
         <span class="gm-file-diff-status ${statusClass}">${statusText}</span>
         ${otherSide ? html`<span class="gm-workspace-both" title="${t('workspace.bothSides')}">•</span>` : ''}
         ${canDiscard
@@ -328,7 +331,7 @@ export function createWorkspaceFileList(
         out.push({ kind: 'dir', node, tail, label, depth, collapsed: isCollapsed });
         if (!isCollapsed) collectFlatRows(tail.children, depth + 1, out);
       } else {
-        out.push({ kind: 'file', diff: node.diff, name: node.name, depth });
+        out.push({ kind: 'file', diff: node.diff, showDir: false, depth });
       }
     }
   };
@@ -339,7 +342,7 @@ export function createWorkspaceFileList(
       if (node.kind === 'dir') {
         collectFlatFileRows(node.children, out);
       } else {
-        out.push({ kind: 'file', diff: node.diff, name: node.diff.path, depth: 0 });
+        out.push({ kind: 'file', diff: node.diff, showDir: true, depth: 0 });
       }
     }
   };
@@ -358,7 +361,7 @@ export function createWorkspaceFileList(
   /** 根据 FlatRow 创建 DOM 行 */
   const createFlatRow = (rowData: FlatRow): HTMLElement => {
     if (rowData.kind === 'dir') return renderDirRow(rowData);
-    return renderRow(rowData.diff, rowData.name, rowData.depth);
+    return renderRow(rowData.diff, rowData.showDir, rowData.depth);
   };
 
   /** 更新选中态 class 与 aria-activedescendant（不重建 DOM） */

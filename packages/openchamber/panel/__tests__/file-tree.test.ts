@@ -90,7 +90,9 @@ describe('renderFileTree', () => {
 
     const selected = container.querySelector('[data-path="src/app.ts"]') as HTMLElement;
     expect(selected.classList.contains('gm-file-diff-item-selected')).toBe(true);
-    expect(selected.textContent).toContain('app.ts');
+    expect(selected.querySelector('.gm-file-path-name')?.textContent).toBe('app.ts');
+    // 树状模式由目录行表达路径，文件行不再重复目录
+    expect(selected.querySelector('.gm-file-path-dir')).toBeNull();
     expect(selected.getAttribute('title')).toBe('src/app.ts');
     // 文件行同样不显示增删统计，状态标记位于文件名右侧
     expect(selected.querySelector('.gm-file-diff-additions')).toBeNull();
@@ -128,7 +130,8 @@ describe('renderFileTree', () => {
     const container = renderFileTree([diff(longPath, 3, 1)], options());
     const file = container.querySelector(`[data-path="${longPath}"]`) as HTMLElement;
     expect(file).toBeTruthy();
-    expect(file.textContent).toContain('EnvironmentVariablesSettings.test.tsx');
+    expect(file.querySelector('.gm-file-path-name')?.textContent).toBe('EnvironmentVariablesSettings.test.tsx');
+    expect(file.querySelector('.gm-file-path-dir')).toBeNull();
     expect(file.getAttribute('title')).toBe(longPath);
   });
 

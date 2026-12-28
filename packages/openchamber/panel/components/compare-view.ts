@@ -26,6 +26,7 @@ import { showDropdownMenu } from './dropdown-menu';
 import { renderDiffLines, syncSplitScroll, type DiffLayout } from './diff-lines';
 import { createDiffLayoutToggle, createDiffOptionsControl, defaultDiffLayout } from './diff-layout-toggle';
 import { createDiffSearchController, type DiffSearchController } from './diff-search';
+import { createFilePathElement } from './file-path';
 import { getStatusClass, getStatusLabel } from './file-status';
 import { setupDialogShell, focusFirstDialogControl, type DialogShellHandle } from './dialogs';
 import { bindResizer, type ResizerHandle } from './resizer';
@@ -613,6 +614,7 @@ export function showCompareBranchesView(
       const row = document.createElement('div');
       row.dataset.comparePath = diff.path;
       row.className = 'gm-compare-file-row';
+      row.title = diff.oldPath ? `${diff.oldPath} → ${diff.path}` : diff.path;
 
       const caret = document.createElement('span');
       caret.className = 'gm-compare-caret';
@@ -627,10 +629,7 @@ export function showCompareBranchesView(
       statusEl.title = statusLabel;
       row.appendChild(statusEl);
 
-      const pathEl = document.createElement('span');
-      pathEl.className = 'gm-compare-file-path';
-      pathEl.textContent = diff.path;
-      pathEl.title = diff.path;
+      const pathEl = createFilePathElement(diff.path, { className: 'gm-compare-file-path' });
       row.appendChild(pathEl);
 
       const addEl = document.createElement('span');

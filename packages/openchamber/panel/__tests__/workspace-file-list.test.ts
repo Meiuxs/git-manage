@@ -229,12 +229,25 @@ describe('createWorkspaceFileList', () => {
     expect(calls.view).toEqual(['flat']);
   });
 
-  it('列表模式平铺文件并展示完整路径，不渲染目录行', () => {
+  it('列表模式平铺文件：文件名优先，目录弱化后置，不渲染目录行', () => {
     const { container, handle } = setup();
     handle.update({ viewMode: 'flat' });
     expect(container.querySelector('[data-dir-path]')).toBeNull();
     const row = container.querySelector('[data-path="dir/b.ts"]') as HTMLElement;
-    expect(row.querySelector('.gm-file-diff-path')?.textContent).toBe('dir/b.ts');
+    const path = row.querySelector('.gm-file-diff-path') as HTMLElement;
+    expect(path.querySelector('.gm-file-path-name')?.textContent).toBe('b.ts');
+    expect(path.querySelector('.gm-file-path-dir')?.textContent).toBe('dir');
+    // 文件名在前、目录在后（视觉优先文件名）
+    expect(path.children[0]?.classList.contains('gm-file-path-name')).toBe(true);
+    expect(path.children[1]?.classList.contains('gm-file-path-dir')).toBe(true);
+    // 完整相对路径由行的 title 提供
+    expect(row.getAttribute('title')).toBe('dir/b.ts');
+    // 根目录文件不带弱化目录段
+    expect(row.getAttribute('data-path')).toBe('dir/b.ts');
+    const rootRow = container.querySelector('[data-path="a.ts"]') as HTMLElement;
+    expect(rootRow.querySelector('.gm-file-path-name')?.textContent).toBe('a.ts');
+    expect(rootRow.querySelector('.gm-file-path-dir')).toBeNull();
+    expect(rootRow.getAttribute('title')).toBe('a.ts');
     expect(row.style.paddingLeft).toBe('10px');
     expect((container.querySelector('[data-view="flat"]') as HTMLButtonElement).getAttribute('aria-pressed')).toBe('true');
     expect((container.querySelector('[data-view="tree"]') as HTMLButtonElement).getAttribute('aria-pressed')).toBe('false');

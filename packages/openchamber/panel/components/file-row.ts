@@ -5,11 +5,12 @@
 
 import { html } from '../html';
 import type { FileDiff } from '../state';
+import { createFilePathElement } from './file-path';
 import { getStatusClass, getStatusLabel } from './file-status';
 
 /** 文件行渲染选项 */
 export interface FileDiffRowOptions {
-  /** 展示名称（默认完整路径） */
+  /** 展示名称（默认文件名 + 弱化目录路径） */
   name?: string;
   /** 是否选中 */
   selected?: boolean;
@@ -34,7 +35,9 @@ export interface FileDiffRowOptions {
 export function createFileDiffRow(diff: FileDiff, options: FileDiffRowOptions = {}): HTMLElement {
   const statusLabel = getStatusLabel(diff);
   const statusClass = getStatusClass(statusLabel);
-  const displayName = options.name ?? `${diff.path}${diff.listSuffix ?? ''}`;
+  const pathElement = options.name
+    ? createFilePathElement(options.name, { raw: true })
+    : createFilePathElement(diff.path, { suffix: diff.listSuffix });
   const title = diff.oldPath ? `${diff.oldPath} → ${diff.path}` : diff.path;
   const extraClass = options.className ? ` ${options.className}` : '';
   const selectedClass = options.selected ? ' gm-file-diff-item-selected' : '';
@@ -49,7 +52,7 @@ export function createFileDiffRow(diff: FileDiff, options: FileDiffRowOptions = 
       aria-selected="${options.selected ? 'true' : 'false'}"
       style="${indentStyle}"
     >
-      <span class="gm-file-diff-path">${displayName}</span>
+      ${pathElement}
       <span class="gm-file-diff-status ${statusClass}">${statusLabel}</span>
     </div>
   `;

@@ -8,6 +8,7 @@
 import { html } from '../html';
 import { getIcon } from '../icons';
 import type { DiffViewMode, FileDiff } from '../state';
+import { createFilePathElement } from './file-path';
 import { getStatusClass, getStatusLabel } from './file-status';
 
 /** 目录节点 */
@@ -289,7 +290,7 @@ export function createFileTreeRow(
         aria-selected="${selected ? 'true' : 'false'}"
         style="padding-left: ${6 + row.depth * 16 + FILE_ROW_ALIGN_OFFSET}px"
       >
-        <span class="gm-file-diff-path">${row.node.name}${diff.listSuffix ?? ''}</span>
+        ${createFilePathElement(row.node.path, { suffix: diff.listSuffix, showDir: false })}
         <span class="gm-file-diff-status ${statusClass}">${statusLabel}</span>
       </div>
     `;

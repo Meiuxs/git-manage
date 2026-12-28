@@ -30,6 +30,7 @@ import {
   type DiffOptionsControlHandle,
 } from './diff-layout-toggle';
 import { createFileDiffRow } from './file-row';
+import { fillFilePathElement } from './file-path';
 import {
   renderFileTree,
   flattenFileTree,
@@ -638,7 +639,7 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
       previewStatusEl.title = statusLabel;
 
       const label = meta.oldPath ? `${meta.oldPath} → ${meta.path}` : meta.path;
-      pathEl.textContent = label;
+      fillFilePathElement(pathEl, meta.path, { suffix: meta.listSuffix });
       pathEl.title = label;
       previewStatsEl.innerHTML = '';
       const add = document.createElement('span');

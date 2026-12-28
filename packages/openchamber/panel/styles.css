@@ -1758,12 +1758,40 @@ body.gm-resizing-v {
 }
 
 /* 文件路径 */
+/* 文件路径：文件名优先完整可见，目录弱化后置并优先让出宽度（列表/预览共用） */
+.gm-file-diff-path,
+.gm-compare-file-path,
+.gm-file-diff-preview-path {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
 .gm-file-diff-path {
   flex: 1;
   color: var(--gm-fg);
+}
+
+/* 文件名是主信息：目录让出宽度后才允许自身尾部省略 */
+.gm-file-path-name {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--gm-fg);
+}
+
+/* 目录路径是次要信息：弱化色，空间不足时先收缩/隐藏 */
+.gm-file-path-dir {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--gm-muted);
 }
 
 /* 文件行：状态标记放在文件名右侧（主流 SCM 列表习惯），增删统计只在预览标题栏展示 */
@@ -1837,10 +1865,6 @@ body.gm-resizing-v {
 .gm-file-diff-preview-path {
   grid-column: 2;
   grid-row: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-family: var(--gm-mono);
   font-size: var(--gm-text-xs);
   color: var(--gm-fg);
@@ -2889,9 +2913,6 @@ body.gm-resizing-v {
 .gm-compare-file-path {
   flex: 1;
   color: var(--gm-fg);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* 新增计数 */

@@ -103,8 +103,11 @@ describe('compare-view', () => {
     expect(detail.textContent).toContain('feat: 分支独有');
     expect(detail.textContent).toContain('aaaaaaa1');
     expect(detail.textContent).toContain('测试作者');
-    // 变更文件与增删行数
-    expect(detail.textContent).toContain('src/a.ts');
+    // 变更文件：文件名优先 + 目录弱化后置，行 title 保留完整路径
+    const compareRow = detail.querySelector('[data-compare-path="src/a.ts"]') as HTMLElement;
+    expect(compareRow.querySelector('.gm-file-path-name')?.textContent).toBe('a.ts');
+    expect(compareRow.querySelector('.gm-file-path-dir')?.textContent).toBe('src');
+    expect(compareRow.getAttribute('title')).toBe('src/a.ts');
     expect(detail.textContent).toContain('README.md');
     expect(detail.textContent).toContain('+3');
     expect(detail.textContent).toContain('-1');

@@ -17,6 +17,7 @@ import {
   defaultDiffLayout,
   type DiffOptionsControlHandle,
 } from './diff-layout-toggle';
+import { createFilePathElement } from './file-path';
 import { getStatusClass, type FileStatusLabel } from './file-status';
 import { canEditSource } from './file-diff-actions';
 import { createDiffSearchController } from './diff-search';
@@ -366,9 +367,12 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
         <span class="gm-file-diff-status ${statusClassOf(statusKind, statusLabel)}" title="${statusLabel}">${statusLabel}</span>
       `);
     }
-    title.appendChild(html`
-      <span class="gm-file-diff-preview-path" title="${label}">${label}</span>
-    `);
+    const previewPath = createFilePathElement(label, {
+      className: 'gm-file-diff-preview-path',
+      raw: label.includes(' → '),
+    });
+    previewPath.title = label;
+    title.appendChild(previewPath);
     if (sectionLabel) {
       title.appendChild(html`<span class="gm-workspace-diff-section">${sectionLabel}</span>`);
     }

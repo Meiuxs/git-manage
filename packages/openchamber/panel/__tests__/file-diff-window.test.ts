@@ -67,11 +67,16 @@ describe('file-diff-window', () => {
     expect(overlay.querySelectorAll('[data-path]')).toHaveLength(3);
     expect(overlay.querySelector('.gm-filediff-window-list')?.getAttribute('role')).toBe('listbox');
     expect(overlay.querySelector('[data-view="flat"]')?.getAttribute('aria-pressed')).toBe('true');
-    expect(overlay.querySelector('[data-role="preview-path"]')?.textContent).toBe('src/app.ts');
+    const previewPath = overlay.querySelector('[data-role="preview-path"]') as HTMLElement;
+    expect(previewPath.getAttribute('title')).toBe('src/app.ts');
+    expect(previewPath.querySelector('.gm-file-path-name')?.textContent).toBe('app.ts');
+    expect(previewPath.querySelector('.gm-file-path-dir')?.textContent).toBe('src');
     // 增删统计只在预览标题栏展示；文件行不显示统计，状态标记位于文件名右侧
     expect(overlay.querySelector('[data-role="preview-stats"] .gm-file-diff-additions')?.textContent).toBe('+3');
     expect(overlay.querySelector('[data-role="preview-stats"] .gm-file-diff-deletions')?.textContent).toBe('-1');
     const firstRow = overlay.querySelector('[data-path="src/app.ts"]') as HTMLElement;
+    expect(firstRow.querySelector('.gm-file-path-name')?.textContent).toBe('app.ts');
+    expect(firstRow.querySelector('.gm-file-path-dir')?.textContent).toBe('src');
     expect(firstRow.querySelector('.gm-file-diff-additions')).toBeNull();
     expect(firstRow.querySelector('.gm-file-diff-deletions')).toBeNull();
     const children = Array.from(firstRow.children);
@@ -82,6 +87,27 @@ describe('file-diff-window', () => {
     expect(overlay.querySelectorAll('.gm-split-row')).toHaveLength(2);
     expect(overlay.querySelector('.gm-split-head')?.textContent).toContain('原始');
     expect(handle).toBeTruthy();
+  });
+
+  it('列表模式文件名优先、目录弱化后置；树状模式只显示文件名，完整路径保留在 title', () => {
+    openWindow();
+    const overlay = document.getElementById('git-file-diff-window')!;
+    const listRow = overlay.querySelector('[data-path="src/lib/util.ts"]') as HTMLElement;
+    const path = listRow.querySelector('.gm-file-diff-path') as HTMLElement;
+    expect(path.querySelector('.gm-file-path-name')?.textContent).toBe('util.ts');
+    expect(path.querySelector('.gm-file-path-dir')?.textContent).toBe('src/lib');
+    expect(listRow.getAttribute('title')).toBe('src/lib/util.ts');
+    const previewPath = overlay.querySelector('[data-role="preview-path"]') as HTMLElement;
+    expect(previewPath.querySelector('.gm-file-path-name')?.textContent).toBe('app.ts');
+    expect(previewPath.querySelector('.gm-file-path-dir')?.textContent).toBe('src');
+    expect(previewPath.getAttribute('title')).toBe('src/app.ts');
+
+    // 切到树状：文件行只显示文件名，目录由目录行表达
+    (overlay.querySelector('[data-view="tree"]') as HTMLElement).click();
+    const treeFile = overlay.querySelector('[data-path="src/lib/util.ts"]') as HTMLElement;
+    expect(treeFile.querySelector('.gm-file-path-name')?.textContent).toBe('util.ts');
+    expect(treeFile.querySelector('.gm-file-path-dir')).toBeNull();
+    expect(treeFile.getAttribute('title')).toBe('src/lib/util.ts');
   });
 
   it('显示选项菜单在并排与统一视图之间切换', () => {
@@ -108,7 +134,7 @@ describe('file-diff-window', () => {
     const overlay = document.getElementById('git-file-diff-window')!;
 
     (overlay.querySelector('[data-path="README.md"]') as HTMLElement).click();
-    expect(overlay.querySelector('[data-role="preview-path"]')?.textContent).toBe('README.md');
+    expect(overlay.querySelector('[data-role="preview-path"]')?.getAttribute('title')).toBe('README.md');
 
     const filter = overlay.querySelector('[data-role="filter"]') as HTMLInputElement;
     filter.value = 'util';
@@ -119,7 +145,10 @@ describe('file-diff-window', () => {
     filter.dispatchEvent(new Event('input', { bubbles: true }));
     (overlay.querySelector('[data-view="flat"]') as HTMLElement).click();
     expect(overlay.querySelector('.gm-file-tree')).toBeNull();
-    expect(overlay.querySelector('[data-path="src/app.ts"]')?.textContent).toContain('src/app.ts');
+    const flatRow = overlay.querySelector('[data-path="src/app.ts"]') as HTMLElement;
+    expect(flatRow.querySelector('.gm-file-path-name')?.textContent).toBe('app.ts');
+    expect(flatRow.querySelector('.gm-file-path-dir')?.textContent).toBe('src');
+    expect(flatRow.getAttribute('title')).toBe('src/app.ts');
   });
 
   it('显示选项菜单切换自动换行与全局状态同步', () => {
@@ -146,7 +175,7 @@ describe('file-diff-window', () => {
   it('预览标题提供 ← 1/3 files → 文件步进器，并在可见文件间循环切换', () => {
     openWindow();
     const overlay = document.getElementById('git-file-diff-window')!;
-    const path = () => overlay.querySelector('[data-role="preview-path"]')?.textContent;
+    const path = () => overlay.querySelector('[data-role="preview-path"]')?.getAttribute('title');
     const fileCount = () => overlay.querySelector('.gm-diff-file-nav [data-role="file-count"]')?.textContent ?? '';
 
     expect(overlay.querySelector('[data-action="prev-file"]')).toBeTruthy();
@@ -175,7 +204,7 @@ describe('file-diff-window', () => {
   it('Alt+↑/↓ 事件在大窗口内跳转文件', () => {
     openWindow();
     const overlay = document.getElementById('git-file-diff-window')!;
-    const path = () => overlay.querySelector('[data-role="preview-path"]')?.textContent;
+    const path = () => overlay.querySelector('[data-role="preview-path"]')?.getAttribute('title');
 
     window.dispatchEvent(new CustomEvent(NAV_DIFF_FILE_EVENT, { detail: { delta: 1 } }));
     expect(path()).toBe('src/lib/util.ts');
@@ -212,7 +241,7 @@ describe('file-diff-window', () => {
     expect(nav.querySelector('[data-action="next-change"]')?.textContent).toBe('');
     expect(nav.querySelector('[data-action="prev-change"] svg')).toBeTruthy();
     expect(nav.querySelector('[data-action="next-change"] svg')).toBeTruthy();
-    const path = () => overlay.querySelector('[data-role="preview-path"]')?.textContent;
+    const path = () => overlay.querySelector('[data-role="preview-path"]')?.getAttribute('title');
     const fileCount = () => fileNav.querySelector('[data-role="file-count"]')?.textContent ?? '';
     expect(fileCount()).toContain('1/2');
     const content = overlay.querySelector('[data-role="content"]') as HTMLElement;
@@ -280,7 +309,7 @@ describe('file-diff-window', () => {
       selectedPath: 'src/a.ts',
     });
     const overlay = document.getElementById('git-file-diff-window')!;
-    const path = () => overlay.querySelector('[data-role="preview-path"]')?.textContent ?? '';
+    const path = () => overlay.querySelector('[data-role="preview-path"]')?.getAttribute('title') ?? '';
     const current = () => overlay.querySelector('.gm-diff-change-current')?.getAttribute('data-diff-change') ?? null;
     const fileCount = () => overlay.querySelector('.gm-diff-file-nav [data-role="file-count"]')?.textContent ?? '';
     const next = () => (overlay.querySelector('[data-action="next-change"]') as HTMLButtonElement).click();
@@ -355,7 +384,7 @@ describe('file-diff-window', () => {
     expect(overlay.querySelector('.gm-diff-change-current')?.getAttribute('data-diff-change')).toBe('0');
     (overlay.querySelector('[data-action="next-change"]') as HTMLButtonElement).click();
     await vi.waitFor(() => {
-      expect(overlay.querySelector('[data-role="preview-path"]')?.textContent).toBe('src/b.ts');
+      expect(overlay.querySelector('[data-role="preview-path"]')?.getAttribute('title')).toBe('src/b.ts');
     });
     // b.ts 仍在加载：更改按钮隐藏，加载完成后再落到第一处
     expect(overlay.querySelector('.gm-diff-change-nav')?.hasAttribute('hidden')).toBe(true);
@@ -435,7 +464,7 @@ describe('file-diff-window', () => {
       expect(reloadDiffs).toHaveBeenCalledWith(true);
       expect(overlay.querySelector('[data-path="README.md"]')).toBeTruthy();
     });
-    expect(overlay.querySelector('[data-role="preview-path"]')?.textContent).toBe('README.md');
+    expect(overlay.querySelector('[data-role="preview-path"]')?.getAttribute('title')).toBe('README.md');
 
     selectDiffOption(overlay, 'ignore');
     await vi.waitFor(() => {
@@ -531,7 +560,7 @@ describe('file-diff-window', () => {
     expect(onFileContextMenu).toHaveBeenCalledTimes(1);
     const select = onFileContextMenu.mock.calls[0]![2] as () => void;
     select();
-    expect(overlay.querySelector('[data-role="preview-path"]')?.textContent).toBe('src/lib/util.ts');
+    expect(overlay.querySelector('[data-role="preview-path"]')?.getAttribute('title')).toBe('src/lib/util.ts');
 
     (overlay.querySelector('[data-action="close"]') as HTMLElement).click();
     expect(document.getElementById('git-file-diff-window')).toBeNull();
@@ -589,7 +618,7 @@ describe('file-diff-window', () => {
     openWindow();
     const overlay = document.getElementById('git-file-diff-window')!;
     const list = overlay.querySelector('.gm-filediff-window-list') as HTMLElement;
-    const path = () => overlay.querySelector('[data-role="preview-path"]')?.textContent;
+    const path = () => overlay.querySelector('[data-role="preview-path"]')?.getAttribute('title');
     expect(overlay.getAttribute('role')).toBe('dialog');
     expect(overlay.getAttribute('aria-modal')).toBe('true');
     expect(overlay.querySelector('.gm-filediff-dialog')?.getAttribute('role')).toBeNull();
@@ -700,7 +729,7 @@ describe('file-diff-window', () => {
     expect(overlay.querySelectorAll('[data-path]').length).toBeLessThan(260);
     expect(overlay.querySelector('.gm-file-diff-virtual-spacer')).not.toBeNull();
     list.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
-    expect(overlay.querySelector('[data-role="preview-path"]')?.textContent).toBe('src/file-259.ts');
+    expect(overlay.querySelector('[data-role="preview-path"]')?.getAttribute('title')).toBe('src/file-259.ts');
   });
 
   it('差异加载失败提供重试与复制错误详情入口', async () => {

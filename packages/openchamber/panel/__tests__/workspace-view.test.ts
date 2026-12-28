@@ -307,7 +307,9 @@ describe('createWorkspaceView', () => {
       document.querySelector('.gm-workspace-section--staged [data-view="flat"]')?.getAttribute('aria-pressed'),
     ).toBe('true');
     const stagedRow = document.querySelector('.gm-workspace-section--staged [data-path="staged/dir/s.ts"]') as HTMLElement;
-    expect(stagedRow.querySelector('.gm-file-diff-path')?.textContent).toBe('staged/dir/s.ts');
+    expect(stagedRow.querySelector('.gm-file-path-name')?.textContent).toBe('s.ts');
+    expect(stagedRow.querySelector('.gm-file-path-dir')?.textContent).toBe('staged/dir');
+    expect(stagedRow.getAttribute('title')).toBe('staged/dir/s.ts');
     expect(stagedRow.style.paddingLeft).toBe('10px');
   });
 
