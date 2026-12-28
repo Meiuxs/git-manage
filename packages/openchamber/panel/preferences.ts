@@ -28,6 +28,7 @@ export interface PanelPreferences {
   diffIgnoreWhitespace: boolean;
   diffFullContext: boolean;
   diffViewMode: DiffViewMode;
+  ignoreUntrackedFiles: boolean;
   sortMode: PanelState['sortMode'];
   displaySettings: PanelState['displaySettings'];
   /** 提交日志选项：排序方式 / 仅第一父 / 隐藏合并提交 */
@@ -47,6 +48,7 @@ export function defaultPanelPreferences(): PanelPreferences {
     diffIgnoreWhitespace: false,
     diffFullContext: false,
     diffViewMode: 'auto',
+    ignoreUntrackedFiles: false,
     sortMode: 'default',
     displaySettings: {
       showAuthor: true,
@@ -109,6 +111,7 @@ export function normalizePanelPreferences(raw: unknown): PanelPreferences {
     diffViewMode: data.diffViewMode === 'flat' || data.diffViewMode === 'tree' || data.diffViewMode === 'auto'
       ? data.diffViewMode
       : defaults.diffViewMode,
+    ignoreUntrackedFiles: booleanOr(data.ignoreUntrackedFiles, defaults.ignoreUntrackedFiles),
     sortMode: data.sortMode === 'date-asc'
       || data.sortMode === 'author-asc'
       || data.sortMode === 'message-asc'

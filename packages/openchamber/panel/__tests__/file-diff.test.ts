@@ -213,12 +213,16 @@ describe('file-diff', () => {
       const first = items[0] as HTMLElement;
       expect(first.getAttribute('data-path')).toBe('src/app.ts');
       expect(first.textContent).toContain('src/app.ts');
-      expect(first.textContent).toContain('+3');
-      expect(first.textContent).toContain('-1');
+      // 文件行不显示增删统计（统计在预览标题栏）；状态标记位于路径右侧
+      expect(first.querySelector('.gm-file-diff-additions')).toBeNull();
+      expect(first.querySelector('.gm-file-diff-deletions')).toBeNull();
+      const rowChildren = Array.from(first.children);
+      expect(rowChildren.indexOf(first.querySelector('.gm-file-diff-path')!))
+        .toBeLessThan(rowChildren.indexOf(first.querySelector('.gm-file-diff-status')!));
 
       const second = items[1] as HTMLElement;
       expect(second.getAttribute('data-path')).toBe('src/util.new.ts');
-      expect(second.textContent).toContain('+5');
+      expect(second.querySelector('.gm-file-diff-additions')).toBeNull();
     });
 
     it('diffs 清空后应该回到列表空态且标题计数归零', () => {
@@ -618,6 +622,9 @@ describe('file-diff', () => {
       expect(preview.childNodes.length).toBe(2);
       expect(preview.firstChild).toBe(preview.children[0]);
       expect(preview.children[0].textContent).toContain('src/app.ts');
+      // 增删统计只在预览标题栏展示，文件行不重复显示
+      expect(preview.querySelector('.gm-file-diff-preview-title .gm-file-diff-additions')?.textContent).toBe('+3');
+      expect(preview.querySelector('.gm-file-diff-preview-title .gm-file-diff-deletions')?.textContent).toBe('-1');
     });
 
     it('文件列表重绘时应先清空旧条目再插入新条目', () => {
@@ -649,7 +656,7 @@ describe('file-diff', () => {
       expect(items.length).toBe(statusDiffs.length);
 
       items.forEach((item, index) => {
-        const statusSpan = (item as HTMLElement).children[0] as HTMLElement;
+        const statusSpan = (item as HTMLElement).querySelector('.gm-file-diff-status') as HTMLElement;
         const [label, cls] = expectedStatus[index];
         expect(statusSpan.textContent).toBe(label);
         expectThemedClass(statusSpan, cls);
@@ -797,6 +804,26 @@ describe('file-diff', () => {
       try {
         const event = dispatchContextMenu(item);
 
+        expect(errors).toHaveLength(0);
+        expect(event.defaultPrevented).toBe(true);
+        expect(document.getElementById('git-file-context-menu')).toBeTruthy();
+      } finally {
+        restore();
+      }
+    });
+
+    it('右键内联预览内容区同样弹出当前文件菜单', () => {
+      const { container } = createPanel();
+      setState(s => {
+        s.diffs = sampleDiffs;
+      });
+      const first = getListContainer(container).querySelector('[data-path="src/app.ts"]') as HTMLElement;
+      first.click();
+      const preview = getPreviewContainer(container);
+      const target = preview.querySelector('.gm-file-diff-content') ?? preview;
+      const { errors, restore } = captureListenerErrors();
+      try {
+        const event = dispatchContextMenu(target as HTMLElement);
         expect(errors).toHaveLength(0);
         expect(event.defaultPrevented).toBe(true);
         expect(document.getElementById('git-file-context-menu')).toBeTruthy();

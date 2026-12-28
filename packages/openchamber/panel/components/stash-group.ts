@@ -1,7 +1,7 @@
 /**
  * Stashes 分组（左栏分支树内，位于 Worktrees 分组下方）
  *
- * 列出、创建、应用、弹出与删除贮藏。分组头保留 caret + 标题 + 数量 + 贮藏按钮；
+ * 列出、创建、应用、弹出与删除贮藏。默认折叠，分组头保留 caret + 标题 + 数量 + 贮藏按钮；
  * 行内提供更多菜单按钮（同时支持右键与键盘），窄栏也不拥挤。
  */
 
@@ -76,7 +76,8 @@ export function createStashGroup(
   host: HostClient,
 ): StashGroupHandle {
   let disposed = false;
-  let expanded = true;
+  // 默认折叠：空态/列表不常驻占位，计数与新建按钮仍在分组头可见
+  let expanded = false;
   let loaded = false;
   let loadError = false;
   let items: StashEntry[] = [];
@@ -93,11 +94,11 @@ export function createStashGroup(
         role="treeitem"
         tabindex="0"
         aria-level="1"
-        aria-expanded="true"
+        aria-expanded="false"
         aria-controls="${listId}"
         title="${t('stash.title')}"
       >
-        ${treeCaret(true)}<span class="gm-worktree-title">${t('stash.title')}</span>
+        ${treeCaret(false)}<span class="gm-worktree-title">${t('stash.title')}</span>
         <span data-stash-count class="gm-branch-group-count"></span>
         <button type="button" class="gm-stash-add-btn" data-action="stash-create"
           title="${t('stash.create')}" aria-label="${t('stash.create')}" tabindex="-1">${getIcon('plus')}</button>

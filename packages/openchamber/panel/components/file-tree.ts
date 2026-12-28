@@ -286,14 +286,8 @@ export function createFileTreeRow(
         aria-selected="${selected ? 'true' : 'false'}"
         style="padding-left: ${6 + row.depth * 16}px"
       >
-        <span class="gm-file-diff-status ${statusClass}">${statusLabel}</span>
         <span class="gm-file-diff-path">${row.node.name}${diff.listSuffix ?? ''}</span>
-        ${diff.additions > 0
-          ? html`<span class="gm-file-diff-additions">+${diff.additions}</span>`
-          : ''}
-        ${diff.deletions > 0
-          ? html`<span class="gm-file-diff-deletions">-${diff.deletions}</span>`
-          : ''}
+        <span class="gm-file-diff-status ${statusClass}">${statusLabel}</span>
       </div>
     `;
 
@@ -326,10 +320,6 @@ export function createFileTreeRow(
       <span class="gm-file-tree-caret${collapsed ? '' : ' gm-file-tree-caret-open'}" aria-hidden="true">${getIcon('chevronRight')}</span>
       <span class="gm-file-tree-icon" aria-hidden="true">${getIcon('folder')}</span>
       <span class="gm-file-tree-name">${label}</span>
-      <span class="gm-file-tree-stats" aria-hidden="true">
-        ${row.node.additions > 0 ? html`<span class="gm-file-diff-additions">+${row.node.additions}</span>` : ''}
-        ${row.node.deletions > 0 ? html`<span class="gm-file-diff-deletions">-${row.node.deletions}</span>` : ''}
-      </span>
     </div>
   `;
 

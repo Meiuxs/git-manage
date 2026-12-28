@@ -44,7 +44,7 @@ describe('createWorkspaceFileList', () => {
     expect(container.querySelector('[data-dir-path="dir"]')).not.toBeNull();
   });
 
-  it('目录行显示聚合增减行数统计与文件数', () => {
+  it('目录行只显示文件夹名，不显示文件数与聚合增删统计', () => {
     const { container } = setup({
       entries: [
         { path: 'dir/a.ts', status: 'modified', additions: 4, deletions: 1 },
@@ -52,12 +52,13 @@ describe('createWorkspaceFileList', () => {
         { path: 'dir/empty.ts', status: 'modified', additions: 0, deletions: 0 },
       ],
     });
-    const dirStats = container.querySelector('[data-dir-path="dir"] .gm-workspace-dir-stats');
-    expect(dirStats?.querySelector('.gm-file-diff-additions')?.textContent).toBe('+6');
-    expect(dirStats?.querySelector('.gm-file-diff-deletions')?.textContent).toBe('-4');
-    expect(container.querySelector('[data-dir-path="dir"] .gm-workspace-dir-count')?.textContent).toBe('3');
-    const subStats = container.querySelector('[data-dir-path="dir/sub"] .gm-workspace-dir-stats');
-    expect(subStats?.querySelector('.gm-file-diff-additions')?.textContent).toBe('+2');
+    const dir = container.querySelector('[data-dir-path="dir"]') as HTMLElement;
+    expect(dir.querySelector('.gm-workspace-dir-stats')).toBeNull();
+    expect(dir.querySelector('.gm-workspace-dir-count')).toBeNull();
+    expect(dir.querySelector('.gm-file-diff-additions')).toBeNull();
+    expect(dir.querySelector('.gm-file-diff-deletions')).toBeNull();
+    expect(dir.textContent?.trim()).toBe('dir');
+    expect(container.querySelector('[data-dir-path="dir/sub"]')?.textContent?.trim()).toBe('sub');
   });
 
   it('行内按钮触发 action 而不触发 select', () => {
@@ -73,11 +74,17 @@ describe('createWorkspaceFileList', () => {
     expect(calls.select).toEqual(['a.ts']);
   });
 
-  it('另一侧也存在的文件显示圆点，未跟踪文件不显示统计', () => {
+  it('文件行不显示增删统计，状态标记位于文件名右侧；另一侧也存在的文件显示圆点', () => {
     const { container } = setup();
     expect(container.querySelector('[data-path="a.ts"] .gm-workspace-both')).not.toBeNull();
     expect(container.querySelector('[data-path="dir/b.ts"] .gm-workspace-both')).toBeNull();
     expect(container.querySelector('[data-path="dir/b.ts"] .gm-file-diff-additions')).toBeNull();
+    const row = container.querySelector('[data-path="a.ts"]') as HTMLElement;
+    expect(row.querySelector('.gm-file-diff-additions')).toBeNull();
+    expect(row.querySelector('.gm-file-diff-deletions')).toBeNull();
+    const children = Array.from(row.children);
+    expect(children.indexOf(row.querySelector('.gm-file-diff-path')!))
+      .toBeLessThan(children.indexOf(row.querySelector('.gm-file-diff-status')!));
   });
 
   it('空列表时全部按钮禁用', () => {
@@ -186,7 +193,7 @@ describe('createWorkspaceFileList', () => {
     setLocale('zh-CN');
   });
 
-  it('单链目录合并为紧凑路径并显示目录内文件数', () => {
+  it('单链目录合并为紧凑路径并可折叠', () => {
     const { container } = setup({
       entries: [
         { path: '.agents/skills/a.md', status: 'untracked' },
@@ -198,13 +205,13 @@ describe('createWorkspaceFileList', () => {
     });
     const agents = container.querySelector('[data-dir-path=".agents/skills"]') as HTMLElement;
     expect(agents.querySelector('.gm-workspace-dir-name')?.textContent).toBe('.agents/skills');
-    expect(agents.querySelector('.gm-workspace-dir-count')?.textContent).toBe('2');
+    expect(agents.querySelector('.gm-workspace-dir-count')).toBeNull();
     expect(agents.querySelector('.gm-tree-caret svg')).not.toBeNull();
     expect(container.querySelector('[data-dir-path=".agents"]')).toBeNull();
     expect((container.querySelector('[data-path=".agents/skills/a.md"]') as HTMLElement).style.paddingLeft).toBe('26px');
     // dir/sub 同样合并，且仍可折叠
     const nested = container.querySelector('[data-dir-path="dir/sub"]') as HTMLElement;
-    expect(nested.querySelector('.gm-workspace-dir-count')?.textContent).toBe('2');
+    expect(nested.querySelector('.gm-workspace-dir-count')).toBeNull();
     expect(container.querySelector('[data-path="dir/sub/c.ts"]')).not.toBeNull();
     nested.click();
     expect(container.querySelector('[data-path="dir/sub/c.ts"]')).toBeNull();

@@ -176,6 +176,9 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
     };
     expect(zIndexOf('gm-dropdown-menu')).toBeGreaterThan(zIndexOf('gm-filediff-overlay'));
     expect(zIndexOf('gm-dropdown-menu')).toBeGreaterThan(zIndexOf('gm-textview-overlay'));
+    // 工作区右键菜单需高于差异大窗口遮罩，放大后菜单才能显示
+    expect(css).toMatch(/\.gm-workspace-menu\s*\{[^}]*z-index:\s*var\(--gm-z-menu-raised\)/);
+    expect(zIndexOf('gm-workspace-menu')).toBeGreaterThan(zIndexOf('gm-filediff-overlay'));
   });
 
   it('设计系统原语：z-index 走刻度 token，菜单共享 .gm-menu，紧凑控件使用 rem', () => {
@@ -187,6 +190,10 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
     expect(css).toMatch(/\.gm-icon-btn,\s*\.gm-row-menu-btn,\s*\.gm-file-diff-iconbtn,\s*\.gm-detail-copy\s*\{/);
     expect(css).toMatch(/\.gm-status-btn\s*\{[^}]*min-height:\s*1\.714rem/);
     expect(css).toMatch(/\.gm-detail-field\s*\{[^}]*grid-template-columns:\s*max-content/);
+  });
+
+  it('顶部状态栏不常驻仓库路径，窄栏不再为路径保留整行', () => {
+    expect(css).not.toContain('.gm-status-repo');
   });
 
   it('空态与待命态：未选提交时隐藏文件差异标题与列表，空态图标统一主色着色', () => {
@@ -332,7 +339,6 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
     expect(css).toMatch(/\.gm-diff-search-hit-active\s*\{[^}]*var\(--gm-primary/);
     expect(css).toMatch(/\.gm-diff-symbol-target[^{]*\{[^}]*var\(--gm-primary/);
     expect(css).toMatch(/\.gm-file-diff-content:focus-visible\s*\{[^}]*outline:\s*2px solid [^;]*var\(--gm-focus\)/);
-    expect(css).toMatch(/\.gm-workspace-dir-stats\s*\{[^}]*var\(--gm-text-2xs\)/);
     expect(css).toMatch(/\.gm-compare-detail:focus,\s*\.gm-compare-file-content:focus\s*\{[^}]*outline:\s*none/);
     expect(css).toMatch(/\.gm-compare-detail:focus-visible,\s*\.gm-compare-file-content:focus-visible\s*\{[^}]*outline:\s*2px solid [^;]*var\(--gm-focus\)/);
   });
@@ -430,7 +436,13 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
     expect(css).toMatch(/\.gm-merge-columns\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
     expect(css).toMatch(/@media \(max-width: 520px\)\s*\{[\s\S]*?\.gm-merge-columns\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
     expect(css).toMatch(/\.gm-rebase-row\s*\{[^}]*grid-template-columns:\s*auto minmax\(0,\s*1fr\)/);
-    expect(css).toMatch(/\.gm-rebase-message-input:focus-visible\s*\{[^}]*box-shadow:\s*inset 0 0 0 1px var\(--gm-focus\)/);
+    expect(css).toMatch(/\.gm-rebase-message-input:focus-visible\s*\{[^}]*box-shadow:\s*inset 0 0 0 1px var\(--gm-focus\)/);  });
+
+  it('忽略未跟踪文件提示与文件行状态位置：语义色阶、焦点环与隐藏态正确', () => {
+    expect(css).toMatch(/\.gm-workspace-ignore-hint\s*\{[^}]*background:\s*var\(--gm-muted-surface\)/);
+    expect(css).toMatch(/\.gm-workspace-ignore-hint\[hidden\]\s*\{[^}]*display:\s*none/);
+    expect(css).toMatch(/\.gm-workspace-ignore-show:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--gm-focus\)/);
+    expect(css).toMatch(/\.gm-file-diff-item > \.gm-file-diff-status\s*\{[^}]*margin-left:\s*6px/);
   });
 
 });

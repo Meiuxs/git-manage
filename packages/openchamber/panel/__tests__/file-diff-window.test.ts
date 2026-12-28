@@ -68,6 +68,15 @@ describe('file-diff-window', () => {
     expect(overlay.querySelector('.gm-filediff-window-list')?.getAttribute('role')).toBe('listbox');
     expect(overlay.querySelector('[data-view="flat"]')?.getAttribute('aria-pressed')).toBe('true');
     expect(overlay.querySelector('[data-role="preview-path"]')?.textContent).toBe('src/app.ts');
+    // 增删统计只在预览标题栏展示；文件行不显示统计，状态标记位于文件名右侧
+    expect(overlay.querySelector('[data-role="preview-stats"] .gm-file-diff-additions')?.textContent).toBe('+3');
+    expect(overlay.querySelector('[data-role="preview-stats"] .gm-file-diff-deletions')?.textContent).toBe('-1');
+    const firstRow = overlay.querySelector('[data-path="src/app.ts"]') as HTMLElement;
+    expect(firstRow.querySelector('.gm-file-diff-additions')).toBeNull();
+    expect(firstRow.querySelector('.gm-file-diff-deletions')).toBeNull();
+    const children = Array.from(firstRow.children);
+    expect(children.indexOf(firstRow.querySelector('.gm-file-diff-path')!))
+      .toBeLessThan(children.indexOf(firstRow.querySelector('.gm-file-diff-status')!));
     // 大窗口默认并排：上下文行 + 新增行各占一行，旧/新两列同时渲染
     expect(overlay.querySelector('[data-role="content"]')?.classList.contains('gm-split-diff')).toBe(true);
     expect(overlay.querySelectorAll('.gm-split-row')).toHaveLength(2);
@@ -530,6 +539,26 @@ describe('file-diff-window', () => {
     openWindow();
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(document.getElementById('git-file-diff-window')).toBeNull();
+  });
+
+  it('右键差异内容区复用当前文件菜单回调，标题栏按钮不拦截', () => {
+    const onFileContextMenu = vi.fn();
+    openWindow({ onFileContextMenu });
+    const overlay = document.getElementById('git-file-diff-window')!;
+
+    const content = overlay.querySelector('[data-role="content"]') as HTMLElement;
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    content.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(onFileContextMenu).toHaveBeenCalledTimes(1);
+    expect(onFileContextMenu.mock.calls[0]![1].path).toBe('src/app.ts');
+
+    onFileContextMenu.mockClear();
+    const editButton = overlay.querySelector('[data-action="edit-source"]') as HTMLElement;
+    const buttonEvent = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    editButton.dispatchEvent(buttonEvent);
+    expect(onFileContextMenu).not.toHaveBeenCalled();
+    expect(buttonEvent.defaultPrevented).toBe(false);
   });
 
   it('重复打开只保留一个窗口，旧窗口的 document 监听被清理', () => {

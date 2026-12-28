@@ -18,6 +18,9 @@ type DisplaySettingKey = keyof PanelState['displaySettings'];
 /** 日志选项（图选项）可切换的字段键 */
 export type LogOptionKey = 'sortTopo' | 'firstParent' | 'noMerges';
 
+/** 本地更改显示选项键 */
+export type WorkspaceOptionKey = 'ignoreUntrackedFiles';
+
 /** 设置菜单项定义 */
 interface SettingsItem {
   /** 状态字段键 */
@@ -59,6 +62,11 @@ const LOG_OPTION_ITEMS: readonly LogOptionItem[] = [
   { key: 'sortTopo', labelKey: 'settings.sortTopo' },
   { key: 'firstParent', labelKey: 'settings.firstParent' },
   { key: 'noMerges', labelKey: 'settings.noMerges' },
+];
+
+/** 本地更改选项（工作区视图过滤） */
+const WORKSPACE_OPTION_ITEMS: readonly { key: WorkspaceOptionKey; labelKey: string }[] = [
+  { key: 'ignoreUntrackedFiles', labelKey: 'settings.ignoreUntrackedFiles' },
 ];
 
 /** 判断某个图选项当前是否开启 */
@@ -118,6 +126,10 @@ function syncChecks(menu: HTMLElement): void {
   for (const item of LOG_OPTION_ITEMS) {
     const row = menu.querySelector<HTMLElement>(`[data-log-key="${item.key}"]`);
     setChecked(row, isLogOptionChecked(state.logOptions, item.key));
+  }
+  for (const item of WORKSPACE_OPTION_ITEMS) {
+    const row = menu.querySelector<HTMLElement>(`[data-workspace-key="${item.key}"]`);
+    setChecked(row, state.ignoreUntrackedFiles);
   }
 }
 
@@ -223,6 +235,15 @@ export function showSettingsMenu(e: MouseEvent): void {
     menu.appendChild(createToggleRow({ 'data-log-key': item.key }, t(item.labelKey)));
   }
 
+  // 本地更改：独立分组（分隔线隔开），不影响提交列表
+  const workspaceSep = document.createElement('div');
+  workspaceSep.className = 'gm-settings-sep';
+  workspaceSep.setAttribute('role', 'separator');
+  menu.appendChild(workspaceSep);
+  for (const item of WORKSPACE_OPTION_ITEMS) {
+    menu.appendChild(createToggleRow({ 'data-workspace-key': item.key }, t(item.labelKey)));
+  }
+
   const resetSep = document.createElement('div');
   resetSep.className = 'gm-settings-sep';
   resetSep.setAttribute('role', 'separator');
@@ -267,6 +288,15 @@ export function showSettingsMenu(e: MouseEvent): void {
         s.displaySettings = { ...createInitialState().displaySettings };
         s.sortMode = 'default';
         s.logOptions = defaultLogOptions();
+        s.ignoreUntrackedFiles = false;
+      });
+      syncChecks(menu);
+      return;
+    }
+    const workspaceKey = target.dataset.workspaceKey as WorkspaceOptionKey | undefined;
+    if (workspaceKey === 'ignoreUntrackedFiles') {
+      setState(s => {
+        s.ignoreUntrackedFiles = !s.ignoreUntrackedFiles;
       });
       syncChecks(menu);
       return;
@@ -304,5 +334,5 @@ export function showSettingsMenu(e: MouseEvent): void {
 
 /** 判断菜单直接子元素是否为可交互行（显示设置项 / 图选项 / 恢复默认） */
 function isInteractiveRow(target: HTMLElement): boolean {
-  return Boolean(target.dataset.key || target.dataset.logKey || target.dataset.action);
+  return Boolean(target.dataset.key || target.dataset.logKey || target.dataset.workspaceKey || target.dataset.action);
 }

@@ -31,6 +31,8 @@ const {
   workspaceOptions,
   sidebarHandlers,
   commandPaletteMock,
+  pushDialogMock,
+  fetchDialogMock,
   shortcutsDialogMock,
   workspaceFocusFilterMock,
   refreshCommitsMock,
@@ -51,6 +53,7 @@ const {
     getCommitDetail: vi.fn().mockResolvedValue(null),
     getCommitDiffs: vi.fn().mockResolvedValue([]),
     getMyBranches: vi.fn().mockResolvedValue([]),
+    fetch: vi.fn().mockResolvedValue(undefined),
     debugLog: vi.fn().mockResolvedValue(undefined),
     stageAll: vi.fn().mockResolvedValue(undefined),
     unstageAll: vi.fn().mockResolvedValue(undefined),
@@ -68,6 +71,8 @@ const {
     current: { onToggleBranchPanel?: () => void; onRefresh?: () => void } | null;
   } = { current: null };
   const commandPaletteMock = vi.fn();
+  const pushDialogMock = vi.fn();
+  const fetchDialogMock = vi.fn();
   const shortcutsDialogMock = vi.fn();
   const workspaceFocusFilterMock = vi.fn();
   const storageGetMock = vi.fn().mockResolvedValue(undefined);
@@ -84,6 +89,8 @@ const {
     workspaceOptions,
     sidebarHandlers,
     commandPaletteMock,
+    pushDialogMock,
+    fetchDialogMock,
     shortcutsDialogMock,
     workspaceFocusFilterMock,
     refreshCommitsMock,
@@ -176,6 +183,10 @@ vi.mock('../components/dialogs', () => ({
   showShortcutsDialog: shortcutsDialogMock,
 }));
 vi.mock('../components/command-palette', () => ({ showCommandPalette: commandPaletteMock }));
+vi.mock('../components/remote-dialogs', () => ({
+  showPushDialog: pushDialogMock,
+  showFetchDialog: fetchDialogMock,
+}));
 vi.mock('../components/settings-menu', () => ({ showSettingsMenu: vi.fn() }));
 vi.mock('../components/errors', () => ({
   showOperationError: vi.fn(),
@@ -238,6 +249,42 @@ describe('main 底部页签（Kit mountTabs）', () => {
     // 初始 Git 激活
     expect(tabById('git').getAttribute('aria-selected')).toBe('true');
     expect(tabById('console').getAttribute('aria-selected')).toBe('false');
+  });
+
+  it('顶部状态栏不常驻仓库路径，避免窄侧栏换行挤压内容', async () => {
+    hostHooks.onDirectory?.('/repo/.agents/worktrees/dsh-2ff02ad8-eead');
+    await flush();
+
+    expect(root.querySelector('.gm-status-repo')).toBeNull();
+    expect(root.querySelector('[data-role="status-repo"]')).toBeNull();
+    const statusText = root.querySelector('.gm-status-bar')?.textContent ?? '';
+    expect(statusText).not.toContain('/repo/.agents/worktrees/dsh-2ff02ad8-eead');
+    // 完整目录仍在项目切换器上下文中可用（由触发按钮 title 悬停展示）
+    expect(projectOptions.current?.getActiveDirectory()).toBe('/repo/.agents/worktrees/dsh-2ff02ad8-eead');
+  });
+
+  it('状态栏获取远程打开选项对话框且不触发自身操作锁拦截', async () => {
+    hostHooks.onDirectory?.('/repo');
+    await flush();
+    toastMock.mockClear();
+    refreshCommitsMock.mockClear();
+    fetchDialogMock.mockClear();
+
+    const fetchButton = root.querySelector('[data-action="status-fetch"]') as HTMLButtonElement;
+    expect(fetchButton).toBeTruthy();
+    fetchButton.click();
+
+    expect(fetchDialogMock).toHaveBeenCalledTimes(1);
+    const options = fetchDialogMock.mock.calls[0]?.[0] as {
+      directory: string;
+      onDone: () => Promise<void>;
+    };
+    expect(options.directory).toBe('/repo');
+    await options.onDone();
+    expect(refreshCommitsMock).toHaveBeenCalled();
+    expect(toastMock).not.toHaveBeenCalledWith(expect.objectContaining({
+      message: '另一个 Git 操作正在进行，请稍候。',
+    }));
   });
 
   it('首次加载检测到改动时落地本地更改视图', async () => {
@@ -1096,6 +1143,12 @@ describe('main 底部页签（Kit mountTabs）', () => {
     expect(serviceMock.stageAll).toHaveBeenCalledWith('/repo');
     await options.items.find(item => item.id === 'unstage-all')?.run();
     expect(serviceMock.unstageAll).toHaveBeenCalledWith('/repo');
+    const toggleIgnoreUntracked = options.items.find(item => item.id === 'toggle-ignore-untracked');
+    expect(toggleIgnoreUntracked).toBeTruthy();
+    const state = await import('../state');
+    const before = state.getState().ignoreUntrackedFiles;
+    toggleIgnoreUntracked?.run();
+    expect(state.getState().ignoreUntrackedFiles).toBe(!before);
   });
 
   it('首屏渲染前恢复跨会话布局、页签与差异/显示偏好', async () => {
@@ -1115,6 +1168,7 @@ describe('main 底部页签（Kit mountTabs）', () => {
             diffIgnoreWhitespace: true,
             diffFullContext: true,
             diffViewMode: 'flat',
+            ignoreUntrackedFiles: true,
             sortMode: 'author-asc',
             displaySettings: { showAuthor: false },
           });
@@ -1135,6 +1189,7 @@ describe('main 底部页签（Kit mountTabs）', () => {
       expect(state.getState().diffIgnoreWhitespace).toBe(true);
       expect(state.getState().diffFullContext).toBe(true);
       expect(state.getState().diffViewMode).toBe('flat');
+      expect(state.getState().ignoreUntrackedFiles).toBe(true);
       expect(state.getState().sortMode).toBe('author-asc');
       expect(state.getState().displaySettings.showAuthor).toBe(false);
     } finally {
@@ -1164,6 +1219,21 @@ describe('main 底部页签（Kit mountTabs）', () => {
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
     }
+  });
+
+  it('切换忽略未跟踪文件会去抖写入偏好', async () => {
+    hostHooks.onDirectory?.('/repo');
+    await flush();
+    storageSetMock.mockClear();
+    const state = await import('../state');
+
+    state.setState(s => { s.ignoreUntrackedFiles = true; });
+    await vi.waitFor(() => {
+      expect(storageSetMock).toHaveBeenCalledWith(
+        'preferences:panel:v1',
+        expect.objectContaining({ ignoreUntrackedFiles: true }),
+      );
+    });
   });
 
   it('首屏未就绪时显示带 role=status 的加载提示', async () => {

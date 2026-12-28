@@ -208,18 +208,28 @@ describe('stash-group', () => {
     });
   });
 
-  it('头部可折叠/展开，STASHES_REFRESH_EVENT 触发重新加载', async () => {
+  it('默认折叠，头部可展开/折叠，STASHES_REFRESH_EVENT 触发重新加载', async () => {
     const service = createService();
     create(service);
     await flush();
 
     const header = container.querySelector('[data-stash-header]') as HTMLElement;
     const listEl = container.querySelector('[data-stash-list]') as HTMLElement;
+    const caret = header.querySelector('.gm-tree-caret') as HTMLElement;
+    // 默认折叠：列表隐藏、caret 收起，空态不占侧栏空间
+    expect(header.getAttribute('aria-expanded')).toBe('false');
+    expect(listEl.hidden).toBe(true);
+    expect(caret.classList.contains('gm-tree-caret-open')).toBe(false);
+    // 点击分组头展开
+    header.click();
+    expect(header.getAttribute('aria-expanded')).toBe('true');
+    expect(listEl.hidden).toBe(false);
+    expect(caret.classList.contains('gm-tree-caret-open')).toBe(true);
+    // 再次点击收起
     header.click();
     expect(header.getAttribute('aria-expanded')).toBe('false');
     expect(listEl.hidden).toBe(true);
-    header.click();
-    expect(header.getAttribute('aria-expanded')).toBe('true');
+    expect(caret.classList.contains('gm-tree-caret-open')).toBe(false);
 
     const before = service.listStashes.mock.calls.length;
     window.dispatchEvent(new Event(STASHES_REFRESH_EVENT));

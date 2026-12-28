@@ -53,6 +53,8 @@ export interface WorkspaceDiffPreviewUpdate {
   onCopyPath?: () => void;
   /** 编辑当前源文件（宿主 files 能力不可用时不传） */
   onEditSource?: () => void;
+  /** 在差异内容区右键当前文件（标题栏按钮/输入控件除外） */
+  onContextMenu?: (event: MouseEvent, diff: FileDiff) => void;
   /** 可选：未选中时展示的统计合计；不传则不显示 */
   emptyStats?: WorkspaceDiffEmptyStats | null;
   /** 上一个/下一个文件（文件间快捷跳转） */
@@ -129,6 +131,7 @@ function samePreviewState(a: WorkspaceDiffPreviewUpdate, b: WorkspaceDiffPreview
     && Boolean(a.onRetry) === Boolean(b.onRetry)
     && Boolean(a.onCopyPath) === Boolean(b.onCopyPath)
     && Boolean(a.onEditSource) === Boolean(b.onEditSource)
+    && Boolean(a.onContextMenu) === Boolean(b.onContextMenu)
     && Boolean(a.onPrevFile) === Boolean(b.onPrevFile)
     && Boolean(a.onNextFile) === Boolean(b.onNextFile)
     && (a.filePosition?.current ?? -1) === (b.filePosition?.current ?? -1)
@@ -160,6 +163,7 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
     onRetry: undefined,
     onCopyPath: undefined,
     onEditSource: undefined,
+    onContextMenu: undefined,
     onExpand: undefined,
     stageMode: null,
     onStageLine: undefined,
@@ -376,7 +380,6 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
         </span>
       `);
     }
-
     // 标题第二行只保留一组操作区（左侧放所在侧标签）：
     // 更改跳转 / 复制 / 编辑 / 文件步进器 / 内容工具同组靠右，避免多组各自定位到同一网格单元造成重叠
     const actions = html`<span class="gm-file-diff-preview-actions"></span>`;
@@ -489,8 +492,16 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
     if (target.closest('button, input, select, textarea, a')) return;
     contentEl.focus({ preventScroll: true });
   };
+  const onPreviewContextMenu = (event: MouseEvent): void => {
+    if (disposed || !state.onContextMenu || !state.diff) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('button, input, select, textarea, a')) return;
+    event.preventDefault();
+    state.onContextMenu(event, state.diff);
+  };
   container.addEventListener('keydown', onPreviewKeyDown);
   container.addEventListener('pointerdown', onPreviewPointerDown);
+  container.addEventListener('contextmenu', onPreviewContextMenu);
 
   return {
     update: (next: WorkspaceDiffPreviewUpdate): void => {
@@ -526,6 +537,7 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
       resizeObserver?.disconnect();
       container.removeEventListener('keydown', onPreviewKeyDown);
       container.removeEventListener('pointerdown', onPreviewPointerDown);
+      container.removeEventListener('contextmenu', onPreviewContextMenu);
       optionsControl.dispose();
       symbolControl.dispose();
       changeNav.dispose();

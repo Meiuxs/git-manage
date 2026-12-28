@@ -994,6 +994,16 @@ export function showFileDiffWindow(options: FileDiffWindowOptions): FileDiffWind
       void editDiffSource(diff.path, allowHostFiles);
     }
   });
+  // 差异内容区右键同样打开当前文件的菜单（与左侧列表、内联预览一致）
+  overlay.querySelector<HTMLElement>('.gm-filediff-window-preview')?.addEventListener('contextmenu', (event) => {
+    if (closed || !options.onFileContextMenu) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('button, input, select, textarea, a')) return;
+    const diff = displayDiff() ?? currentDiff();
+    if (!diff) return;
+    event.preventDefault();
+    options.onFileContextMenu(event, diff, () => selectKey(diffKeyOf(diff)));
+  });
 
   // 显示选项图标菜单：并排/统一、自动换行、忽略空白（与内联预览一致）
   const viewOptions = createDiffOptionsControl({

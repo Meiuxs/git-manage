@@ -82,11 +82,22 @@ describe('renderFileTree', () => {
     expect(dir.querySelector('.gm-file-tree-caret svg')).toBeTruthy();
     expect(dir.textContent).toContain('src');
     expect(dir.textContent).not.toContain('src/');
+    // 目录行只用于分组导航，不显示聚合增删统计
+    expect(dir.querySelector('.gm-file-tree-stats')).toBeNull();
+    expect(dir.querySelector('.gm-workspace-dir-count')).toBeNull();
+    expect(dir.querySelector('.gm-file-diff-additions')).toBeNull();
+    expect(dir.querySelector('.gm-file-diff-deletions')).toBeNull();
 
     const selected = container.querySelector('[data-path="src/app.ts"]') as HTMLElement;
     expect(selected.classList.contains('gm-file-diff-item-selected')).toBe(true);
     expect(selected.textContent).toContain('app.ts');
     expect(selected.getAttribute('title')).toBe('src/app.ts');
+    // 文件行同样不显示增删统计，状态标记位于文件名右侧
+    expect(selected.querySelector('.gm-file-diff-additions')).toBeNull();
+    expect(selected.querySelector('.gm-file-diff-deletions')).toBeNull();
+    const fileChildren = Array.from(selected.children);
+    expect(fileChildren.indexOf(selected.querySelector('.gm-file-diff-path')!))
+      .toBeLessThan(fileChildren.indexOf(selected.querySelector('.gm-file-diff-status')!));
   });
 
   it('单链目录合并为紧凑路径，折叠状态绑定合并后的路径', () => {

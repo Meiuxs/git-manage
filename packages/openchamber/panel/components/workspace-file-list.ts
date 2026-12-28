@@ -214,7 +214,6 @@ export function createWorkspaceFileList(
     const statusText = entry ? statusTextOf(entry) : baseLabel;
     const selected = options.selectedPath === diff.path;
     const multiSelected = Boolean(options.multiSelectedPaths?.has(diff.path));
-    const hasStats = entry?.additions !== undefined;
     const otherSide = options.otherSidePaths.has(diff.path);
     const title = diff.oldPath ? `${diff.oldPath} → ${diff.path}` : diff.path;
     const label = actionLabel();
@@ -231,18 +230,8 @@ export function createWorkspaceFileList(
         id="${rowId}" data-path="${diff.path}" role="option" aria-selected="${selected || multiSelected ? 'true' : 'false'}"
         draggable="true"
         style="padding-left: ${TREE_BASE_INDENT + depth * TREE_INDENT_STEP}px" title="${title}">
-        <span class="gm-file-diff-status ${statusClass}">${statusText}</span>
         <span class="gm-file-diff-path">${name}</span>
-        ${hasStats
-          ? [
-              (entry?.additions ?? 0) > 0
-                ? html`<span class="gm-file-diff-additions">+${entry?.additions ?? 0}</span>`
-                : '',
-              (entry?.deletions ?? 0) > 0
-                ? html`<span class="gm-file-diff-deletions">-${entry?.deletions ?? 0}</span>`
-                : '',
-            ]
-          : ''}
+        <span class="gm-file-diff-status ${statusClass}">${statusText}</span>
         ${otherSide ? html`<span class="gm-workspace-both" title="${t('workspace.bothSides')}">•</span>` : ''}
         ${canDiscard
           ? html`<button type="button" class="gm-workspace-file-action gm-workspace-file-discard" data-action="discard"
@@ -307,15 +296,6 @@ export function createWorkspaceFileList(
         ${treeCaret(!collapsed)}
         <span class="gm-group-icon" aria-hidden="true">${getIcon('folder')}</span>
         <span class="gm-workspace-dir-name">${label}</span>
-        <span class="gm-workspace-dir-stats" aria-hidden="true">
-          ${rowData.tail.additions > 0
-            ? html`<span class="gm-file-diff-additions">+${rowData.tail.additions}</span>`
-            : ''}
-          ${rowData.tail.deletions > 0
-            ? html`<span class="gm-file-diff-deletions">-${rowData.tail.deletions}</span>`
-            : ''}
-        </span>
-        <span class="gm-workspace-dir-count">${rowData.tail.fileCount}</span>
       </div>
     `;
     dirRow.addEventListener('click', toggleDir);

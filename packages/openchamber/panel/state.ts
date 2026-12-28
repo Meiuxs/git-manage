@@ -231,6 +231,8 @@ export interface PanelState {
   diffWrapLines: boolean;
   /** 变更文件列表视图：自动 / 树状 / 扁平（跨内联预览 / 大窗口共享） */
   diffViewMode: DiffViewMode;
+  /** 本地更改视图忽略未跟踪文件（隐藏未跟踪条目，不影响 Git 实际状态） */
+  ignoreUntrackedFiles: boolean;
   /** 最近一次分支列表加载是否失败（视图展示错误条与重试，不伪装成空树） */
   branchesError: boolean;
   allCommits: CommitInfo[];
@@ -321,6 +323,7 @@ export function createInitialState(): PanelState {
     diffFullContext: false,
     diffWrapLines: true,
     diffViewMode: 'auto',
+    ignoreUntrackedFiles: false,
     branchesError: false,
     allCommits: [],
     filteredCommits: [],

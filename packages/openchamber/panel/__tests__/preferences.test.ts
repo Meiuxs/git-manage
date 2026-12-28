@@ -62,10 +62,13 @@ describe('panel preferences', () => {
     const defaults = defaultPanelPreferences();
     expect(defaults.diffFullContext).toBe(false);
     expect(defaults.diffViewMode).toBe('auto');
+    expect(defaults.ignoreUntrackedFiles).toBe(false);
 
-    const enabled = normalizePanelPreferences({ diffFullContext: true, diffViewMode: 'auto' });
+    const enabled = normalizePanelPreferences({ diffFullContext: true, diffViewMode: 'auto', ignoreUntrackedFiles: true });
     expect(enabled.diffFullContext).toBe(true);
     expect(enabled.diffViewMode).toBe('auto');
+    expect(enabled.ignoreUntrackedFiles).toBe(true);
+    expect(normalizePanelPreferences({ ignoreUntrackedFiles: 'yes' }).ignoreUntrackedFiles).toBe(false);
     expect(normalizePanelPreferences({ diffViewMode: 'tree' }).diffViewMode).toBe('tree');
     expect(normalizePanelPreferences({ diffViewMode: 'bogus' }).diffViewMode).toBe('auto');
     expect(normalizePanelPreferences({ diffFullContext: 1 }).diffFullContext).toBe(false);
