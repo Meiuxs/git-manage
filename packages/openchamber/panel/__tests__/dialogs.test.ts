@@ -2132,6 +2132,8 @@ describe('showShortcutsDialog', () => {
     expect(overlay.querySelectorAll('.gm-shortcuts-row').length).toBeGreaterThanOrEqual(5);
     expect(overlay.textContent).toContain('Ctrl/Cmd + F');
     expect(overlay.textContent).toContain('Shift'.length ? '?' : '?');
+    expect(overlay.textContent).toContain('在本地更改中打开提交对话框');
+    expect(overlay.textContent).toContain('在列表与树中移动');
 
     (overlay.querySelector('[data-shortcuts-close] .oc-sdk-btn') as HTMLButtonElement).click();
     expect(document.body.firstElementChild).toBeNull();

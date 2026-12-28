@@ -51,6 +51,8 @@
   --gm-accent-soft: color-mix(in srgb, var(--gm-primary) 10%, var(--gm-bg));
   --gm-add-bg: color-mix(in srgb, var(--gm-success) 13%, var(--gm-bg));
   --gm-del-bg: color-mix(in srgb, var(--gm-error) 12%, var(--gm-bg));
+  --gm-danger-soft: color-mix(in srgb, var(--gm-error) 12%, var(--gm-bg));
+  --gm-warn-soft: color-mix(in srgb, var(--gm-warning) 12%, var(--gm-bg));
   --gm-rail: color-mix(in srgb, var(--gm-fg) 14%, transparent);
 
   --gm-success: var(--oc-success, #1a7f37);
@@ -1008,9 +1010,19 @@ input[type="radio"]:focus-visible,
   cursor: pointer;
   transition: background-color var(--gm-dur-fast) ease-out, color var(--gm-dur-fast) ease-out;
 }
-.gm-commit-toolbar-btn:hover {
+.gm-commit-toolbar-btn:hover:not(:disabled) {
   background: var(--gm-hover);
   color: var(--gm-fg);
+}
+
+.gm-commit-toolbar-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.gm-commit-toolbar-btn:focus-visible {
+  outline: 2px solid var(--gm-focus);
+  outline-offset: -2px;
 }
 
 /* 过滤标签容器 */
@@ -4995,6 +5007,35 @@ body.gm-resizing-v {
   color: var(--gm-warning-text);
 }
 
+/* 状态栏进行中操作提示（合并 / 变基 / cherry-pick / revert），点击进入本地更改 */
+.gm-status-op {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.286rem;
+  padding: 0 6px;
+  border: none;
+  border-radius: var(--gm-control-radius);
+  background: var(--gm-accent-tint);
+  color: var(--gm-fg);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-2xs);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.gm-status-op:hover {
+  background: var(--gm-accent-soft);
+}
+
+.gm-status-op:focus-visible {
+  outline: 2px solid var(--gm-focus);
+  outline-offset: -2px;
+}
+
+.gm-status-op[hidden] {
+  display: none;
+}
+
 .gm-status-actions {
   display: inline-flex;
   align-items: center;
@@ -7433,7 +7474,7 @@ body.gm-resizing-h {
   align-items: center;
   flex-shrink: 0;
   padding: 6px 10px;
-  background: color-mix(in srgb, var(--gm-warning) 10%, transparent);
+  background: var(--gm-warn-soft);
   box-shadow: inset 0 -0.5px 0 var(--gm-hairline);
   color: var(--gm-warning-text);
   font-size: var(--gm-text-label);
@@ -7470,7 +7511,7 @@ body.gm-resizing-h {
   gap: 8px;
   flex-shrink: 0;
   padding: 6px 10px;
-  background: color-mix(in srgb, var(--gm-warning) 10%, transparent);
+  background: var(--gm-warn-soft);
   box-shadow: inset 0 -0.5px 0 var(--gm-hairline);
   color: var(--gm-fg);
   font-size: var(--gm-text-label);
@@ -7725,6 +7766,54 @@ body.gm-resizing-h {
 
 .gm-commit-dialog-form {
   min-width: 0;
+}
+
+/* 提交对话框：将提交的已暂存文件只读清单（可滚动，提交前确认范围） */
+.gm-commit-dialog-files {
+  margin-bottom: 10px;
+  max-height: 24vh;
+  overflow-y: auto;
+}
+
+.gm-commit-files-title {
+  margin-bottom: 4px;
+  color: var(--gm-muted);
+  font-size: var(--gm-text-xs);
+}
+
+.gm-commit-files-empty {
+  color: var(--gm-muted);
+  font-size: var(--gm-text-xs);
+}
+
+.gm-commit-files-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.gm-commit-files-item {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  color: var(--gm-fg);
+  font-size: var(--gm-text-sm);
+}
+
+.gm-commit-files-status {
+  flex: 0 0 auto;
+  min-width: 1.2rem;
+  color: var(--gm-muted);
+  font-family: var(--gm-mono);
+  font-size: var(--gm-text-2xs);
+}
+
+.gm-commit-files-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .gm-commit-form {
@@ -8692,5 +8781,446 @@ body.gm-resizing-h {
 
   .gm-file-diff-expand--labeled {
     padding: 0 10px;
+  }
+}
+
+/* ---- 2026-12-29 体验补全：逐行暂存 / 拖拽 / 远端对话框 / 三方合并 / 交互式变基 / 错误柔和底色 ---- */
+
+.gm-dialog-error {
+  padding: 6px 8px;
+  border-radius: var(--gm-small-radius);
+  background: var(--gm-danger-soft);
+  color: var(--gm-error-text);
+  font-size: var(--gm-text-xs);
+  line-height: 1.45;
+}
+
+.gm-dialog-error[hidden] {
+  display: none;
+}
+
+.gm-branch-last-fetch {
+  display: block;
+  margin-top: 4px;
+  overflow: hidden;
+  color: var(--gm-subtle);
+  font-size: var(--gm-text-2xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* 分支 / 工作区文件拖拽反馈 */
+.gm-branch-item--dragging,
+.gm-workspace-file--dragging {
+  opacity: 0.55;
+}
+
+.gm-branch-item--drop-target {
+  background: var(--gm-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--gm-focus);
+}
+
+.gm-workspace-section--drop-target {
+  background: var(--gm-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--gm-focus);
+}
+
+/* 差异逐行 / 按块暂存 gutter 与 hunk 操作条 */
+.gm-diff-stage-wrap {
+  display: contents;
+}
+
+.gm-diff-stage-gutter,
+.gm-split-gutter {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 1.57rem;
+  user-select: none;
+}
+
+.gm-diff-stage-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.29rem;
+  height: 1.29rem;
+  padding: 0;
+  border: none;
+  border-radius: var(--gm-small-radius);
+  background: transparent;
+  color: var(--gm-subtle);
+  font-family: var(--gm-mono);
+  font-size: var(--gm-text-2xs);
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.5;
+}
+
+.gm-diff-line:hover .gm-diff-stage-btn,
+.gm-split-row:hover .gm-diff-stage-btn,
+.gm-diff-stage-btn:focus-visible {
+  opacity: 1;
+}
+
+.gm-diff-stage-btn:hover {
+  background: var(--gm-hover);
+  color: var(--gm-fg);
+}
+
+.gm-diff-stage-btn:focus-visible {
+  outline: 2px solid var(--gm-focus);
+  outline-offset: 1px;
+}
+
+.gm-diff-hunk-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding: 2px 8px;
+  background: var(--gm-surface-1);
+}
+
+.gm-split-diff .gm-diff-hunk-actions {
+  grid-column: 1 / -1;
+}
+
+.gm-diff-hunk-stage-btn {
+  height: 1.57rem;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--gm-control-radius);
+  background: var(--gm-accent-tint);
+  color: var(--gm-primary-text);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-2xs);
+  cursor: pointer;
+}
+
+.gm-diff-hunk-stage-btn:hover {
+  background: var(--gm-accent-soft);
+}
+
+.gm-diff-hunk-stage-btn:focus-visible {
+  outline: 2px solid var(--gm-focus);
+  outline-offset: -2px;
+}
+
+/* 暂存模式下的并排网格多出左右 gutter 列 */
+.gm-diff-staging .gm-split-stage {
+  grid-template-columns: 1.57rem 44px minmax(0, 1fr) 1.57rem 44px minmax(0, 1fr);
+}
+
+.gm-diff-staging.gm-split-diff-single .gm-split-stage {
+  grid-template-columns: 1.57rem 44px minmax(0, 1fr);
+}
+
+.gm-diff-staging .gm-split-head-left {
+  grid-column: 1 / 4;
+}
+
+.gm-diff-staging .gm-split-head-right {
+  grid-column: 4 / 7;
+}
+
+.gm-diff-staging.gm-split-diff-single .gm-split-head-side {
+  grid-column: 1 / -1;
+}
+
+/* 三方合并编辑器 */
+.gm-merge-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(980px, calc(100vw - 32px));
+  max-height: min(90vh, 940px);
+  padding: 16px;
+  overflow: hidden;
+}
+
+.gm-merge-path {
+  overflow-wrap: anywhere;
+  color: var(--gm-subtle);
+  font-family: var(--gm-mono);
+  font-size: var(--gm-text-2xs);
+}
+
+.gm-merge-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow: auto;
+}
+
+.gm-merge-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--gm-control-radius);
+  background: var(--gm-surface-1);
+  box-shadow: var(--gm-edge);
+}
+
+.gm-merge-block-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gm-merge-block-title {
+  color: var(--gm-muted);
+  font-size: var(--gm-text-xs);
+  font-weight: 600;
+}
+
+.gm-merge-block-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.gm-merge-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.gm-merge-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.gm-merge-pane-label {
+  color: var(--gm-subtle);
+  font-size: var(--gm-text-2xs);
+}
+
+.gm-merge-pane-content,
+.gm-merge-preview {
+  margin: 0;
+  padding: 6px 8px;
+  overflow: auto;
+  border-radius: var(--gm-small-radius);
+  background: var(--gm-bg);
+  box-shadow: var(--gm-edge);
+  color: var(--gm-fg);
+  font-family: var(--gm-mono);
+  font-size: var(--gm-text-2xs);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.gm-merge-pane-content {
+  max-height: 14rem;
+}
+
+.gm-merge-preview {
+  max-height: 12rem;
+}
+
+.gm-merge-context {
+  margin: 0;
+  padding: 4px 8px;
+  overflow: auto;
+  max-height: 8rem;
+  border-radius: var(--gm-small-radius);
+  background: var(--gm-bg);
+  color: var(--gm-subtle);
+  font-family: var(--gm-mono);
+  font-size: var(--gm-text-2xs);
+  white-space: pre-wrap;
+}
+
+.gm-merge-preview-label,
+.gm-merge-status {
+  color: var(--gm-subtle);
+  font-size: var(--gm-text-2xs);
+}
+
+.gm-merge-status {
+  min-height: 1.14rem;
+}
+
+.gm-merge-base summary {
+  color: var(--gm-subtle);
+  font-size: var(--gm-text-2xs);
+  cursor: pointer;
+}
+
+.gm-merge-loading,
+.gm-merge-empty {
+  padding: 12px;
+  color: var(--gm-subtle);
+  font-size: var(--gm-text-xs);
+  text-align: center;
+}
+
+.gm-merge-empty-actions {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.gm-merge-editor .gm-dialog-actions {
+  flex-shrink: 0;
+}
+
+/* 交互式变基对话框 */
+.gm-rebase-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(680px, calc(100vw - 32px));
+  max-height: min(88vh, 820px);
+  padding: 16px;
+  overflow: hidden;
+}
+
+.gm-rebase-list {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  overflow: auto;
+}
+
+.gm-rebase-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: var(--gm-control-radius);
+  background: var(--gm-surface-1);
+  box-shadow: var(--gm-edge);
+}
+
+.gm-rebase-order {
+  color: var(--gm-subtle);
+  font-size: var(--gm-text-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.gm-rebase-info {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.gm-rebase-hash {
+  flex: 0 0 auto;
+  color: var(--gm-subtle);
+  font-family: var(--gm-mono);
+  font-size: var(--gm-text-2xs);
+}
+
+.gm-rebase-subject {
+  overflow: hidden;
+  color: var(--gm-fg);
+  font-size: var(--gm-text-xs);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.gm-rebase-select,
+.gm-rebase-message-input {
+  border: none;
+  border-radius: var(--gm-control-radius);
+  background: var(--gm-field-bg);
+  box-shadow: var(--gm-field-shadow);
+  color: var(--gm-fg);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-xs);
+}
+
+.gm-rebase-select {
+  height: var(--gm-control-h-sm);
+  padding: 0 6px;
+}
+
+.gm-rebase-message-input {
+  width: 100%;
+  padding: 6px 8px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.gm-rebase-select:focus-visible,
+.gm-rebase-message-input:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--gm-focus), var(--gm-focus-ring);
+}
+
+.gm-rebase-move {
+  width: 1.86rem;
+  height: 1.86rem;
+  padding: 0;
+  border: none;
+  border-radius: var(--gm-control-radius);
+  background: transparent;
+  color: var(--gm-muted);
+  font-family: var(--gm-font);
+  font-size: var(--gm-text-sm);
+  cursor: pointer;
+}
+
+.gm-rebase-move:hover:not(:disabled) {
+  background: var(--gm-hover);
+  color: var(--gm-fg);
+}
+
+.gm-rebase-move:focus-visible {
+  outline: 2px solid var(--gm-focus);
+  outline-offset: -2px;
+}
+
+.gm-rebase-move:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.gm-rebase-message {
+  grid-column: 1 / -1;
+}
+
+.gm-rebase-loading,
+.gm-rebase-empty {
+  padding: 12px;
+  color: var(--gm-subtle);
+  font-size: var(--gm-text-xs);
+  text-align: center;
+}
+
+@media (max-width: 520px) {
+  .gm-merge-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .gm-rebase-row {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+  }
+
+  .gm-rebase-row .gm-rebase-move:last-of-type {
+    grid-column: 4;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gm-diff-stage-btn,
+  .gm-diff-hunk-stage-btn,
+  .gm-rebase-move {
+    transition: none;
   }
 }

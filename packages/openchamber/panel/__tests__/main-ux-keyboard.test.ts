@@ -188,6 +188,27 @@ describe('main 快捷键与命令面板接线', () => {
     document.dispatchEvent(unhandled);
     expect(unhandled.defaultPrevented).toBe(false);
 
+    // 本地更改视图按 c 打开提交对话框；输入框聚焦与模态遮罩打开时不触发
+    const openBtn = document.createElement('button');
+    openBtn.className = 'gm-workspace-commit-open';
+    const openClick = vi.fn();
+    openBtn.addEventListener('click', openClick);
+    document.body.appendChild(openBtn);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true }));
+    expect(openClick).toHaveBeenCalledTimes(1);
+    const cInput = document.createElement('input');
+    document.body.appendChild(cInput);
+    cInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true }));
+    expect(openClick).toHaveBeenCalledTimes(1);
+    cInput.remove();
+    const dialog = document.createElement('div');
+    dialog.className = 'gm-dialog-overlay';
+    document.body.appendChild(dialog);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true }));
+    expect(openClick).toHaveBeenCalledTimes(1);
+    dialog.remove();
+    openBtn.remove();
+
     // 有其他模态对话框/大窗口时，Ctrl/Cmd+K 不再叠加命令面板
     const overlay = document.createElement('div');
     overlay.className = 'gm-filediff-overlay';

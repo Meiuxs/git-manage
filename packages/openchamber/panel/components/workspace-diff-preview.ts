@@ -64,6 +64,12 @@ export interface WorkspaceDiffPreviewUpdate {
   onChangeStep?: (delta: number) => void;
   /** 放大当前差异到独立大窗口 */
   onExpand?: () => void;
+  /** 逐行/按块暂存模式（null 表示当前文件不可逐行暂存） */
+  stageMode?: 'stage' | 'unstage' | null;
+  /** 暂存/取消暂存单行（FileDiff.lines 扁平下标） */
+  onStageLine?: (lineIndex: number) => void;
+  /** 暂存/取消暂存整个 hunk */
+  onStageHunk?: (hunkIndex: number) => void;
 }
 
 /** 预览句柄 */
@@ -129,6 +135,9 @@ function samePreviewState(a: WorkspaceDiffPreviewUpdate, b: WorkspaceDiffPreview
     && (a.filePosition?.total ?? 0) === (b.filePosition?.total ?? 0)
     && Boolean(a.onChangeStep) === Boolean(b.onChangeStep)
     && Boolean(a.onExpand) === Boolean(b.onExpand)
+    && (a.stageMode ?? null) === (b.stageMode ?? null)
+    && Boolean(a.onStageLine) === Boolean(b.onStageLine)
+    && Boolean(a.onStageHunk) === Boolean(b.onStageHunk)
     && sameStats(a.emptyStats, b.emptyStats);
 }
 
@@ -152,6 +161,9 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
     onCopyPath: undefined,
     onEditSource: undefined,
     onExpand: undefined,
+    stageMode: null,
+    onStageLine: undefined,
+    onStageHunk: undefined,
     emptyStats: null,
   };
   /** 布局在本实例内保持（切换文件不重置）；宽度未知（隐藏/无布局环境）时保持并排 */
@@ -224,6 +236,13 @@ export function createWorkspaceDiffPreview(container: HTMLElement): WorkspaceDif
       layout,
       collapseContext: !getState().diffFullContext,
       search: search.renderOptions(),
+      stage: state.stageMode && state.onStageLine && state.onStageHunk
+        ? {
+            mode: state.stageMode,
+            onLine: state.onStageLine,
+            onHunk: state.onStageHunk,
+          }
+        : null,
     });
     if (search.isOpen()) search.refresh(false);
   };

@@ -495,6 +495,76 @@ describe('commit-list', () => {
     expect(selectedHashes()).toEqual(['h3']);
   });
 
+  it('键盘移动选中只更新行选中态，不重建提交行 DOM（保留节点引用）', () => {
+    setupCommits();
+    createPanel();
+    const list = container.querySelector('.gm-commit-list') as HTMLElement;
+    const press = (key: string) => list.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    const rowRefs = ['h1', 'h2', 'h3', 'h4'].map(hash => row(hash));
+
+    press('ArrowDown');
+    expect(selectedHashes()).toEqual(['h1']);
+    for (const [index, hash] of ['h1', 'h2', 'h3', 'h4'].entries()) {
+      expect(row(hash), `第 ${index + 1} 行节点不应被重建`).toBe(rowRefs[index]);
+    }
+    expect(row('h1').classList.contains('gm-commit-row-selected')).toBe(true);
+    expect(row('h1').getAttribute('aria-selected')).toBe('true');
+    expect(row('h2').getAttribute('aria-selected')).toBe('false');
+
+    press('ArrowDown');
+    expect(selectedHashes()).toEqual(['h2']);
+    expect(row('h2')).toBe(rowRefs[1]);
+    expect(row('h1').classList.contains('gm-commit-row-selected')).toBe(false);
+    expect(row('h2').classList.contains('gm-commit-row-selected')).toBe(true);
+  });
+
+  it('Shift + ↑/↓ 应从锚点扩展范围选择，普通箭头恢复单选', () => {
+    setupCommits();
+    createPanel();
+    const list = container.querySelector('.gm-commit-list') as HTMLElement;
+    const press = (key: string, shiftKey = false) =>
+      list.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, shiftKey }));
+
+    press('ArrowDown');
+    expect(selectedHashes()).toEqual(['h1']);
+    press('ArrowDown', true);
+    expect(selectedHashes()).toEqual(['h1', 'h2']);
+    press('ArrowDown', true);
+    expect(selectedHashes()).toEqual(['h1', 'h2', 'h3']);
+    // 锚点保持在第 1 条：Shift+↑ 收窄到 h1..h2
+    press('ArrowUp', true);
+    expect(selectedHashes()).toEqual(['h1', 'h2']);
+    // 普通箭头清空范围选择，仅保留当前项
+    press('ArrowDown');
+    expect(selectedHashes()).toEqual(['h3']);
+  });
+
+  it('Space 切换当前行多选、Enter 单选并打开详情', () => {
+    const commits = setupCommits();
+    const { onCommitSelect } = createPanel();
+    const list = container.querySelector('.gm-commit-list') as HTMLElement;
+    const press = (key: string) => list.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+
+    // 先用点击构造多选 [h1, h2]，当前提交为 h2
+    clickRow('h1');
+    clickRow('h2', { ctrlKey: true });
+    expect(selectedHashes()).toEqual(['h1', 'h2']);
+    expect(getState().selectedCommit?.hash).toBe(commits[1].hash);
+
+    // Space：把当前提交从多选集合移除（保留其它项）
+    press(' ');
+    expect(selectedHashes()).toEqual(['h1']);
+    // 再按一次重新加入
+    press(' ');
+    expect(selectedHashes()).toEqual(['h1', 'h2']);
+
+    // Enter：清空多选、单选当前提交并加载详情
+    onCommitSelect.mockClear();
+    press('Enter');
+    expect([...getState().selectedCommits]).toEqual([commits[1].hash]);
+    expect(onCommitSelect).toHaveBeenCalledWith(commits[1]);
+  });
+
   it('右键单选状态的提交应该显示单提交菜单', async () => {
     setupCommits();
     createPanel();
@@ -1468,7 +1538,9 @@ describe('commit-list', () => {
   });
 
   it('工具栏操作按钮 title 应为 zh-CN 的 i18n 文案', () => {
-    setupCommits();
+    const commits = setupCommits();
+    // 先选中一条提交，Cherry-pick 按钮才可用并显示动作文案
+    setState(s => { s.selectedCommit = commits[0]; s.selectedCommits = new Set([commits[0].hash]); });
     createPanel();
 
     const titles: Record<string, string> = {
@@ -2864,23 +2936,20 @@ describe('commit-list', () => {
     expect(cherryPickMock.mock.calls[1][1]).toBe(commits[0].hash);
   });
 
-  it('未选中提交时点击 Cherry-pick 不应发起请求，且必须给出可见提示', async () => {
+  it('未选中提交时 Cherry-pick 按钮应禁用并在 title/aria-label 说明原因', async () => {
     setupCommits();
     createPanel();
     const cherryPickMock = vi.mocked(service.cherryPick);
-    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     toastMock.mockClear();
 
-    kitBtn('btn-cherry-pick').click();
-    await new Promise(r => setTimeout(r, 0));
+    const btn = kitBtn('btn-cherry-pick') as HTMLButtonElement;
+    expect(btn.disabled).toBe(true);
+    expect(btn.title).toBe('请先选择提交');
+    expect(btn.getAttribute('aria-label')).toBe('请先选择提交');
 
+    btn.click();
+    await new Promise(r => setTimeout(r, 0));
     expect(cherryPickMock).not.toHaveBeenCalled();
-    expect(errSpy.mock.calls.some(c => String(c[0]).includes('cherry_pick_no_selection'))).toBe(true);
-    // 回归：此前只打日志，用户看不到任何提示，表现为「点了没反应」
-    expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
-      kind: 'error',
-      message: '请先选择提交',
-    }));
   });
 
   it('Cherry-pick 成功单个提交后应提示短哈希', async () => {

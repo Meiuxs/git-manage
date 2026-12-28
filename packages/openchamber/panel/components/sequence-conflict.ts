@@ -9,6 +9,7 @@
 import type { ServiceClient } from '../service';
 import { WORKSPACE_REFRESH_EVENT } from '../state';
 import { showMergeConflictDialog } from './dialogs';
+import { showThreeWayMergeDialog } from './three-way-merge';
 
 /** 触发切换本地更改视图并选中文件的自定义事件名 */
 export const OPEN_WORKSPACE_FILE_EVENT = 'gm:open-workspace-file';
@@ -81,6 +82,17 @@ export async function showSequenceConflictDialog(
     onResolve: async (path, action) => {
       await service.resolveConflict(directory, path, action);
       await refresh();
+    },
+    onOpenMergeEditor: (path) => {
+      showThreeWayMergeDialog({
+        service,
+        directory,
+        path,
+        onResolved: async () => {
+          await refresh();
+          await reopenIfStillConflicted();
+        },
+      });
     },
   });
 }

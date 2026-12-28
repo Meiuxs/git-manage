@@ -216,6 +216,34 @@ describe('worktrees-group', () => {
     closeMenu();
   });
 
+  it('新建 worktree 默认填同级 <repo>-worktree 路径并支持填写起点', async () => {
+    const addWorktree = vi.fn().mockResolvedValue({ success: true });
+    const service = {
+      listWorktrees: vi.fn().mockResolvedValue([wt()]),
+      addWorktree,
+    } as unknown as ServiceClient;
+
+    create(service);
+    await flush();
+    rightClick(container.querySelector('[data-worktree-header]') as HTMLElement);
+    menuItem(t('worktree.add'))!.click();
+
+    const pathInput = document.querySelector('[data-prompt-index="0"] .oc-sdk-input') as HTMLInputElement;
+    const branchInput = document.querySelector('[data-prompt-index="1"] .oc-sdk-input') as HTMLInputElement;
+    const startInput = document.querySelector('[data-prompt-index="2"] .oc-sdk-input') as HTMLInputElement;
+    expect(pathInput.value).toBe('/repo-worktree');
+    expect(startInput).toBeTruthy();
+
+    branchInput.value = 'feat/new';
+    branchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    startInput.value = 'origin/main';
+    startInput.dispatchEvent(new Event('input', { bubbles: true }));
+    (document.querySelector('[data-prompt-ok] .oc-sdk-btn') as HTMLElement).click();
+    await flush();
+
+    expect(addWorktree).toHaveBeenCalledWith('/repo', '/repo-worktree', 'feat/new', true, 'origin/main');
+  });
+
   it('工作树右键菜单应跟随鼠标位置弹出，而不是固定在行或分组头下方', async () => {
     const service = {
       listWorktrees: vi.fn().mockResolvedValue([wt()]),

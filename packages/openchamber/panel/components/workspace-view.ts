@@ -40,6 +40,7 @@ import {
 } from './dialogs';
 import { STASHES_REFRESH_EVENT } from './stash-group';
 import { showCommitNotify } from './notify';
+import { handlePushFailureRecovery } from './push-recovery';
 import { beginOperation, isOperationActive } from '../operation-status';
 import {
   createWorkspaceFileList,
@@ -53,6 +54,7 @@ import { getStatusLabel } from './file-status';
 import { effectiveFileListViewMode } from './file-tree';
 import { canEditSource, looksBinaryContent } from './file-diff-actions';
 import { showFileDiffWindow } from './file-diff-window';
+import { showThreeWayMergeDialog } from './three-way-merge';
 
 /** 轮询基础间隔 */
 const POLL_INTERVAL_MS = 3000;
@@ -288,11 +290,13 @@ export function createWorkspaceView(
     <div class="gm-dialog-overlay gm-commit-dialog-overlay" hidden>
       <div class="gm-dialog-panel gm-commit-dialog">
         <div class="gm-dialog-title">${t('workspace.commitTitle')}</div>
+        <div class="gm-commit-dialog-files" data-role="commit-files"></div>
         ${formHost}
       </div>
     </div>
   `;
   document.body.appendChild(commitOverlay);
+  const commitFilesEl = commitOverlay.querySelector<HTMLElement>('[data-role="commit-files"]');
   const refreshError = html`
     <div class="gm-workspace-refresh-error" role="alert" hidden>
       <span>${t('workspace.refreshFailed')}</span>
@@ -304,6 +308,7 @@ export function createWorkspaceView(
       <span class="gm-workspace-operation-title" data-role="op-title"></span>
       <span class="gm-workspace-operation-hint" data-role="op-hint"></span>
       <span class="gm-workspace-operation-actions">
+        <button type="button" class="gm-workspace-op-btn" data-action="op-merge-editor" hidden>${t('merge.open')}</button>
         <button type="button" class="gm-workspace-op-btn gm-workspace-op-btn--primary"
           data-action="op-continue"></button>
         <button type="button" class="gm-workspace-op-btn" data-action="op-skip" hidden></button>
@@ -312,8 +317,8 @@ export function createWorkspaceView(
       </span>
     </div>
   `;
-  const unstagedHost = html`<div class="gm-workspace-section gm-workspace-section--unstaged"></div>`;
-  const stagedHost = html`<div class="gm-workspace-section gm-workspace-section--staged"></div>`;
+  const unstagedHost = html`<div class="gm-workspace-section gm-workspace-section--unstaged" data-section="unstaged"></div>`;
+  const stagedHost = html`<div class="gm-workspace-section gm-workspace-section--staged" data-section="staged"></div>`;
   const listsHost = html`<div class="gm-workspace-lists"></div>`;
   const sectionResizer = html`
     <div class="gm-workspace-resizer" role="separator" aria-orientation="horizontal" tabindex="0"
@@ -385,6 +390,20 @@ export function createWorkspaceView(
   });
   operationBanner.querySelector('[data-action="op-abort"]')?.addEventListener('click', () => {
     void abortOperation();
+  });
+  operationBanner.querySelector('[data-action="op-merge-editor"]')?.addEventListener('click', () => {
+    const status = currentStatus();
+    const conflictPath = status?.conflicted?.[0];
+    if (!conflictPath) return;
+    showThreeWayMergeDialog({
+      service: options.service,
+      directory: options.directory,
+      path: conflictPath,
+      onResolved: async () => {
+        await refreshNow();
+        await options.onCommitted();
+      },
+    });
   });
   commitBar.querySelector('[data-action="open-commit"]')?.addEventListener('click', () => {
     openCommitDialog();
@@ -505,6 +524,40 @@ export function createWorkspaceView(
     return null;
   };
 
+  /** 渲染提交对话框的「将提交文件」只读清单（提交前明确会包含哪些已暂存文件） */
+  const renderCommitFiles = (staged: WorkspaceFileEntry[]): void => {
+    const hostEl = commitFilesEl;
+    if (!hostEl) return;
+    hostEl.replaceChildren();
+    if (staged.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'gm-commit-files-empty';
+      empty.textContent = t('workspace.commitFilesEmpty');
+      hostEl.appendChild(empty);
+      return;
+    }
+    const title = document.createElement('div');
+    title.className = 'gm-commit-files-title';
+    title.textContent = t('workspace.commitFilesSummary', { n: staged.length });
+    hostEl.appendChild(title);
+    const list = document.createElement('div');
+    list.className = 'gm-commit-files-list';
+    for (const entry of staged) {
+      const row = document.createElement('div');
+      row.className = 'gm-commit-files-item';
+      const status = document.createElement('span');
+      status.className = 'gm-commit-files-status';
+      status.textContent = getStatusLabel(entryAsDiff(entry));
+      const pathEl = document.createElement('span');
+      pathEl.className = 'gm-commit-files-path';
+      pathEl.title = entry.path;
+      pathEl.textContent = entry.path;
+      row.append(status, pathEl);
+      list.appendChild(row);
+    }
+    hostEl.appendChild(list);
+  };
+
   const setBusy = (value: boolean): void => {
     busy = value;
     patchWorkspace({ busy: value });
@@ -527,6 +580,7 @@ export function createWorkspaceView(
     const { status, selected, diff, diffLoading, diffError, refreshFailed, loading } = getState().workspace;
     const unstaged = status?.unstaged ?? [];
     const staged = status?.staged ?? [];
+    renderCommitFiles(staged);
     const stagedPaths = new Set(staged.map(entry => entry.path));
     const unstagedPaths = new Set(unstaged.map(entry => entry.path));
     const operation = status?.operation ?? null;
@@ -535,8 +589,13 @@ export function createWorkspaceView(
     const opContinue = operationBanner.querySelector<HTMLButtonElement>('[data-action="op-continue"]');
     const opSkip = operationBanner.querySelector<HTMLButtonElement>('[data-action="op-skip"]');
     const opAbort = operationBanner.querySelector<HTMLButtonElement>('[data-action="op-abort"]');
+    const opMergeEditor = operationBanner.querySelector<HTMLButtonElement>('[data-action="op-merge-editor"]');
     operationBanner.hidden = operation === null;
     operationBanner.dataset.operation = operation ?? '';
+    if (opMergeEditor) {
+      opMergeEditor.hidden = (status?.conflicted.length ?? 0) === 0;
+      opMergeEditor.disabled = busy;
+    }
     if (operation && opTitle && opHint && opContinue && opSkip && opAbort) {
       const isRebase = operation === 'rebase';
       const isCherryPick = operation === 'cherry-pick';
@@ -717,6 +776,16 @@ export function createWorkspaceView(
     const fileIndex = selected
       ? ordered.findIndex(file => file.path === selected.path && file.section === selected.section)
       : -1;
+    const stageAvailable = Boolean(
+      entry
+      && selected
+      && !busy
+      && typeof options.service.partialStage === 'function'
+      && entry.status !== 'untracked'
+      && entry.status !== 'conflicted'
+      && !diff?.binary
+      && !diff?.truncated,
+    );
     previewHandle.update({
       selection: status ? selected : null,
       pathLabel: entry ? (entry.oldPath ? `${entry.oldPath} → ${entry.path}` : entry.path) : null,
@@ -739,6 +808,13 @@ export function createWorkspaceView(
       filePosition: ordered.length > 0 ? { current: fileIndex, total: ordered.length } : null,
       onChangeStep: (delta) => { stepChange(delta); },
       onExpand: entry && selected ? () => { openWorkspaceDiffWindow(); } : undefined,
+      stageMode: stageAvailable && selected ? (selected.section === 'unstaged' ? 'stage' : 'unstage') : null,
+      onStageLine: stageAvailable && selected
+        ? (lineIndex: number) => { void runPartialStage(selected.section, { lines: [lineIndex] }); }
+        : undefined,
+      onStageHunk: stageAvailable && selected
+        ? (hunkIndex: number) => { void runPartialStage(selected.section, { hunks: [hunkIndex] }); }
+        : undefined,
     });
   };
 
@@ -1024,7 +1100,15 @@ export function createWorkspaceView(
     const merged = mergeKnownStats(status, previous);
     pruneMultiSelection(merged);
     const stillThere = current ? findEntry(merged, current) : null;
-    const next = stillThere ? current : defaultSelection(merged);
+    // 轮询后文件可能在未暂存 / 已暂存之间移动（例如外部 git add）：同路径跨区跟随，避免预览跳到首个文件
+    const movedSection = current && !stillThere
+      ? (merged.staged.some(entry => entry.path === current.path)
+        ? { path: current.path, section: 'staged' as WorkspaceSection }
+        : merged.unstaged.some(entry => entry.path === current.path)
+          ? { path: current.path, section: 'unstaged' as WorkspaceSection }
+          : null)
+      : null;
+    const next = stillThere ? current : (movedSection ?? defaultSelection(merged));
     const selectionChanged = !stillThere;
 
     patchWorkspace({
@@ -1119,6 +1203,42 @@ export function createWorkspaceView(
   };
 
   /** 单文件动作 */
+  /** 逐行 / 按块暂存（staged 侧为反向取消暂存） */
+  const runPartialStage = async (
+    section: WorkspaceSection,
+    selection: { hunks?: number[]; lines?: number[] },
+  ): Promise<void> => {
+    if (busy) return;
+    const selected = getState().workspace.selected;
+    if (!selected) return;
+    if (typeof options.service.partialStage !== 'function') return;
+    setBusy(true);
+    try {
+      const result = await options.service.partialStage(options.directory, selected.path, section, selection);
+      statusSeq += 1;
+      const merged = mergeKnownStats(result.status, currentStatus());
+      pruneMultiSelection(merged);
+      const stillThere = findEntry(merged, selected);
+      const next = stillThere ? selected : defaultSelection(merged);
+      patchWorkspace({
+        status: merged,
+        selected: next,
+        diff: null,
+        diffError: false,
+        diffLoading: false,
+      });
+      sync();
+      if (next) void loadDiff(next);
+    } catch (error) {
+      const payload = formatOperationError(errorText(error), 'op.failed');
+      options.toast('error', payload.message, payload.copy);
+      await refreshNow();
+    } finally {
+      setBusy(false);
+      sync();
+    }
+  };
+
   const runAction = async (
     kind: 'stage' | 'unstage' | 'discard',
     path: string,
@@ -1624,6 +1744,77 @@ export function createWorkspaceView(
     },
   });
 
+  // 拖拽文件到另一侧分区：未暂存 → 已暂存暂存文件，已暂存 → 未暂存取消暂存
+  let wsDrag: { section: WorkspaceSection; path: string } | null = null;
+  const clearWorkspaceDropClasses = (): void => {
+    for (const el of Array.from(listsHost.querySelectorAll<HTMLElement>(
+      '.gm-workspace-section--drop-target, .gm-workspace-file--dragging',
+    ))) {
+      el.classList.remove('gm-workspace-section--drop-target', 'gm-workspace-file--dragging');
+    }
+  };
+  listsHost.addEventListener('dragstart', (event) => {
+    const row = (event.target as HTMLElement).closest<HTMLElement>('.gm-workspace-file[data-path]');
+    if (!row) return;
+    const hostEl = row.closest<HTMLElement>('[data-section]');
+    const section: WorkspaceSection | null = hostEl?.getAttribute('data-section') === 'staged'
+      ? 'staged'
+      : hostEl?.getAttribute('data-section') === 'unstaged' ? 'unstaged' : null;
+    const path = row.getAttribute('data-path');
+    if (!section || !path || busy) return;
+    wsDrag = { section, path };
+    try {
+      const transfer = (event as DragEvent).dataTransfer;
+      if (transfer) {
+        transfer.setData('text/plain', `gm-workspace-file:${section}:${path}`);
+        transfer.effectAllowed = 'move';
+      }
+    } catch {
+      // ignore
+    }
+    row.classList.add('gm-workspace-file--dragging');
+  });
+  listsHost.addEventListener('dragover', (event) => {
+    if (!wsDrag) return;
+    const sectionEl = (event.target as HTMLElement).closest<HTMLElement>('[data-section]');
+    const targetSection = sectionEl?.getAttribute('data-section');
+    if (!sectionEl || (targetSection !== 'staged' && targetSection !== 'unstaged') || targetSection === wsDrag.section) {
+      return;
+    }
+    event.preventDefault();
+    try {
+      const transfer = (event as DragEvent).dataTransfer;
+      if (transfer) transfer.dropEffect = 'move';
+    } catch {
+      // ignore
+    }
+    sectionEl.classList.add('gm-workspace-section--drop-target');
+  });
+  listsHost.addEventListener('dragleave', (event) => {
+    const sectionEl = (event.target as HTMLElement).closest<HTMLElement>('[data-section]');
+    if (sectionEl && !sectionEl.contains((event as DragEvent).relatedTarget as Node | null)) {
+      sectionEl.classList.remove('gm-workspace-section--drop-target');
+    }
+  });
+  listsHost.addEventListener('drop', (event) => {
+    const drag = wsDrag;
+    if (!drag) return;
+    const sectionEl = (event.target as HTMLElement).closest<HTMLElement>('[data-section]');
+    const targetSection = sectionEl?.getAttribute('data-section');
+    clearWorkspaceDropClasses();
+    wsDrag = null;
+    if (!sectionEl || (targetSection !== 'staged' && targetSection !== 'unstaged') || targetSection === drag.section) {
+      return;
+    }
+    event.preventDefault();
+    const kind = targetSection === 'staged' ? 'stage' : 'unstage';
+    void runAction(kind, drag.path, drag.section);
+  });
+  listsHost.addEventListener('dragend', () => {
+    clearWorkspaceDropClasses();
+    wsDrag = null;
+  });
+
   // 未暂存 / 已暂存之间的分隔条：上下拖动调整比例，双击复位为均分
   const splitResizer = bindResizer(sectionResizer, {
     axis: 'y',
@@ -1993,9 +2184,21 @@ export function createWorkspaceView(
     } catch (error) {
       const raw = errorText(error);
       console.error(JSON.stringify({ prefix: '[workspace]', event: 'push_error', error: raw }));
-      const rejected = raw.toLowerCase().includes('rejected') || raw.toLowerCase().includes('non-fast-forward');
-      const payload = formatOperationError(raw, 'workspace.pushFailed');
-      options.alert(rejected ? t('workspace.pushRejected') : payload.message, { copyText: raw });
+      // 推送被拒 / 无 upstream：展示带恢复动作的通知卡片（拉取 / 变基 / 强推 / 设置 upstream）
+      const handled = handlePushFailureRecovery({
+        service: options.service,
+        directory: options.directory,
+        rawError: raw,
+        onDone: async () => {
+          await options.onCommitted();
+          await refreshNow();
+        },
+      });
+      if (!handled) {
+        const rejected = raw.toLowerCase().includes('rejected') || raw.toLowerCase().includes('non-fast-forward');
+        const payload = formatOperationError(raw, 'workspace.pushFailed');
+        options.alert(rejected ? t('workspace.pushRejected') : payload.message, { copyText: raw });
+      }
     } finally {
       endPush();
       options.progress.done();

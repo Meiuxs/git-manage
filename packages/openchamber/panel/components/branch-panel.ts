@@ -8,7 +8,7 @@ import { html, raw } from '../html';
 import { getState, setState, subscribeFields, Branch } from '../state';
 import { ServiceClient } from '../service';
 import { getIcon } from '../icons';
-import { t } from '../i18n';
+import { t, getLang } from '../i18n';
 import type { HostClient } from '@openchamber/sdk';
 import { showContextMenu, showTagContextMenu, performBranchCheckout, performBranchMerge } from './context-menu';
 import { matchesSearch } from '../search-match';
@@ -41,6 +41,7 @@ export function createBranchPanel(
   onOpenWorktree?: (worktree: WorktreeInfo) => void,
   onRetryBranches?: () => void,
   onTagSelect?: (tagName: string) => void,
+  onBranchDrop?: (source: Branch, target: Branch) => void,
 ): {
   dispose: () => void;
   expandAll: () => void;
@@ -109,8 +110,20 @@ export function createBranchPanel(
       <div class="gm-branch-search">
         <div data-branch-search class="gm-branch-search-slot"></div>
         <span class="gm-branch-search-count" data-branch-count hidden></span>
+        <span class="gm-branch-last-fetch" data-role="branch-last-fetch"></span>
       </div>
     `;
+    const updateLastFetchLabel = (): void => {
+      const el = searchContainer.querySelector<HTMLElement>('[data-role="branch-last-fetch"]');
+      if (!el) return;
+      const fetchAt = getState().lastFetchAt;
+      const text = fetchAt
+        ? t('branch.lastFetch', { time: new Date(fetchAt).toLocaleString(getLang()) })
+        : t('branch.neverFetched');
+      el.textContent = text;
+      el.title = text;
+    };
+    updateLastFetchLabel();
 
     searchHandle?.dispose();
     searchHandle = mountSearchField(searchContainer.querySelector<HTMLElement>('[data-branch-search]')!, {
@@ -159,6 +172,78 @@ export function createBranchPanel(
     listContainer.append(worktreesHost, stashHost, groupsHost);
     worktreesGroup = createWorktreesGroup(worktreesHost, service, directory, host, onOpenWorktree);
     stashGroup = createStashGroup(stashHost, service, directory, host);
+
+    // 分支拖拽：把分支 A 拖到分支 B 上触发 merge / rebase（由 main 弹出选择并执行）
+    let dragBranchName: string | null = null;
+    const clearDropTargets = (): void => {
+      for (const el of Array.from(listContainer?.querySelectorAll<HTMLElement>('.gm-branch-item--drop-target, .gm-branch-item--dragging') ?? [])) {
+        el.classList.remove('gm-branch-item--drop-target', 'gm-branch-item--dragging');
+      }
+    };
+    listContainer.addEventListener('dragstart', (e) => {
+      const row = (e.target as HTMLElement).closest<HTMLElement>('[data-branch]');
+      if (!row) return;
+      const name = row.getAttribute('data-branch');
+      if (!name) return;
+      dragBranchName = name;
+      try {
+        const transfer = (e as DragEvent).dataTransfer;
+        if (transfer) {
+          transfer.setData('text/plain', `gm-branch:${name}`);
+          transfer.effectAllowed = 'move';
+        }
+      } catch {
+        // 测试环境或受限环境可能没有 dataTransfer
+      }
+      row.classList.add('gm-branch-item--dragging');
+    });
+    listContainer.addEventListener('dragover', (e) => {
+      if (!dragBranchName) return;
+      const row = (e.target as HTMLElement).closest<HTMLElement>('[data-branch]');
+      if (!row) return;
+      const targetName = row.getAttribute('data-branch');
+      if (!targetName || targetName === dragBranchName) return;
+      e.preventDefault();
+      try {
+        const transfer = (e as DragEvent).dataTransfer;
+        if (transfer) transfer.dropEffect = 'move';
+      } catch {
+        // ignore
+      }
+      for (const el of Array.from(listContainer?.querySelectorAll<HTMLElement>('.gm-branch-item--drop-target') ?? [])) {
+        if (el !== row) el.classList.remove('gm-branch-item--drop-target');
+      }
+      row.classList.add('gm-branch-item--drop-target');
+    });
+    listContainer.addEventListener('dragleave', (e) => {
+      const row = (e.target as HTMLElement).closest<HTMLElement>('[data-branch]');
+      if (row && !row.contains((e as DragEvent).relatedTarget as Node | null)) {
+        row.classList.remove('gm-branch-item--drop-target');
+      }
+    });
+    listContainer.addEventListener('drop', (e) => {
+      if (!dragBranchName) return;
+      const row = (e.target as HTMLElement).closest<HTMLElement>('[data-branch]');
+      if (!row) {
+        clearDropTargets();
+        dragBranchName = null;
+        return;
+      }
+      const targetName = row.getAttribute('data-branch');
+      e.preventDefault();
+      const state = getState();
+      const source = state.branches.find(b => b.name === dragBranchName) ?? null;
+      const target = targetName ? state.branches.find(b => b.name === targetName) ?? null : null;
+      clearDropTargets();
+      dragBranchName = null;
+      if (source && target && source.name !== target.name) {
+        onBranchDrop?.(source, target);
+      }
+    });
+    listContainer.addEventListener('dragend', () => {
+      clearDropTargets();
+      dragBranchName = null;
+    });
 
     listContainer.addEventListener('click', (e) => {
       // Worktrees / Stashes 分组自己处理点击（折叠/右键），不能落入下方的空白清除逻辑
@@ -449,9 +534,13 @@ export function createBranchPanel(
     // 订阅状态字段，变化时局部更新分支列表
     if (unsubscribe) unsubscribe();
     unsubscribe = subscribeFields(
-      ['branches', 'tags', 'branchesError', 'branchFilter', 'favorites', 'selectedBranch', 'showOnlyMyBranches', 'myBranches'],
+      ['branches', 'tags', 'branchesError', 'branchFilter', 'favorites', 'selectedBranch', 'showOnlyMyBranches', 'myBranches', 'lastFetchAt'],
       (changed) => {
         if (disposed) return;
+        if (changed.length === 1 && changed[0] === 'lastFetchAt') {
+          updateLastFetchLabel();
+          return;
+        }
         if (changed.some(f => f === 'branchFilter' || f === 'showOnlyMyBranches' || f === 'branches')) {
           branchRenderLimit = 200;
         }
@@ -936,6 +1025,7 @@ export function createBranchPanel(
       <div 
         class="${itemClass}"
         data-branch="${branch.name}"
+        draggable="true"
         role="treeitem"
         tabindex="0"
         aria-level="${level}"

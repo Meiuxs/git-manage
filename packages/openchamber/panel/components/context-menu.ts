@@ -24,6 +24,8 @@ import { bindMenuKeyboard } from './menu-keyboard';
 import { beginOperation, isOperationActive } from '../operation-status';
 import { applyRefSnapshot, ensureFreshRefs, isStaleRefError, refreshRepositoryRefs } from '../stale-recovery';
 import { showSequenceConflictDialog } from './sequence-conflict';
+import { showThreeWayMergeDialog } from './three-way-merge';
+import { showInteractiveRebaseDialog } from './interactive-rebase';
 /** 隐藏右键菜单 */
 let disposeKeyboard: (() => void) | null = null;
 /** 释放菜单外点击监听（含未触发的延时注册） */
@@ -871,7 +873,7 @@ async function refreshAfterBranchUpdate(service: ServiceClient, directory: strin
  * @param mode 当前操作模式
  * @param conflicts 冲突文件列表
  */
-function showConflictDialog(
+export function showConflictDialog(
   service: ServiceClient,
   directory: string,
   mode: ResolvedUpdateMethod,
@@ -891,6 +893,16 @@ function showConflictDialog(
     onResolve: async (path, action) => {
       await service.resolveConflict(directory, path, action);
       await refreshAfterBranchUpdate(service, directory);
+    },
+    onOpenMergeEditor: (path) => {
+      showThreeWayMergeDialog({
+        service,
+        directory,
+        path,
+        onResolved: async () => {
+          await refreshAfterBranchUpdate(service, directory);
+        },
+      });
     },
     ...(mode === 'rebase'
       ? {
@@ -1161,6 +1173,24 @@ function isCurrentHead(commit: CommitInfo): boolean {
   return commit.hash.startsWith(current.commit);
 }
 
+/**
+ * 提交类写操作统一防重入与全局进行中状态
+ * @param actionKey 进行中提示使用的动作文案键
+ * @param run 实际写操作
+ */
+async function runCommitGuarded(actionKey: string, run: () => Promise<void>): Promise<void> {
+  if (isOperationActive() || getState().fetching) {
+    void host.toast({ kind: 'info', message: t('op.inProgressBusy') }).catch(() => {});
+    return;
+  }
+  const endOperation = beginOperation(t('op.inProgress', { action: t(actionKey) }));
+  try {
+    await run();
+  } finally {
+    endOperation();
+  }
+}
+
 function buildSingleCommitItems(
   commit: CommitInfo,
   service: ServiceClient,
@@ -1175,7 +1205,7 @@ function buildSingleCommitItems(
     { type: "separator" },
     {
       label: t('commit.cherryPick'),
-      action: async () => {
+      action: () => runCommitGuarded('commit.cherryPick', async () => {
         console.debug(JSON.stringify({ prefix: '[context-menu]', event: 'cherry_pick_start', hash: commit.hash }));
         try {
           await service.cherryPick(directory, commit.hash);
@@ -1206,7 +1236,7 @@ function buildSingleCommitItems(
             dismiss: true,
           }).catch(() => {});
         }
-      },
+      }),
     },
     {
       label: t('commit.compareLocal'),
@@ -1236,7 +1266,7 @@ function buildSingleCommitItems(
     },
     {
       label: t('commit.revert'),
-      action: async () => {
+      action: () => runCommitGuarded('commit.revert', async () => {
         console.debug(JSON.stringify({ prefix: '[context-menu]', event: 'revert_start', hash: commit.hash }));
         try {
           await service.revert(directory, commit.hash);
@@ -1267,7 +1297,7 @@ function buildSingleCommitItems(
             dismiss: true,
           }).catch(() => {});
         }
-      },
+      }),
     },
     { type: "separator" },
     {
@@ -1275,7 +1305,7 @@ function buildSingleCommitItems(
       // 非 HEAD 提交点了会失败，故直接禁用，避免用户误以为成功
       label: t('commit.uncommit'),
       disabled: !isCurrentHead(commit),
-      action: async () => {
+      action: () => runCommitGuarded('commit.uncommit', async () => {
         try {
           await service.undoCommit(directory, commit.hash);
           await reloadCommits(service, directory);
@@ -1286,17 +1316,33 @@ function buildSingleCommitItems(
           const payload = formatOperationError(message, 'commit.uncommitFailed');
           void host.toast({ kind: 'error', ...payload, dismiss: true }).catch(() => {});
         }
-      },
+      }),
     },
     {
       label: t('commit.reword'),
       // 工作区不干净时置灰（菜单打开即判定，对齐 IDEA 禁用不可用项的做法）
       disabled: dirtyWorkingTree,
-      action: async () => {
-        showRewordCommitDialog(commit.message, async (message) => {
+      action: () => {
+        showRewordCommitDialog(commit.message, (message) => runCommitGuarded('commit.reword', async () => {
           await service.rewordCommit(directory, commit.hash, message);
           await reloadCommits(service, directory);
           void host.toast({ kind: 'success', message: t('commit.rewordDone') }).catch(() => {});
+        }));
+      },
+    },
+    {
+      label: t('commit.interactiveRebase'),
+      disabled: dirtyWorkingTree,
+      action: () => {
+        const base = commit.parents[0] ?? null;
+        showInteractiveRebaseDialog({
+          service,
+          directory,
+          base,
+          onDone: async () => {
+            await reloadCommits(service, directory);
+            window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
+          },
         });
       },
     },
@@ -1306,18 +1352,18 @@ function buildSingleCommitItems(
       disabled: dirtyWorkingTree,
       action: () => {
         // 沙箱中 window.confirm 不可用，改用扩展自身对话框
-        showConfirmDialog(t('commit.dropConfirm', { hash: commit.shortHash }), async () => {
-        try {
-          await service.dropCommit(directory, commit.hash);
-          await reloadCommits(service, directory);
-          void host.toast({ kind: 'success', message: t('commit.dropDone', { hash: commit.shortHash }) }).catch(() => {});
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          console.error(JSON.stringify({ prefix: '[context-menu]', event: 'drop_commit_error', hash: commit.hash, error: message }));
-          const payload = formatOperationError(message, 'commit.dropFailed');
-          void host.toast({ kind: 'error', ...payload, dismiss: true }).catch(() => {});
-        }
-        }, true);
+        showConfirmDialog(t('commit.dropConfirm', { hash: commit.shortHash }), () => runCommitGuarded('commit.dropCommit', async () => {
+          try {
+            await service.dropCommit(directory, commit.hash);
+            await reloadCommits(service, directory);
+            void host.toast({ kind: 'success', message: t('commit.dropDone', { hash: commit.shortHash }) }).catch(() => {});
+          } catch (err) {
+            const message = err instanceof Error ? err.message : String(err);
+            console.error(JSON.stringify({ prefix: '[context-menu]', event: 'drop_commit_error', hash: commit.hash, error: message }));
+            const payload = formatOperationError(message, 'commit.dropFailed');
+            void host.toast({ kind: 'error', ...payload, dismiss: true }).catch(() => {});
+          }
+        }), true);
       },
     },
     { type: "separator" },
@@ -1416,7 +1462,7 @@ function buildBatchCommitItems(
     {
       label: t('batch.cherryPickAll', { n: hashes.length }),
       action: () => {
-        showConfirmDialog(t('batch.confirmCherryPick', { n: hashes.length }), async () => {
+        showConfirmDialog(t('batch.confirmCherryPick', { n: hashes.length }), () => runCommitGuarded('commit.cherryPick', async () => {
         console.debug(JSON.stringify({ prefix: '[context-menu]', event: 'batch_cherry_pick_start', count: hashes.length }));
         let done = 0;
         for (const hash of hashes) {
@@ -1453,13 +1499,13 @@ function buildBatchCommitItems(
         await reloadCommits(service, directory);
         console.debug(JSON.stringify({ prefix: '[context-menu]', event: 'batch_cherry_pick_done', count: done }));
         void host.toast({ kind: 'success', message: t('batch.cherryPickDone', { n: done }) }).catch(() => {});
-        });
+        }));
       },
     },
     {
       label: t('batch.revertAll', { n: hashes.length }),
       action: () => {
-        showConfirmDialog(t('batch.confirmRevert', { n: hashes.length }), async () => {
+        showConfirmDialog(t('batch.confirmRevert', { n: hashes.length }), () => runCommitGuarded('commit.revert', async () => {
           let done = 0;
           for (const hash of hashes) {
             try {
@@ -1494,7 +1540,7 @@ function buildBatchCommitItems(
           }
           await reloadCommits(service, directory);
           void host.toast({ kind: 'success', message: t('batch.revertDone', { n: done }) }).catch(() => {});
-        });
+        }));
       },
     },
   ];

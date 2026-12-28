@@ -14,7 +14,7 @@ import { formatOperationError } from './errors';
 const NOTIFY_TTL_MS = 15000;
 
 /** 单个动作定义 */
-interface NotifyAction {
+export interface NotifyAction {
   /** 按钮文案 */
   label: string;
   /** 动作标识（日志与错误文案选择） */
@@ -37,6 +37,34 @@ interface NotifyOptions {
   fallbackKeyOf: (kind: string) => string;
   /** 附加到结构化日志的上下文字段（如 branch/hash） */
   logDetail?: Record<string, unknown>;
+}
+
+/** 通用动作通知参数 */
+export interface ActionNotifyOptions {
+  /** 卡片 DOM id（测试与同刻单条管理使用） */
+  id: string;
+  /** 通知正文 */
+  message: string;
+  /** 动作按钮列表 */
+  actions: NotifyAction[];
+  /** 日志事件前缀 */
+  eventPrefix: string;
+  /** 动作失败时的兜底文案键（缺省 op.failed） */
+  fallbackMessageKey?: string;
+}
+
+/**
+ * 显示通用动作通知卡片（错误恢复动作、重试入口等复用）
+ * @param options 卡片 id、正文、动作与失败兜底键
+ */
+export function showActionNotify(options: ActionNotifyOptions): void {
+  showNotify({
+    id: options.id,
+    message: options.message,
+    actions: options.actions,
+    eventPrefix: options.eventPrefix,
+    fallbackKeyOf: () => options.fallbackMessageKey ?? 'op.failed',
+  });
 }
 
 /** 分支删除通知（对齐 IDEA GitDeleteBranchOperation 通知：正文 + 还原/删除跟踪的分支动作） */

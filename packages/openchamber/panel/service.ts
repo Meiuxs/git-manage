@@ -142,6 +142,72 @@ export interface StashCreateOptions {
   keepIndex?: boolean;
 }
 
+/** Fetch 请求选项 */
+export interface FetchRequestOptions {
+  remote?: string;
+  branch?: string;
+  prune?: boolean;
+  tags?: boolean;
+  all?: boolean;
+  dryRun?: boolean;
+}
+
+/** Push 请求选项 */
+export interface PushRequestOptions {
+  remote?: string;
+  branch?: string;
+  localBranch?: string;
+  setUpstream?: boolean;
+  tags?: boolean | string[];
+  dryRun?: boolean;
+  forceWithLease?: boolean;
+}
+
+/** 分支同步状态（全部分支 ahead/behind + 最近 fetch 时间） */
+export interface BranchSyncStatus {
+  name: string;
+  isRemote: boolean;
+  upstream?: string;
+  ahead: number;
+  behind: number;
+}
+
+/** 冲突文件三方内容 */
+export interface ConflictSides {
+  path: string;
+  base: string | null;
+  ours: string | null;
+  theirs: string | null;
+  working: string;
+  binary: boolean;
+}
+
+/** 逐行 / 按块暂存选择 */
+export interface PartialStageSelection {
+  hunks?: number[];
+  lines?: number[];
+}
+
+/** 交互式变基动作 */
+export type RebaseAction = 'pick' | 'reword' | 'edit' | 'squash' | 'fixup' | 'drop';
+
+/** 交互式变基提交条目 */
+export interface RebaseCommitInfo {
+  hash: string;
+  shortHash: string;
+  parents: string[];
+  subject: string;
+  authorName: string;
+  date: string;
+}
+
+/** 交互式变基计划条目 */
+export interface RebasePlanEntry {
+  hash: string;
+  action: RebaseAction;
+  message?: string;
+}
+
 /** 日志查询选项：与服务 /git-log、/git-log-count 路由的请求体字段一一对应 */
 export interface LogQueryOptions {
   /** 排序方式：date=提交日期（默认），topo=拓扑顺序 */
@@ -575,9 +641,14 @@ export function createServiceClient(host: HostClient) {
 
   // ── 远程操作 API ──
 
-  /** 从远程获取最新引用（fetch origin --prune） */
-  async function fetch(directory: string) {
-    await runJob('git-fetch', { directory });
+  /** 读取全部本地/远程分支的同步状态与最近一次 fetch 时间 */
+  async function getBranchSyncStatuses(directory: string): Promise<{ branches: BranchSyncStatus[]; lastFetchAt: number | null }> {
+    return serviceCall('git-branch-sync', { directory });
+  }
+
+  /** 从远程获取最新引用（默认 --prune，可选项见 FetchRequestOptions） */
+  async function fetch(directory: string, options: FetchRequestOptions = {}) {
+    await runJob('git-fetch', { directory, ...options });
   }
 
   /** 拉取远程分支 */
@@ -585,17 +656,20 @@ export function createServiceClient(host: HostClient) {
     await runJob('git-pull', { directory });
   }
 
-  /** 推送到远程 */
+  /** 推送到远程（支持标签、dry-run、force-with-lease、目标远程/分支） */
   async function push(
     directory: string,
-    options: { remote?: string; branch?: string; localBranch?: string; setUpstream?: boolean } = {},
+    options: PushRequestOptions = {},
   ): Promise<void> {
     await runJob('git-push', { directory, ...options });
   }
 
-  /** 强制推送到远程 */
-  async function forcePush(directory: string) {
-    await runJob('git-force-push', { directory });
+  /** 强制推送到远程（--force-with-lease） */
+  async function forcePush(
+    directory: string,
+    options: { remote?: string; branch?: string; dryRun?: boolean } = {},
+  ) {
+    await runJob('git-force-push', { directory, ...options });
   }
 
   // ── 提交相关 API ──
@@ -1040,12 +1114,59 @@ export function createServiceClient(host: HostClient) {
 
   // ── 仓库信息 API ──
 
+  /** 逐行/按块暂存或取消暂存：返回新工作区状态 */
+  async function partialStage(
+    directory: string,
+    path: string,
+    section: 'staged' | 'unstaged',
+    selection: PartialStageSelection,
+  ): Promise<{ success: boolean; status: WorkspaceStatus }> {
+    return serviceCall('git-partial-stage', { directory, path, section, selection });
+  }
+
+  /** 读取冲突文件三方内容（base / ours / theirs / working） */
+  async function getConflictSides(directory: string, path: string): Promise<ConflictSides> {
+    return serviceCall('git-conflict-sides', { directory, path });
+  }
+
+  /** 写入三方合并结果并标记冲突已解决 */
+  async function applyConflictResolution(
+    directory: string,
+    path: string,
+    content: string,
+  ): Promise<{ success: boolean; status: WorkspaceStatus }> {
+    return serviceCall('git-conflict-apply', { directory, path, content });
+  }
+
+  /** 读取交互式变基计划（base 为 null 表示到根提交） */
+  async function getRebasePlan(directory: string, base: string | null): Promise<RebaseCommitInfo[]> {
+    return serviceCall('git-rebase-plan', { directory, ...(base ? { base } : {}) });
+  }
+
+  /** 执行交互式变基 */
+  async function executeInteractiveRebase(
+    directory: string,
+    base: string | null,
+    entries: RebasePlanEntry[],
+  ): Promise<void> {
+    await runJob('git-rebase-execute', { directory, ...(base ? { base } : {}), entries });
+  }
+
   /**
    * 获取仓库变更标识（service 侧 fs.watch 监听 .git 变化的序号）
    * 序号变化说明外部执行了分支/标签/工作区等 git 操作
    */
   async function getRepoChangeId(directory: string): Promise<{ id: string | null }> {
     return serviceCall<{ id: string | null }>('git-change-id', { directory });
+  }
+
+  /** 等待仓库变更（长轮询，文件系统 watcher 事件或超时返回） */
+  async function waitForRepoChange(
+    directory: string,
+    since: string | null,
+    timeoutMs = 8000,
+  ): Promise<{ id: string | null; changed: boolean }> {
+    return serviceCall<{ id: string | null; changed: boolean }>('git-watch', { directory, since, timeoutMs });
   }
 
   /** 检查是否是 Git 仓库 */
@@ -1091,6 +1212,12 @@ export function createServiceClient(host: HostClient) {
     skipOperation,
     getConflictDiff,
     resolveConflict,
+    getConflictSides,
+    applyConflictResolution,
+    partialStage,
+    getRebasePlan,
+    executeInteractiveRebase,
+    getBranchSyncStatuses,
     updateBranches,
     pullIntoCurrent,
     cherryPick,
@@ -1144,6 +1271,7 @@ export function createServiceClient(host: HostClient) {
     createCommit,
     getLegacyFavorites,
     getRepoChangeId,
+    waitForRepoChange,
     isGitRepository,
     checkGitRepos,
   };

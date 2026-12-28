@@ -377,18 +377,24 @@ export function createWorktreesGroup(
     }
   };
 
-  /** 右键「新建 worktree」：弹多字段输入对话框 */
+  /** 右键「新建 worktree」：弹多字段输入对话框（默认同级 <repo>-worktree 目录，可填起点分支/提交） */
   const onAdd = (): void => {
+    const trimmed = directory.replace(/[\\/]+$/, '');
+    const sepIndex = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
+    const parent = sepIndex >= 0 ? trimmed.slice(0, sepIndex + 1) : '';
+    const baseName = sepIndex >= 0 ? trimmed.slice(sepIndex + 1) : trimmed;
+    const defaultPath = baseName ? `${parent}${baseName}-worktree` : '';
     showPromptDialog(
       t('worktree.add'),
       [
-        { label: t('worktree.addPathPrompt'), placeholder: '/path/to/worktree' },
+        { label: t('worktree.addPathPrompt'), value: defaultPath, placeholder: '/path/to/worktree' },
         { label: t('worktree.addBranchPrompt', { base: 'HEAD' }), placeholder: 'feature/xxx' },
+        { label: t('worktree.addStartPrompt'), placeholder: t('worktree.addStartPlaceholder') },
       ],
-      async ([path, branch]) => {
+      async ([path, branch, startPoint]) => {
         if (!path || !branch) return;
         try {
-          await service.addWorktree(directory, path, branch, true, undefined);
+          await service.addWorktree(directory, path, branch, true, startPoint || undefined);
           await load();
           void host.toast({ kind: 'success', message: t('worktree.added', { path }) }).catch(() => {});
         } catch (err) {

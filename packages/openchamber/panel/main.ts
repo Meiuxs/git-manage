@@ -47,6 +47,13 @@ import type { ProjectMenuOptions, WorktreeInfo } from './components';
 import { showAlertDialog, showConfirmDialog, showCreateBranchDialog, closeAllDialogs, showShortcutsDialog, showStashDialog } from './components/dialogs';
 import { STASHES_REFRESH_EVENT } from './components/stash-group';
 import { initGlobalTooltips } from './components/tooltip';
+import { handlePushFailureRecovery } from './components/push-recovery';
+import { classifyGitError } from './components/errors';
+import { performBranchCheckout, showConflictDialog } from './components/context-menu';
+import { showPushDialog, showFetchDialog } from './components/remote-dialogs';
+import { showBranchDropDialog } from './components/branch-drag-dialog';
+import { showThreeWayMergeDialog } from './components/three-way-merge';
+import { showInteractiveRebaseDialog } from './components/interactive-rebase';
 import { showCommandPalette, type CommandPaletteItem } from './components/command-palette';
 import { showSettingsMenu } from './components/settings-menu';
 import { bindResizer } from './components/resizer';
@@ -592,6 +599,7 @@ async function render(): Promise<void> {
           <span class="gm-status-override-text">${t('project.overrideBanner')}</span>
           <button type="button" class="gm-status-link" data-action="status-return">${t('project.returnToSession')}</button>
         </span>
+        <button type="button" class="gm-status-op" data-role="status-op" data-action="status-op" hidden></button>
         <span class="gm-status-spacer"></span>
         <button type="button" class="gm-status-refreshed" data-role="status-refreshed"
           data-action="status-refreshed"></button>
@@ -631,6 +639,7 @@ async function render(): Promise<void> {
     const statusBehind = statusBar.querySelector<HTMLElement>('[data-role="status-behind"]')!;
     const statusRepo = statusBar.querySelector<HTMLElement>('[data-role="status-repo"]')!;
     const statusOverride = statusBar.querySelector<HTMLElement>('[data-role="status-override"]')!;
+    const statusOp = statusBar.querySelector<HTMLButtonElement>('[data-role="status-op"]')!;
     const statusRefreshed = statusBar.querySelector<HTMLElement>('[data-role="status-refreshed"]')!;
     let statusBusy = false;
     const statusActionButtons = Array.from(
@@ -675,9 +684,39 @@ async function render(): Promise<void> {
         : '';
       const isStale = Boolean(state.lastRefreshedAt && Date.now() - state.lastRefreshedAt > 60_000);
       statusRefreshed.classList.toggle('gm-status-refreshed--stale', isStale);
+      const fetchAt = state.lastFetchAt;
       statusRefreshed.title = state.lastRefreshedAt
         ? `${new Date(state.lastRefreshedAt).toLocaleString(getLang())}${isStale ? ` · ${t('status.stale')}` : ''}`
+          + (fetchAt ? ` · ${t('status.lastFetch', { time: new Date(fetchAt).toLocaleString(getLang()) })}` : '')
         : '';
+      // 进行中的合并 / 变基 / cherry-pick / revert：状态栏常驻提示（点击进入本地更改）
+      const operation = ws?.operation ?? null;
+      statusOp.hidden = !operation;
+      if (operation) {
+        const progress = ws?.operationProgress ?? null;
+        const titleKey = operation === 'merge'
+          ? 'workspace.mergeInProgress'
+          : operation === 'rebase'
+            ? 'workspace.rebaseInProgress'
+            : operation === 'cherry-pick'
+              ? 'workspace.cherryPickInProgress'
+              : 'workspace.revertInProgress';
+        let label = t(titleKey);
+        if (operation === 'rebase' && progress && progress.step !== null && progress.total !== null) {
+          label += ` · ${t('conflict.progressRebase', { step: progress.step, total: progress.total })}`;
+        } else if ((operation === 'cherry-pick' || operation === 'revert') && progress && progress.remaining !== null) {
+          label += ` · ${t('conflict.progressSequence', { n: progress.remaining })}`;
+        }
+        statusOp.textContent = label;
+        const hints = [t(titleKey)];
+        if (operation === 'rebase' && progress?.edit) hints.push(t('conflict.editHint'));
+        if (ws && ws.conflicted.length > 0) hints.push(t('conflict.unresolvedHint', { n: ws.conflicted.length }));
+        hints.push(t('workspace.operationHint'));
+        statusOp.title = hints.join(' · ');
+      } else {
+        statusOp.textContent = '';
+        statusOp.removeAttribute('title');
+      }
       syncStatusButtons();
     };
     const runStatusSync = async (
@@ -704,6 +743,19 @@ async function render(): Promise<void> {
           void host.toast({ kind: 'success', message: t(successKey) }).catch(() => {});
         }
       } catch (e) {
+        if (kind === 'push') {
+          const raw = e instanceof Error ? e.message : String(e);
+          const handled = handlePushFailureRecovery({
+            service,
+            directory: getDir(),
+            rawError: raw,
+            onDone: async () => {
+              await loadBranches();
+              await refreshCommits(service, getDir());
+            },
+          });
+          if (handled) return;
+        }
         showOperationError(e, 'op.failed', '[status-bar]', `${kind}_error`);
       } finally {
         endOperation();
@@ -720,18 +772,55 @@ async function render(): Promise<void> {
         window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
       }, 'op.pullDone');
     });
+    const openPushDialog = (): void => {
+      if (statusBusy || isOperationActive() || getState().fetching) {
+        void host.toast({ kind: 'info', message: t('op.inProgressBusy') }).catch(() => {});
+        return;
+      }
+      const state = getState();
+      const ws = state.workspace.status;
+      const currentBranch = state.branches.find(b => b.isCurrent)?.name
+        ?? (ws?.currentBranch && ws.currentBranch !== 'HEAD' ? ws.currentBranch : null);
+      const upstreamRemote = ws?.upstream ? ws.upstream.split('/')[0] : null;
+      showPushDialog({
+        service,
+        directory: getDir(),
+        remotes: ws?.remotes ?? [],
+        currentBranch,
+        defaultRemote: upstreamRemote,
+        onDone: async () => {
+          await loadBranches();
+          await refreshCommits(service, getDir());
+          window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
+        },
+      });
+    };
+    const openFetchDialog = (): void => {
+      if (statusBusy || getState().fetching || isOperationActive()) {
+        void host.toast({ kind: 'info', message: t('op.inProgressBusy') }).catch(() => {});
+        return;
+      }
+      const state = getState();
+      const ws = state.workspace.status;
+      const currentBranch = state.branches.find(b => b.isCurrent)?.name
+        ?? (ws?.currentBranch && ws.currentBranch !== 'HEAD' ? ws.currentBranch : null);
+      showFetchDialog({
+        service,
+        directory: getDir(),
+        remotes: ws?.remotes ?? [],
+        currentBranch,
+        onDone: async () => {
+          await loadBranches();
+          await refreshCommits(service, getDir());
+          window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
+        },
+      });
+    };
     statusBar.querySelector('[data-action="status-push"]')?.addEventListener('click', () => {
-      void runStatusSync('push', async () => {
-        await service.push(getDir());
-        await loadBranches();
-        await refreshCommits(service, getDir());
-      }, 'op.pushDone');
+      openPushDialog();
     });
     statusBar.querySelector('[data-action="status-fetch"]')?.addEventListener('click', () => {
-      void runStatusSync('fetch', async () => {
-        await runSidebarFetch();
-        await refreshCommits(service, getDir());
-      });
+      openFetchDialog();
     });
     const onManualRefresh = (): void => {
       void runStatusSync('refresh', async () => {
@@ -752,9 +841,13 @@ async function render(): Promise<void> {
     statusBar.querySelector('[data-action="status-shortcuts"]')?.addEventListener('click', () => {
       showShortcutsDialog();
     });
+    statusBar.querySelector('[data-action="status-op"]')?.addEventListener('click', () => {
+      if (openWorkspaceView) openWorkspaceView();
+      else document.querySelector<HTMLButtonElement>('#gm-view-tab-workspace')?.click();
+    });
     disposables.push({
       dispose: subscribeFields(
-        ['branches', 'workspace', 'lastRefreshedAt', 'fetching'],
+        ['branches', 'workspace', 'lastRefreshedAt', 'lastFetchAt', 'fetching'],
         syncStatusBar,
       ),
     });
@@ -916,6 +1009,55 @@ async function render(): Promise<void> {
         loadCommitsForBranch(tagName);
         collapseBranchDrawerIfNarrow({ restoreFocus: true });
       },
+      // 分支拖拽到另一分支：merge / rebase
+      (source, target) => {
+        if (isOperationActive() || getState().fetching) {
+          void host.toast({ kind: 'info', message: t('op.inProgressBusy') }).catch(() => {});
+          return;
+        }
+        showBranchDropDialog({
+          source: source.name,
+          target: target.name,
+          onChoose: async (action) => {
+            if (isOperationActive()) return;
+            if ((action === 'merge' && target.isRemote) || (action === 'rebase' && source.isRemote)) {
+              void host.toast({ kind: 'error', message: t('branchDrop.remoteUnsupported') }).catch(() => {});
+              return;
+            }
+            const endOperation = beginOperation(t('op.inProgress', {
+              action: t(action === 'merge' ? 'branch.merge' : 'branch.rebase'),
+            }));
+            try {
+              if (action === 'merge') {
+                if (!target.isCurrent) await service.checkoutBranch(getDir(), target.name);
+                await service.mergeBranch(getDir(), source.name);
+                void host.toast({ kind: 'success', message: t('op.mergeDone', { name: source.name }) }).catch(() => {});
+              } else {
+                if (!source.isCurrent) await service.checkoutBranch(getDir(), source.name);
+                await service.rebaseBranch(getDir(), target.name);
+                void host.toast({ kind: 'success', message: t('op.rebaseDone', { name: target.name }) }).catch(() => {});
+              }
+              await loadBranches();
+              await refreshCommits(service, getDir());
+              window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
+            } catch (e) {
+              const raw = e instanceof Error ? e.message : String(e);
+              await loadBranches();
+              await refreshCommits(service, getDir());
+              window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
+              const status = await service.getWorkspaceStatus(getDir()).catch(() => null);
+              if (status && status.conflicted.length > 0) {
+                showConflictDialog(service, getDir(), action, status.conflicted);
+              } else {
+                showOperationError(e, 'op.failed', '[branch-drag]', 'drag_action_error');
+              }
+              console.error(JSON.stringify({ prefix: '[main]', event: 'branch_drop_error', action, error: raw }));
+            } finally {
+              endOperation();
+            }
+          },
+        });
+      },
     );
     disposables.push(branchPanelComp);
 
@@ -952,12 +1094,14 @@ async function render(): Promise<void> {
         return;
       }
       if (!changePollActive || id === null) return;
+      // 长轮询 watcher 模式：首次只记录基线，后续由 waitForRepoChange 推送变化
+      const supportsWatch = typeof service.waitForRepoChange === 'function';
       if (repoChangeId === null) {
         repoChangeId = id;
       } else if (id !== repoChangeId) {
         repoChangeId = id;
         checksSinceRefresh = 0;
-        await refreshFromExternalChange('change-id');
+        await refreshFromExternalChange(supportsWatch ? 'watch-focus' : 'change-id');
         return;
       }
       const last = getState().lastRefreshedAt;
@@ -970,6 +1114,41 @@ async function render(): Promise<void> {
       if (checksSinceRefresh >= 15 && (!last || Date.now() - last > 60_000)) {
         checksSinceRefresh = 0;
         await refreshFromExternalChange('periodic-fallback');
+      }
+    };
+    const startRepoWatchLoop = async (): Promise<void> => {
+      while (changePollActive) {
+        if (loadingData || rendering || document.visibilityState !== 'visible') {
+          await new Promise(resolve => window.setTimeout(resolve, 1000));
+          continue;
+        }
+        let result: { id: string | null; changed: boolean } | null = null;
+        try {
+          result = await service.waitForRepoChange(getDir(), repoChangeId, 8000);
+        } catch {
+          result = null;
+        }
+        if (!changePollActive) return;
+        if (!result || result.id === null) {
+          await new Promise(resolve => window.setTimeout(resolve, 1500));
+          continue;
+        }
+        if (repoChangeId === null) {
+          repoChangeId = result.id;
+          continue;
+        }
+        if (result.id !== repoChangeId) {
+          repoChangeId = result.id;
+          checksSinceRefresh = 0;
+          await refreshFromExternalChange('watch');
+        } else {
+          checksSinceRefresh += 1;
+          const last = getState().lastRefreshedAt;
+          if (checksSinceRefresh >= 15 && (!last || Date.now() - last > 60_000)) {
+            checksSinceRefresh = 0;
+            await refreshFromExternalChange('periodic-fallback');
+          }
+        }
       }
     };
     const scheduleChangePoll = (): void => {
@@ -995,8 +1174,32 @@ async function render(): Promise<void> {
           document.removeEventListener('visibilitychange', onRepoVisibility);
         },
       });
-      void checkRepoChanges().finally(scheduleChangePoll);
+      const supportsWatch = typeof service.waitForRepoChange === 'function';
+      if (supportsWatch) {
+        // 文件系统 watcher 长轮询：首次同步一次基线后进入等待循环
+        void checkRepoChanges().then(() => startRepoWatchLoop());
+      } else {
+        void checkRepoChanges().finally(scheduleChangePoll);
+      }
     }
+
+    // 后台 fetch（每 5 分钟，静默更新远程引用；不可见/忙时跳过），让全部分支 ahead/behind 与 last fetch 保持新鲜
+    const AUTO_FETCH_INTERVAL_MS = 5 * 60 * 1000;
+    const autoFetchTimer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      if (getState().fetching || isOperationActive() || loadingData || rendering) return;
+      if (typeof service.fetch !== 'function') return;
+      void runSidebarFetch({ background: true });
+    }, AUTO_FETCH_INTERVAL_MS);
+    disposables.push({ dispose: () => window.clearInterval(autoFetchTimer) });
+    // 打开面板后延迟一次后台 fetch，尽快刷新全部分支的 ahead/behind 与 last fetch
+    const initialAutoFetchTimer = window.setTimeout(() => {
+      if (document.visibilityState !== 'visible') return;
+      if (getState().fetching || isOperationActive() || loadingData || rendering) return;
+      if (typeof service.fetch !== 'function') return;
+      void runSidebarFetch({ background: true });
+    }, 2500);
+    disposables.push({ dispose: () => window.clearTimeout(initialAutoFetchTimer) });
 
     // B 区域: 提交列表 (中间 - 占大部分空间)
     const commitListPanel = html`
@@ -1506,6 +1709,15 @@ async function render(): Promise<void> {
     });
     disposables.push(workspaceComp);
 
+    // 历史视图下低频刷新工作区状态：让左栏「本地更改 N」徽标随外部/编辑器改动更新
+    const historyStatusTimer = window.setInterval(() => {
+      if (loadingData || rendering) return;
+      if (getState().view !== 'history' || document.visibilityState !== 'visible') return;
+      if (isOperationActive()) return;
+      void workspaceComp.refreshNow();
+    }, 15_000);
+    disposables.push({ dispose: () => window.clearInterval(historyStatusTimer) });
+
     /** 在历史视图与工作区之间切换（互斥显示，组件常驻避免丢失滚动与选中） */
     const setView = (view: 'history' | 'workspace'): void => {
       setState(s => { s.view = view; });
@@ -1601,7 +1813,8 @@ async function render(): Promise<void> {
         // 探测期间用户已手动切换视图（例如点了「本地更改」或打开了工作树）：不覆盖用户选择
         if (getState().view !== viewBeforeProbe) return;
         if (!initialStatus) return;
-        const dirty = initialStatus.staged.length + initialStatus.unstaged.length > 0;
+        const dirty = initialStatus.staged.length + initialStatus.unstaged.length > 0
+          || Boolean(initialStatus.operation);
         setView(dirty ? 'workspace' : 'history');
       })();
     } else if (openWorkspaceOnInit) {
@@ -1769,6 +1982,22 @@ async function render(): Promise<void> {
       const clickStatusAction = (action: string): void => {
         statusBar.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)?.click();
       };
+      const switchableBranches = state.branches.filter(b => !b.isRemote && !b.isCurrent);
+      /** 二级面板：选择要切换到的本地分支（复用命令面板的搜索与键盘导航） */
+      const openBranchSwitcher = (): void => {
+        if (switchableBranches.length === 0) return;
+        const items: CommandPaletteItem[] = switchableBranches.map((b) => ({
+          id: `switch-branch:${b.name}`,
+          category: 'repository',
+          label: b.name,
+          keywords: ['switch', 'checkout', 'branch', '切换', '检出', '分支'],
+          run: () => {
+            performBranchCheckout(b, service, getDir());
+            collapseBranchDrawerIfNarrow();
+          },
+        }));
+        showCommandPalette({ items });
+      };
       return [
         {
           id: 'view-workspace',
@@ -1843,7 +2072,7 @@ async function render(): Promise<void> {
           disabledReason: state.fetching
             ? t('sidebar.fetchInProgress')
             : hasRemote ? null : t('sidebar.updateUnavailable'),
-          run: runSidebarFetch,
+          run: openFetchDialog,
         },
         {
           id: 'pull',
@@ -1869,6 +2098,138 @@ async function render(): Promise<void> {
           disabledReason: hasLocalBranch ? null : t('sidebar.newBranchUnavailable'),
           run: () => {
             document.querySelector<HTMLButtonElement>('[data-sidebar="newBranch"]')?.click();
+          },
+        },
+        {
+          id: 'switch-branch',
+          category: 'repository',
+          label: t('command.switchBranch'),
+          keywords: ['switch', 'checkout', 'branch', '切换', '检出', '分支'],
+          disabledReason: busyReason ?? (switchableBranches.length === 0 ? t('command.noOtherBranches') : null),
+          run: openBranchSwitcher,
+        },
+        {
+          id: 'open-commit-dialog',
+          category: 'repository',
+          label: t('workspace.commitTitle'),
+          keywords: ['commit', 'dialog', 'message', '提交', '提交信息'],
+          disabledReason: busyReason,
+          run: () => {
+            setView('workspace');
+            collapseBranchDrawerIfNarrow();
+            document.querySelector<HTMLButtonElement>('.gm-workspace-commit-open')?.click();
+          },
+        },
+        {
+          id: 'stage-all',
+          category: 'repository',
+          label: t('workspace.stageAll'),
+          keywords: ['stage', 'add', 'all', '暂存', '全部'],
+          disabledReason: busyReason,
+          run: async () => {
+            if (isOperationActive()) return;
+            const endOperation = beginOperation(t('op.inProgress', { action: t('workspace.stageAll') }));
+            try {
+              await service.stageAll(getDir());
+              window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
+            } catch (e) {
+              showOperationError(e, 'op.failed', '[palette]', 'stage_all_error');
+            } finally {
+              endOperation();
+            }
+          },
+        },
+        {
+          id: 'unstage-all',
+          category: 'repository',
+          label: t('workspace.unstageAll'),
+          keywords: ['unstage', 'reset', 'all', '取消暂存', '全部'],
+          disabledReason: busyReason,
+          run: async () => {
+            if (isOperationActive()) return;
+            const endOperation = beginOperation(t('op.inProgress', { action: t('workspace.unstageAll') }));
+            try {
+              await service.unstageAll(getDir());
+              window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
+            } catch (e) {
+              showOperationError(e, 'op.failed', '[palette]', 'unstage_all_error');
+            } finally {
+              endOperation();
+            }
+          },
+        },
+        {
+          id: 'stash-pop-latest',
+          category: 'repository',
+          label: t('command.popStash'),
+          keywords: ['stash', 'pop', 'apply', '贮藏', '应用'],
+          disabledReason: busyReason,
+          run: async () => {
+            if (isOperationActive()) return;
+            const endOperation = beginOperation(t('op.inProgress', { action: t('stash.pop') }));
+            try {
+              const list = await service.listStashes(getDir());
+              if (!Array.isArray(list) || list.length === 0) {
+                void host.toast({ kind: 'info', message: t('stash.empty') }).catch(() => {});
+                return;
+              }
+              await service.popStash(getDir(), 0);
+              void host.toast({ kind: 'success', message: t('stash.popped') }).catch(() => {});
+              window.dispatchEvent(new Event(STASHES_REFRESH_EVENT));
+              window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
+              await loadBranches();
+              await refreshCommits(service, getDir());
+            } catch (e) {
+              const raw = e instanceof Error ? e.message : String(e);
+              const fallbackKey = classifyGitError(raw) === 'op.conflict' ? 'stash.conflict' : 'stash.actionFailed';
+              showOperationError(e, fallbackKey, '[palette]', 'stash_pop_error');
+            } finally {
+              endOperation();
+            }
+          },
+        },
+        {
+          id: 'interactive-rebase',
+          category: 'repository',
+          label: t('commit.interactiveRebase'),
+          keywords: ['rebase', 'interactive', 'squash', 'fixup', 'reword', '变基', '交互'],
+          disabledReason: busyReason ?? (!state.selectedCommit ? t('commit.selectCommitFirst') : null),
+          run: () => {
+            const commit = state.selectedCommit;
+            if (!commit) return;
+            showInteractiveRebaseDialog({
+              service,
+              directory: getDir(),
+              base: commit.parents[0] ?? null,
+              onDone: async () => {
+                await loadBranches();
+                await refreshCommits(service, getDir());
+                window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
+              },
+            });
+          },
+        },
+        {
+          id: 'merge-editor',
+          category: 'repository',
+          label: t('merge.open'),
+          keywords: ['merge', 'conflict', 'three way', '合并', '冲突', '三方'],
+          disabledReason: busyReason ?? (state.workspace.status && state.workspace.status.conflicted.length > 0
+            ? null
+            : t('merge.noConflicts')),
+          run: () => {
+            const conflictPath = getState().workspace.status?.conflicted?.[0];
+            if (!conflictPath) return;
+            showThreeWayMergeDialog({
+              service,
+              directory: getDir(),
+              path: conflictPath,
+              onResolved: async () => {
+                await loadBranches();
+                await refreshCommits(service, getDir());
+                window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
+              },
+            });
           },
         },
         {
@@ -1993,6 +2354,23 @@ async function render(): Promise<void> {
       if (!typing && !mod && !event.altKey && event.key === '?') {
         event.preventDefault();
         showShortcutsDialog();
+        return;
+      }
+      if (!typing && !mod && !event.altKey && event.key.toLowerCase() === 'c') {
+        // 本地更改视图：c 打开提交对话框（提交表单内仍用 Ctrl/Cmd+Enter 提交）
+        const blockingOverlay = Array.from(document.querySelectorAll<HTMLElement>(
+          '.gm-dialog-overlay, .gm-filediff-overlay, .gm-compare-overlay, .gm-textview-overlay',
+        )).find((element) => (
+          !element.classList.contains('gm-command-overlay')
+          && !element.hidden
+          && element.getAttribute('aria-hidden') !== 'true'
+        ));
+        if (getState().view !== 'workspace' || blockingOverlay) return;
+        const openButton = document.querySelector<HTMLButtonElement>('.gm-workspace-commit-open');
+        if (openButton && !openButton.disabled) {
+          event.preventDefault();
+          openButton.click();
+        }
       }
     };
     document.addEventListener('keydown', onDocumentKeyDown);
@@ -2150,14 +2528,17 @@ export function classifyFetchError(message: string): string {
   return 'sidebar.fetchFailed';
 }
 
-async function runSidebarFetch(): Promise<void> {
+async function runSidebarFetch(options: { background?: boolean } = {}): Promise<void> {
+  const background = options.background === true;
   // 防重入：进行中再次点击直接忽略
   if (getState().fetching) {
     console.debug(JSON.stringify({ prefix: '[sidebar]', event: 'fetch_skipped_running' }));
     return;
   }
   if (isOperationActive()) {
-    void host.toast({ kind: 'info', message: t('op.inProgressBusy') }).catch(() => {});
+    if (!background) {
+      void host.toast({ kind: 'info', message: t('op.inProgressBusy') }).catch(() => {});
+    }
     return;
   }
   setState(s => { s.fetching = true; });
@@ -2168,6 +2549,7 @@ async function runSidebarFetch(): Promise<void> {
   try {
     await service.fetch(getDir());
     await loadBranches();
+    setState(s => { s.lastFetchAt = Date.now(); });
 
     // 统计 fetch 后存在待拉取提交的分支数量，用于成功提示
     const unpulledBranches = getState().branches
@@ -2178,17 +2560,22 @@ async function runSidebarFetch(): Promise<void> {
       event: 'fetch_done',
       elapsedMs: Date.now() - startedAt,
       unpulledCount: unpulledBranches.length,
+      background,
     }));
 
-    // 成功提示：区分「有新提交待拉取」与「已是最新」
-    void host.toast({
-      kind: 'success',
-      message: unpulledBranches.length > 0
-        ? t('sidebar.fetchSuccessUpdates', { count: unpulledBranches.length })
-        : t('sidebar.fetchSuccessNoUpdates'),
-    }).catch((toastErr) => {
-      console.error(JSON.stringify({ prefix: '[sidebar]', event: 'fetch_toast_error', error: String(toastErr) }));
-    });
+    // 成功提示：区分「有新提交待拉取」与「已是最新」；后台静默 fetch 不打扰用户
+    if (!background) {
+      void host.toast({
+        kind: 'success',
+        message: unpulledBranches.length > 0
+          ? t('sidebar.fetchSuccessUpdates', { count: unpulledBranches.length })
+          : t('sidebar.fetchSuccessNoUpdates'),
+      }).catch((toastErr) => {
+        console.error(JSON.stringify({ prefix: '[sidebar]', event: 'fetch_toast_error', error: String(toastErr) }));
+      });
+    } else if (unpulledBranches.length > 0) {
+      window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
+    }
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     const reasonKey = classifyFetchError(message);
@@ -2200,14 +2587,16 @@ async function runSidebarFetch(): Promise<void> {
       error: message,
     }));
     // 只展示归类后的友好文案；原始错误放入复制内容，避免把整段 git/SSH 输出直接甩给用户
-    void host.toast({
-      kind: 'error',
-      message: t(reasonKey),
-      copy: { text: message },
-      dismiss: true,
-    }).catch((toastErr) => {
-      console.error(JSON.stringify({ prefix: '[sidebar]', event: 'fetch_toast_error', error: String(toastErr) }));
-    });
+    if (!background) {
+      void host.toast({
+        kind: 'error',
+        message: t(reasonKey),
+        copy: { text: message },
+        dismiss: true,
+      }).catch((toastErr) => {
+        console.error(JSON.stringify({ prefix: '[sidebar]', event: 'fetch_toast_error', error: String(toastErr) }));
+      });
+    }
   } finally {
     endFetchOperation();
     setState(s => { s.fetching = false; });
@@ -2380,13 +2769,35 @@ async function loadCommitDetail(hash: string): Promise<void> {
 }
 
 async function loadBranches(): Promise<void> {
+  const dir = getDir();
   try {
-    const branches = await service.getBranches(getDir());
+    const branches = await service.getBranches(dir);
     let tags: Array<{ name: string; commit: string }> | null = null;
     if (typeof service.getTags === 'function') {
-      tags = await service.getTags(getDir()).catch(() => null);
+      tags = await service.getTags(dir).catch(() => null);
     }
     applyRefSnapshot(branches, tags);
+    // 全部分支同步状态与最近 fetch 时间（旧版 service/测试替身没有该接口时静默跳过）
+    if (typeof service.getBranchSyncStatuses === 'function') {
+      void service.getBranchSyncStatuses(dir).then((sync) => {
+        if (getDir() !== dir) return;
+        setState(s => {
+          s.lastFetchAt = sync.lastFetchAt;
+          const byName = new Map(sync.branches.map(item => [item.name, item]));
+          s.branches = s.branches.map(branch => {
+            const status = byName.get(branch.name);
+            if (!status || branch.isRemote) return branch;
+            return {
+              ...branch,
+              hasUnpushed: status.ahead > 0,
+              unpushedCount: status.ahead,
+              hasUnpulled: status.behind > 0,
+              unpulledCount: status.behind,
+            };
+          });
+        });
+      }).catch(() => {});
+    }
   } catch (e) {
     setState(s => { s.branchesError = true; });
     showOperationError(e, 'branch.loadFailed', '[main]', 'load_branches_error');

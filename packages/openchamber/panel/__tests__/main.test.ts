@@ -52,6 +52,10 @@ const {
     getCommitDiffs: vi.fn().mockResolvedValue([]),
     getMyBranches: vi.fn().mockResolvedValue([]),
     debugLog: vi.fn().mockResolvedValue(undefined),
+    stageAll: vi.fn().mockResolvedValue(undefined),
+    unstageAll: vi.fn().mockResolvedValue(undefined),
+    listStashes: vi.fn().mockResolvedValue([]),
+    popStash: vi.fn().mockResolvedValue(undefined),
   };
   const workspaceRefreshMock = vi.fn().mockResolvedValue(null);
   const projectOptions: { current: CapturedProjectOptions | null } = { current: null };
@@ -275,6 +279,53 @@ describe('main 底部页签（Kit mountTabs）', () => {
     expect(root.querySelector('.gm-workspace-pane')?.hasAttribute('hidden')).toBe(true);
     expect(root.querySelector('.gm-pane-commits')?.hasAttribute('hidden')).toBe(false);
     expect(root.querySelector('.gm-pane-detail')?.classList.contains('gm-pane-detail--workspace')).toBe(false);
+  });
+
+  it('首次加载无工作区改动但存在进行中操作时落地本地更改并显示状态栏操作条', async () => {
+    workspaceRefreshMock.mockResolvedValueOnce({
+      currentBranch: 'main',
+      hasCommits: true,
+      upstream: null,
+      remotes: [],
+      ahead: 0,
+      behind: 0,
+      staged: [],
+      unstaged: [],
+      conflicted: [],
+      operation: 'rebase',
+      operationProgress: { operation: 'rebase', step: 2, total: 3, edit: false, remaining: null },
+    });
+    hostHooks.onDirectory?.('/repo');
+    await flush();
+
+    // 测试中 workspace 组件被打桩，手动写入状态以驱动状态栏订阅
+    const state = await import('../state');
+    state.setState(s => {
+      s.workspace = {
+        ...s.workspace,
+        status: {
+          currentBranch: 'main',
+          hasCommits: true,
+          upstream: null,
+          remotes: [],
+          ahead: 0,
+          behind: 0,
+          staged: [],
+          unstaged: [],
+          conflicted: [],
+          operation: 'rebase',
+          operationProgress: { operation: 'rebase', step: 2, total: 3, edit: false, remaining: null },
+        },
+      };
+    });
+
+    expect(root.querySelector('.gm-workspace-pane')?.hasAttribute('hidden')).toBe(false);
+    const chip = root.querySelector('[data-role="status-op"]') as HTMLButtonElement;
+    expect(chip).toBeTruthy();
+    expect(chip.hidden).toBe(false);
+    expect(chip.textContent).toContain('变基');
+    expect(chip.textContent).toContain('第 2 / 3');
+    expect(chip.title).toContain('解决列表中的冲突');
   });
 
   it('右侧检查器应渲染变更文件/提交详情页签并可切换', async () => {
@@ -1035,6 +1086,16 @@ describe('main 底部页签（Kit mountTabs）', () => {
     const viewHistory = options.items.find(item => item.id === 'view-history');
     viewHistory?.run();
     expect(root.querySelector('.gm-pane-commits')?.hasAttribute('hidden')).toBe(false);
+
+    // 新增：切换分支、打开提交对话框、全部暂存/取消暂存、弹出最新贮藏
+    const ids = options.items.map(item => item.id);
+    expect(ids).toEqual(expect.arrayContaining([
+      'switch-branch', 'open-commit-dialog', 'stage-all', 'unstage-all', 'stash-pop-latest',
+    ]));
+    await options.items.find(item => item.id === 'stage-all')?.run();
+    expect(serviceMock.stageAll).toHaveBeenCalledWith('/repo');
+    await options.items.find(item => item.id === 'unstage-all')?.run();
+    expect(serviceMock.unstageAll).toHaveBeenCalledWith('/repo');
   });
 
   it('首屏渲染前恢复跨会话布局、页签与差异/显示偏好', async () => {

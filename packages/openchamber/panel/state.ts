@@ -52,6 +52,8 @@ export interface DiffLine {
   content: string;
   newLine?: number;
   oldLine?: number;
+  /** 所属 git hunk 序号（0 起） */
+  hunkIndex?: number;
 }
 
 /** 变更文件列表视图模式：auto 按文件集合大小/目录结构自动选择 */
@@ -219,6 +221,8 @@ export interface PanelState {
   tags: Array<{ name: string; commit: string }>;
   /** 最近一次成功刷新仓库数据的时间戳（状态栏展示） */
   lastRefreshedAt: number | null;
+  /** 最近一次成功 fetch 的时间戳（来自 .git/FETCH_HEAD mtime） */
+  lastFetchAt: number | null;
   /** 差异视图是否忽略空白改动（git diff -w） */
   diffIgnoreWhitespace: boolean;
   /** 差异视图是否加载完整文件上下文（git diff -U 大值，按文件懒加载） */
@@ -312,6 +316,7 @@ export function createInitialState(): PanelState {
     branches: [],
     tags: [],
     lastRefreshedAt: null,
+    lastFetchAt: null,
     diffIgnoreWhitespace: false,
     diffFullContext: false,
     diffWrapLines: true,

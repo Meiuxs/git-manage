@@ -48,6 +48,16 @@ export interface SplitDiffRow {
   right?: DiffLine;
 }
 
+/** 逐行 / 按块暂存操作回调 */
+export interface DiffStageActions {
+  /** stage = 暂存（未暂存侧）；unstage = 取消暂存（已暂存侧） */
+  mode: 'stage' | 'unstage';
+  /** 行级操作：入参为 FileDiff.lines 扁平下标 */
+  onLine: (lineIndex: number) => void;
+  /** 块级操作：入参为 git hunk 序号 */
+  onHunk: (hunkIndex: number) => void;
+}
+
 /** 差异渲染选项 */
 export interface RenderDiffOptions {
   /** 渲染布局，默认统一视图 */
@@ -56,6 +66,88 @@ export interface RenderDiffOptions {
   collapseContext?: boolean;
   /** 差异内查找高亮 */
   search?: DiffSearchRenderOptions | null;
+  /** 逐行/按块暂存操作（不传则不渲染 gutter 按钮） */
+  stage?: DiffStageActions | null;
+}
+
+/** 渲染期暂存上下文 */
+interface StageContext {
+  actions: DiffStageActions;
+  indexByLine: Map<DiffLine, number>;
+  hunkStarts: Set<DiffLine>;
+}
+
+/** 创建行级暂存 gutter 按钮（上下文行不显示按钮） */
+function createStageButton(line: DiffLine, ctx: StageContext): HTMLButtonElement | null {
+  if (line.type === 'context') return null;
+  const index = ctx.indexByLine.get(line);
+  if (index === undefined) return null;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'gm-diff-stage-btn';
+  button.dataset.action = ctx.actions.mode === 'stage' ? 'stage-line' : 'unstage-line';
+  button.dataset.lineIndex = String(index);
+  const label = t(ctx.actions.mode === 'stage' ? 'diff.stageLine' : 'diff.unstageLine');
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  button.textContent = ctx.actions.mode === 'stage' ? '+' : '−';
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    ctx.actions.onLine(index);
+  });
+  return button;
+}
+
+/** 创建统一视图行首 gutter */
+function createUnifiedGutter(line: DiffLine, ctx: StageContext): HTMLElement {
+  const gutter = document.createElement('span');
+  gutter.className = 'gm-diff-stage-gutter';
+  const button = createStageButton(line, ctx);
+  if (button) gutter.appendChild(button);
+  return gutter;
+}
+
+/** 创建并排视图侧边 gutter */
+function createSplitGutter(line: DiffLine | undefined, ctx: StageContext | undefined): HTMLElement {
+  const gutter = document.createElement('span');
+  gutter.className = 'gm-split-gutter';
+  if (line && ctx) {
+    const button = createStageButton(line, ctx);
+    if (button) gutter.appendChild(button);
+  }
+  return gutter;
+}
+
+/** 创建 hunk 级暂存操作条 */
+function createHunkActionBar(line: DiffLine, ctx: StageContext): HTMLElement | null {
+  if (!ctx.hunkStarts.has(line)) return null;
+  const hunkIndex = line.hunkIndex;
+  if (hunkIndex === undefined) return null;
+  const row = document.createElement('div');
+  row.className = 'gm-diff-hunk-actions';
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'gm-diff-hunk-stage-btn';
+  button.dataset.action = ctx.actions.mode === 'stage' ? 'stage-hunk' : 'unstage-hunk';
+  button.dataset.hunkIndex = String(hunkIndex);
+  button.textContent = t(ctx.actions.mode === 'stage' ? 'diff.stageHunk' : 'diff.unstageHunk');
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    ctx.actions.onHunk(hunkIndex);
+  });
+  row.appendChild(button);
+  return row;
+}
+
+/** 包装差异项：hunk 首行前插入块级暂存操作条（display: contents 不影响布局） */
+function wrapWithHunkBar(item: HTMLElement, line: DiffLine | undefined, ctx?: StageContext): HTMLElement {
+  if (!ctx || !line) return item;
+  const bar = createHunkActionBar(line, ctx);
+  if (!bar) return item;
+  const wrap = document.createElement('div');
+  wrap.className = 'gm-diff-stage-wrap';
+  wrap.append(bar, item);
+  return wrap;
 }
 
 /** 每行命中区间映射（按 DiffLine 对象归并，并排两栏共用） */
@@ -216,6 +308,7 @@ function createDiffLine(
   matches?: DiffSearchLineMatch[],
   activeIndex?: number,
   changeMarker?: DiffChangeMarker,
+  stageCtx?: StageContext,
 ): HTMLElement {
   let lineClass = 'gm-diff-line gm-diff-line-context';
   let prefix = ' ';
@@ -239,6 +332,7 @@ function createDiffLine(
       <span class="gm-diff-line-content"></span>
     </div>
   `;
+  if (stageCtx) el.insertBefore(createUnifiedGutter(line, stageCtx), el.firstChild);
   if (line.newLine !== undefined) el.setAttribute('data-new-line', String(line.newLine));
   if (line.oldLine !== undefined) el.setAttribute('data-old-line', String(line.oldLine));
   markDiffChangeRow(el, changeMarker);
@@ -371,6 +465,7 @@ function createSplitRow(
   lineMatches: LineMatchMap = null,
   activeIndex?: number,
   changeMarker?: DiffChangeMarker,
+  stageCtx?: StageContext,
 ): HTMLElement {
   const el = document.createElement('div');
   el.className = `gm-split-row gm-split-row-${row.kind}`;
@@ -387,6 +482,29 @@ function createSplitRow(
     ? row.left
     : undefined;
 
+  if (stageCtx) {
+    el.append(
+      createSplitGutter(row.left, stageCtx),
+      createSplitNumber(row.left, 'left'),
+      createSplitContent(
+        row.left,
+        'left',
+        leftCounterpart,
+        row.left && lineMatches ? lineMatches.get(row.left) : undefined,
+        activeIndex,
+      ),
+      createSplitGutter(row.right, stageCtx),
+      createSplitNumber(row.right, 'right'),
+      createSplitContent(
+        row.right,
+        'right',
+        rightCounterpart,
+        row.right && lineMatches ? lineMatches.get(row.right) : undefined,
+        activeIndex,
+      ),
+    );
+    return el;
+  }
   el.append(
     createSplitNumber(row.left, 'left'),
     createSplitContent(
@@ -541,12 +659,17 @@ function renderUnifiedLines(
   activeIndex: number | undefined,
   collapseContext: boolean,
   changeMarkers: Map<DiffLine, DiffChangeMarker>,
+  stageCtx?: StageContext,
 ): void {
   renderCollapsed(
     target,
     lines,
     line => line.type === 'context',
-    line => createDiffLine(line, lineMatches?.get(line), activeIndex, changeMarkers.get(line)),
+    line => wrapWithHunkBar(
+      createDiffLine(line, lineMatches?.get(line), activeIndex, changeMarkers.get(line), stageCtx),
+      line,
+      stageCtx,
+    ),
     (hidden) => {
       const button = html`
         <button type="button" class="gm-diff-gap">${t('file.expandLines', { n: hidden })}</button>
@@ -576,6 +699,7 @@ function renderSingleSideSplit(
   activeIndex: number | undefined,
   collapseContext: boolean,
   changeMarkers: Map<DiffLine, DiffChangeMarker>,
+  stageCtx?: StageContext,
 ): void {
   const head = document.createElement('div');
   head.className = 'gm-split-head';
@@ -597,11 +721,19 @@ function renderSingleSideSplit(
         row.setAttribute(side === 'right' ? 'data-new-line' : 'data-old-line', String(newLine));
       }
       markDiffChangeRow(row, changeMarkers.get(line));
-      row.append(
-        createSplitNumber(line, side),
-        createSplitContent(line, side, undefined, lineMatches?.get(line), activeIndex),
-      );
-      return row;
+      if (stageCtx) {
+        row.append(
+          createSplitGutter(line, stageCtx),
+          createSplitNumber(line, side),
+          createSplitContent(line, side, undefined, lineMatches?.get(line), activeIndex),
+        );
+      } else {
+        row.append(
+          createSplitNumber(line, side),
+          createSplitContent(line, side, undefined, lineMatches?.get(line), activeIndex),
+        );
+      }
+      return wrapWithHunkBar(row, line, stageCtx);
     },
     (hidden) => {
       const element = html`
@@ -711,6 +843,7 @@ function renderSplitLines(
   activeIndex: number | undefined,
   collapseContext: boolean,
   changeMarkers: Map<DiffLine, DiffChangeMarker>,
+  stageCtx?: StageContext,
 ): void {
   target.classList.add('gm-split-diff');
   applySplitLongestLine(target, lines);
@@ -724,12 +857,12 @@ function renderSplitLines(
   const hasAdditions = lines.some(line => line.type === 'add');
   if (!hasDeletions && hasAdditions) {
     target.classList.add('gm-split-diff-single');
-    renderSingleSideSplit(stage, lines, 'right', lineMatches, activeIndex, collapseContext, changeMarkers);
+    renderSingleSideSplit(stage, lines, 'right', lineMatches, activeIndex, collapseContext, changeMarkers, stageCtx);
     return;
   }
   if (!hasAdditions && hasDeletions) {
     target.classList.add('gm-split-diff-single');
-    renderSingleSideSplit(stage, lines, 'left', lineMatches, activeIndex, collapseContext, changeMarkers);
+    renderSingleSideSplit(stage, lines, 'left', lineMatches, activeIndex, collapseContext, changeMarkers, stageCtx);
     return;
   }
 
@@ -740,11 +873,16 @@ function renderSplitLines(
     row => row.kind === 'context',
     (row) => {
       const markerLine = row.left ?? row.right;
-      return createSplitRow(
-        row,
-        lineMatches,
-        activeIndex,
-        markerLine ? changeMarkers.get(markerLine) : undefined,
+      return wrapWithHunkBar(
+        createSplitRow(
+          row,
+          lineMatches,
+          activeIndex,
+          markerLine ? changeMarkers.get(markerLine) : undefined,
+          stageCtx,
+        ),
+        markerLine,
+        stageCtx,
       );
     },
     (hidden) => {
@@ -796,9 +934,25 @@ export function renderDiffLines(
   }
   const collapseContext = options.collapseContext !== false;
   const changeMarkers = indexDiffChanges(lines);
+  const stageActions = options.stage ?? null;
+  let stageCtx: StageContext | undefined;
+  if (stageActions) {
+    const indexByLine = new Map<DiffLine, number>();
+    const hunkStarts = new Set<DiffLine>();
+    lines.forEach((line, index) => {
+      indexByLine.set(line, index);
+      if (line.hunkIndex !== undefined && (index === 0 || lines[index - 1]!.hunkIndex !== line.hunkIndex)) {
+        hunkStarts.add(line);
+      }
+    });
+    stageCtx = { actions: stageActions, indexByLine, hunkStarts };
+    target.classList.add('gm-diff-staging');
+  } else {
+    target.classList.remove('gm-diff-staging');
+  }
   if (options.layout === 'split') {
-    renderSplitLines(target, lines, lineMatches, activeIndex, collapseContext, changeMarkers);
+    renderSplitLines(target, lines, lineMatches, activeIndex, collapseContext, changeMarkers, stageCtx);
     return;
   }
-  renderUnifiedLines(target, lines, lineMatches, activeIndex, collapseContext, changeMarkers);
+  renderUnifiedLines(target, lines, lineMatches, activeIndex, collapseContext, changeMarkers, stageCtx);
 }

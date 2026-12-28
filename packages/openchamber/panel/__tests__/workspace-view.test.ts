@@ -961,6 +961,67 @@ describe('createWorkspaceView', () => {
     expect(document.getElementById('git-commit-notify')).toBeNull();
   });
 
+  it('提交对话框展示将提交的已暂存文件清单', async () => {
+    const service = createService();
+    const { view } = setup(service);
+    await view.refreshNow();
+    (document.querySelector('[data-action="open-commit"]') as HTMLButtonElement).click();
+
+    const files = document.querySelector('.gm-commit-dialog-files') as HTMLElement;
+    expect(files.textContent).toContain(t('workspace.commitFilesSummary', { n: 1 }));
+    expect(files.querySelectorAll('.gm-commit-files-item')).toHaveLength(1);
+    expect(files.textContent).toContain('s.ts');
+  });
+
+  it('提交并推送被拒时展示带恢复动作的通知，不再只弹纯错误提示', async () => {
+    const service = createService();
+    const pull = vi.fn().mockResolvedValue(undefined);
+    Object.assign(service, { pull });
+    service.push.mockRejectedValueOnce(new Error('! [rejected] main -> main (non-fast-forward)'));
+    const { view, options } = setup(service);
+    await view.refreshNow();
+    fillSubject('标题');
+    (document.querySelector('[data-action="commit-push"]') as HTMLElement).click();
+
+    await vi.waitFor(() => {
+      expect(document.getElementById('git-push-recovery-notify')).toBeTruthy();
+    });
+    expect(options.alert).not.toHaveBeenCalled();
+    const card = document.getElementById('git-push-recovery-notify')!;
+    expect(card.textContent).toContain(t('workspace.pushRejected'));
+    const pullButton = Array.from(card.querySelectorAll('button'))
+      .find(btn => btn.textContent === t('branch.pull')) as HTMLButtonElement;
+    expect(pullButton).toBeTruthy();
+    pullButton.click();
+    await vi.waitFor(() => {
+      expect(pull).toHaveBeenCalledWith('/repo');
+    });
+    await vi.waitFor(() => {
+      expect(document.getElementById('git-push-recovery-notify')).toBeNull();
+    });
+  });
+
+  it('外部状态变化使选中文件跨区移动时保持同路径选中并加载新区差异', async () => {
+    const service = createService();
+    const moved: WorkspaceStatus = {
+      ...baseStatus,
+      staged: [...baseStatus.staged, baseStatus.unstaged[0]!],
+      unstaged: [baseStatus.unstaged[1]!],
+    };
+    service.getWorkspaceStatus.mockResolvedValueOnce(baseStatus).mockResolvedValue(moved);
+    const { view } = setup(service);
+    await view.refreshNow();
+    expect(getState().workspace.selected).toEqual({ path: 'u1.ts', section: 'unstaged' });
+
+    await view.refreshNow();
+    await vi.waitFor(() => {
+      expect(getState().workspace.selected).toEqual({ path: 'u1.ts', section: 'staged' });
+      const lastCall = vi.mocked(service.getWorkspaceDiff).mock.calls.at(-1);
+      expect(lastCall?.[1]).toBe('u1.ts');
+      expect(lastCall?.[2]).toBe('staged');
+    });
+  });
+
   it('切换忽略空白会以 ignoreWhitespace 重新获取当前文件差异', async () => {
     const service = createService();
     service.getWorkspaceDiff.mockResolvedValue({
@@ -1572,5 +1633,95 @@ describe('createWorkspaceView', () => {
     expect(bar.hidden).toBe(false);
     expect(document.activeElement).toBe(bar.querySelector('[data-role="search-input"]'));
     expect(document.querySelector('.gm-workspace-filter')).toBeNull();
+  });
+
+  it('差异 gutter 可逐行/按块暂存并刷新状态', async () => {
+    const service = createService();
+    const partialStage = vi.fn().mockResolvedValue({ success: true, status: baseStatus });
+    Object.assign(service, { partialStage });
+    service.getWorkspaceDiff.mockResolvedValue({
+      path: 'u1.ts',
+      additions: 1,
+      deletions: 1,
+      lines: [
+        { type: 'context', content: 'ctx', oldLine: 1, newLine: 1, hunkIndex: 0 },
+        { type: 'delete', content: 'old', oldLine: 2, hunkIndex: 0 },
+        { type: 'add', content: 'new', newLine: 2, hunkIndex: 0 },
+      ],
+    });
+    const { view } = setup(service);
+    await view.refreshNow();
+    await vi.waitFor(() => {
+      expect(document.querySelector('.gm-diff-stage-btn')).toBeTruthy();
+    });
+    const lineButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('.gm-diff-stage-btn'));
+    expect(lineButtons.length).toBeGreaterThan(0);
+    lineButtons[0]!.click();
+    await vi.waitFor(() => {
+      expect(partialStage).toHaveBeenCalledWith('/repo', 'u1.ts', 'unstaged', { lines: [1] });
+    });
+    const hunkButton = await vi.waitFor(() => {
+      const button = document.querySelector<HTMLButtonElement>('.gm-diff-hunk-stage-btn');
+      expect(button).toBeTruthy();
+      return button!;
+    });
+    hunkButton.click();
+    await vi.waitFor(() => {
+      expect(partialStage).toHaveBeenCalledWith('/repo', 'u1.ts', 'unstaged', { hunks: [0] });
+    });
+  });
+
+  it('把未暂存文件拖到已暂存分区触发暂存', async () => {
+    const service = createService();
+    const { view } = setup(service);
+    await view.refreshNow();
+    const row = document.querySelector('[data-path="u1.ts"]') as HTMLElement;
+    const stagedHost = document.querySelector('[data-section="staged"]') as HTMLElement;
+    expect(row).toBeTruthy();
+    expect(stagedHost).toBeTruthy();
+    const transfer = {
+      data: {} as Record<string, string>,
+      effectAllowed: '',
+      dropEffect: '',
+      setData(type: string, value: string) { this.data[type] = value; },
+      getData(type: string) { return this.data[type] ?? ''; },
+    };
+    const dragEvent = (type: string): Event => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'dataTransfer', { value: transfer });
+      return event;
+    };
+    row.dispatchEvent(dragEvent('dragstart'));
+    expect(row.classList.contains('gm-workspace-file--dragging')).toBe(true);
+    stagedHost.dispatchEvent(dragEvent('dragover'));
+    expect(stagedHost.classList.contains('gm-workspace-section--drop-target')).toBe(true);
+    stagedHost.dispatchEvent(dragEvent('drop'));
+    await vi.waitFor(() => {
+      expect(service.stageFiles).toHaveBeenCalledWith('/repo', ['u1.ts']);
+    });
+  });
+
+  it('冲突横幅的合并编辑器入口打开三方合并编辑器', async () => {
+    const service = createService();
+    const conflictedStatus = {
+      ...baseStatus,
+      operation: 'merge' as const,
+      conflicted: ['u1.ts'],
+    };
+    service.getWorkspaceStatus.mockResolvedValue(conflictedStatus);
+    const getConflictSides = vi.fn().mockResolvedValue({
+      path: 'u1.ts', base: 'b', ours: 'o', theirs: 't',
+      working: '<<<<<<< HEAD\no\n=======\nt\n>>>>>>> feat', binary: false,
+    });
+    Object.assign(service, { getConflictSides });
+    const { view } = setup(service);
+    await view.refreshNow();
+    const button = document.querySelector('[data-action="op-merge-editor"]') as HTMLButtonElement;
+    expect(button.hidden).toBe(false);
+    button.click();
+    await vi.waitFor(() => {
+      expect(document.querySelector('.gm-merge-editor')).toBeTruthy();
+      expect(getConflictSides).toHaveBeenCalledWith('/repo', 'u1.ts');
+    });
   });
 });

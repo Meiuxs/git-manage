@@ -412,4 +412,25 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
     expect(css).toMatch(/@media \(pointer: coarse\)\s*\{[\s\S]*?\.gm-file-diff-wrap[\s\S]*?min-width:\s*32px/);
   });
 
+  it('设计系统补全：柔和错误/警告底色 token、逐行暂存/拖拽/合并/变基控件与焦点环', () => {
+    expect(css).toContain('--gm-danger-soft: color-mix(in srgb, var(--gm-error)');
+    expect(css).toContain('--gm-warn-soft: color-mix(in srgb, var(--gm-warning)');
+    expect(css).toMatch(/\.gm-dialog-error\s*\{[^}]*background:\s*var\(--gm-danger-soft\)/);
+    expect(css).toMatch(/\.gm-workspace-refresh-error\s*\{[^}]*background:\s*var\(--gm-warn-soft\)/);
+    expect(css).toMatch(/\.gm-workspace-operation\s*\{[^}]*background:\s*var\(--gm-warn-soft\)/);
+    // 逐行/按块暂存 gutter 与并排布局扩展列
+    expect(css).toMatch(/\.gm-diff-staging \.gm-split-stage\s*\{[^}]*grid-template-columns:\s*1\.57rem 44px/);
+    expect(css).toMatch(/\.gm-diff-stage-btn:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--gm-focus\)/);
+    expect(css).toMatch(/\.gm-diff-hunk-stage-btn:focus-visible\s*\{[^}]*outline:/);
+    // 拖拽反馈与落点高亮
+    expect(css).toMatch(/\.gm-branch-item--drop-target\s*\{[^}]*background:\s*var\(--gm-accent-soft\)/);
+    expect(css).toMatch(/\.gm-workspace-section--drop-target\s*\{[^}]*box-shadow:\s*inset 0 0 0 1px var\(--gm-focus\)/);
+    // 三方合并 / 交互式变基对话框与窄宽折叠
+    expect(css).toMatch(/\.gm-merge-editor\s*\{[^}]*width:\s*min\(980px,\s*calc\(100vw - 32px\)\)/);
+    expect(css).toMatch(/\.gm-merge-columns\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+    expect(css).toMatch(/@media \(max-width: 520px\)\s*\{[\s\S]*?\.gm-merge-columns\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+    expect(css).toMatch(/\.gm-rebase-row\s*\{[^}]*grid-template-columns:\s*auto minmax\(0,\s*1fr\)/);
+    expect(css).toMatch(/\.gm-rebase-message-input:focus-visible\s*\{[^}]*box-shadow:\s*inset 0 0 0 1px var\(--gm-focus\)/);
+  });
+
 });

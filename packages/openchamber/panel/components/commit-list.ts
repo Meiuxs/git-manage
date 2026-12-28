@@ -29,6 +29,7 @@ import { showDropdownMenu } from './dropdown-menu';
 import { showSequenceConflictDialog } from './sequence-conflict';
 import type { DropdownMenuItem } from './dropdown-menu';
 import { host } from '../host';
+import { beginOperation, isOperationActive } from '../operation-status';
 import { errorText, formatOperationError, showOperationError } from './errors';
 import { getIcon } from '../icons';
 import { fetchCommitPage, fetchCommitPageWithRecovery, COMMIT_PAGE_SIZE, toLogQuery, type HistorySearchQuery } from '../commits';
@@ -495,55 +496,73 @@ export function createCommitListPanel(
   /** 批量 Cherry-pick（旧→新顺序，遇错中止并刷新） */
   const batchCherryPick = (hashes: string[]): void => {
     showConfirmDialog(t('batch.confirmCherryPick', { n: hashes.length }), async () => {
+      if (isOperationActive()) {
+        void host.toast({ kind: 'info', message: t('op.inProgressBusy') }).catch(() => {});
+        return;
+      }
+      const endOperation = beginOperation(t('op.inProgress', { action: t('commit.cherryPick') }));
       let done = 0;
-      for (const hash of hashes) {
-        try {
-          await service.cherryPick(directory, hash);
-          done += 1;
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          const conflict = message.toLowerCase().includes('conflict')
-            || message.toLowerCase().includes('cherry-pick is already in progress');
-          if (conflict) {
-            await showSequenceConflictDialog(service, directory, 'cherry-pick', () => refreshCommits(service, directory));
+      try {
+        for (const hash of hashes) {
+          try {
+            await service.cherryPick(directory, hash);
+            done += 1;
+          } catch (err) {
+            const message = err instanceof Error ? err.message : String(err);
+            const conflict = message.toLowerCase().includes('conflict')
+              || message.toLowerCase().includes('cherry-pick is already in progress');
+            if (conflict) {
+              await showSequenceConflictDialog(service, directory, 'cherry-pick', () => refreshCommits(service, directory));
+              return;
+            }
+            await refreshCommits(service, directory);
+            const payload = formatOperationError(message, 'commit.cherryPickFailed');
+            void host.toast({ kind: 'error', ...payload, dismiss: true }).catch(() => {});
             return;
           }
-          await refreshCommits(service, directory);
-          const payload = formatOperationError(message, 'commit.cherryPickFailed');
-          void host.toast({ kind: 'error', ...payload, dismiss: true }).catch(() => {});
-          return;
         }
+        await refreshCommits(service, directory);
+        console.debug(JSON.stringify({ prefix: '[commit-list]', event: 'batch_cherry_pick_done', count: done }));
+        void host.toast({ kind: 'success', message: t('batch.cherryPickDone', { n: done }) }).catch(() => {});
+      } finally {
+        endOperation();
       }
-      await refreshCommits(service, directory);
-      console.debug(JSON.stringify({ prefix: '[commit-list]', event: 'batch_cherry_pick_done', count: done }));
-      void host.toast({ kind: 'success', message: t('batch.cherryPickDone', { n: done }) }).catch(() => {});
     });
   };
 
   /** 批量 Revert（旧→新顺序，遇错中止并刷新） */
   const batchRevert = (hashes: string[]): void => {
     showConfirmDialog(t('batch.confirmRevert', { n: hashes.length }), async () => {
+      if (isOperationActive()) {
+        void host.toast({ kind: 'info', message: t('op.inProgressBusy') }).catch(() => {});
+        return;
+      }
+      const endOperation = beginOperation(t('op.inProgress', { action: t('commit.revert') }));
       let done = 0;
-      for (const hash of hashes) {
-        try {
-          await service.revert(directory, hash);
-          done += 1;
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          const conflict = message.toLowerCase().includes('conflict')
-            || message.toLowerCase().includes('revert is already in progress');
-          if (conflict) {
-            await showSequenceConflictDialog(service, directory, 'revert', () => refreshCommits(service, directory));
+      try {
+        for (const hash of hashes) {
+          try {
+            await service.revert(directory, hash);
+            done += 1;
+          } catch (err) {
+            const message = err instanceof Error ? err.message : String(err);
+            const conflict = message.toLowerCase().includes('conflict')
+              || message.toLowerCase().includes('revert is already in progress');
+            if (conflict) {
+              await showSequenceConflictDialog(service, directory, 'revert', () => refreshCommits(service, directory));
+              return;
+            }
+            await refreshCommits(service, directory);
+            const payload = formatOperationError(message, 'commit.revertFailed');
+            void host.toast({ kind: 'error', ...payload, dismiss: true }).catch(() => {});
             return;
           }
-          await refreshCommits(service, directory);
-          const payload = formatOperationError(message, 'commit.revertFailed');
-          void host.toast({ kind: 'error', ...payload, dismiss: true }).catch(() => {});
-          return;
         }
+        await refreshCommits(service, directory);
+        void host.toast({ kind: 'success', message: t('batch.revertDone', { n: done }) }).catch(() => {});
+      } finally {
+        endOperation();
       }
-      await refreshCommits(service, directory);
-      void host.toast({ kind: 'success', message: t('batch.revertDone', { n: done }) }).catch(() => {});
     });
   };
 
@@ -572,6 +591,34 @@ export function createCommitListPanel(
       setState(s => { s.selectedCommits = new Set<string>(); });
     });
     selectionBar.appendChild(bar);
+  };
+
+  /** 仅同步已渲染行的选中态与 aria，不重建列表 DOM（键盘/单击移动选中时保留引用与滚动） */
+  const syncSelectionClasses = (): void => {
+    if (!listContainer) return;
+    const state = getState();
+    for (const rowEl of Array.from(listContainer.querySelectorAll<HTMLElement>('[data-hash]'))) {
+      const hash = rowEl.getAttribute('data-hash');
+      const selected = hash !== null
+        && (state.selectedCommits.has(hash) || state.selectedCommit?.hash === hash);
+      rowEl.classList.toggle('gm-commit-row-selected', selected);
+      rowEl.setAttribute('aria-selected', selected ? 'true' : 'false');
+    }
+    const active = state.selectedCommit;
+    if (active) listContainer.setAttribute('aria-activedescendant', `gm-commit-${active.hash}`);
+    else listContainer.removeAttribute('aria-activedescendant');
+  };
+
+  /** 同步工具栏 Cherry-pick 按钮可用态：无选中提交时置灰并说明原因 */
+  const syncCherryPickAvailability = (): void => {
+    const btn = toolbar?.querySelector<HTMLButtonElement>('[data-action="btn-cherry-pick"]');
+    if (!btn) return;
+    const state = getState();
+    const hasSelection = state.selectedCommits.size > 0 || state.selectedCommit !== null;
+    btn.disabled = !hasSelection;
+    const label = hasSelection ? t('commit.cherryPick') : t('commit.cherryPickNoSelection');
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
   };
 
   const render = () => {
@@ -629,12 +676,17 @@ export function createCommitListPanel(
         : (state.selectedCommit ? [state.selectedCommit.hash] : []);
       if (hashes.length === 0) {
         console.error(JSON.stringify({ prefix: '[commit-list]', event: 'cherry_pick_no_selection' }));
-        // 必须给出可见提示，否则用户点图标后表现为「没反应」
+        // 兜底提示（按钮已按无选中置灰，正常无法触发）
         void host.toast({ kind: 'error', message: t('commit.cherryPickNoSelection') }).catch((toastErr) => {
           console.error(JSON.stringify({ prefix: '[commit-list]', event: 'cherry_pick_toast_error', error: String(toastErr) }));
         });
         return;
       }
+      if (isOperationActive()) {
+        void host.toast({ kind: 'info', message: t('op.inProgressBusy') }).catch(() => {});
+        return;
+      }
+      const endOperation = beginOperation(t('op.inProgress', { action: t('commit.cherryPick') }));
       console.debug(JSON.stringify({ prefix: '[commit-list]', event: 'cherry_pick_start', count: hashes.length, hashes }));
       try {
         for (const hash of hashes) {
@@ -673,6 +725,8 @@ export function createCommitListPanel(
         }).catch((toastErr) => {
           console.error(JSON.stringify({ prefix: '[commit-list]', event: 'cherry_pick_toast_error', error: String(toastErr) }));
         });
+      } finally {
+        endOperation();
       }
     };
 
@@ -708,6 +762,7 @@ export function createCommitListPanel(
     selectionBar = html`<div class="gm-commit-selection-bar" hidden></div>`;
     container.appendChild(selectionBar);
     updateSelectionBar();
+    syncCherryPickAvailability();
 
     // 「筛选」浮层：fixed 定位挂工具栏内（不受工具栏横向滚动裁剪），
     // 四个过滤行沿用原 data-action，行为与内联按钮一致
@@ -805,6 +860,32 @@ export function createCommitListPanel(
       }
 
       const navigationKeys = ['ArrowUp', 'ArrowDown', 'Home', 'End'];
+      if (e.key === ' ' || e.key === 'Enter') {
+        const stateNow = getState();
+        const commitsNow = stateNow.filteredCommits;
+        const target = stateNow.selectedCommit ?? commitsNow[0] ?? null;
+        if (!target) return;
+        e.preventDefault();
+        if (e.key === ' ') {
+          // Space：切换当前提交的多选成员资格
+          setState(s => {
+            const next = new Set(s.selectedCommits);
+            if (next.has(target.hash)) next.delete(target.hash);
+            else next.add(target.hash);
+            s.selectedCommits = next;
+            s.selectedCommit = target;
+          });
+        } else {
+          // Enter：单选当前提交并打开详情
+          setState(s => {
+            s.selectedCommits = new Set([target.hash]);
+            s.selectedCommit = target;
+          });
+          lastClickIndex = commitsNow.findIndex(c => c.hash === target.hash);
+          onCommitSelect(target);
+        }
+        return;
+      }
       if (!navigationKeys.includes(e.key) || e.altKey || e.ctrlKey || e.metaKey) return;
       const commits = getState().filteredCommits;
       if (commits.length === 0) return;
@@ -824,14 +905,27 @@ export function createCommitListPanel(
       }
 
       const commit = commits[nextIndex];
-      setState(s => {
-        s.selectedCommits = new Set([commit.hash]);
-        s.selectedCommit = commit;
-      });
-      lastClickIndex = nextIndex;
-      onCommitSelect(commit);
-
-      scrollToRow(commit.hash);
+      if (e.shiftKey) {
+        // Shift + ↑/↓/Home/End：从锚点扩展到当前项（保持锚点便于继续扩展）
+        const anchor = lastClickIndex ?? (currentIndex >= 0 ? currentIndex : nextIndex);
+        const start = Math.min(anchor, nextIndex);
+        const end = Math.max(anchor, nextIndex);
+        const range = commits.slice(start, end + 1).map(c => c.hash);
+        setState(s => {
+          s.selectedCommits = new Set(range);
+          s.selectedCommit = commit;
+        });
+        lastClickIndex = anchor;
+        scrollToRow(commit.hash);
+      } else {
+        setState(s => {
+          s.selectedCommits = new Set([commit.hash]);
+          s.selectedCommit = commit;
+        });
+        lastClickIndex = nextIndex;
+        onCommitSelect(commit);
+        scrollToRow(commit.hash);
+      }
     });
 
     // 鼠标拖拽连续选中：按下记录锚点，移动时按范围更新选择
@@ -1071,6 +1165,19 @@ export function createCommitListPanel(
           filterCommits();
           return;
         }
+        const dataFieldsChanged = changed.includes('filteredCommits')
+          || changed.includes('commitsHasMore')
+          || changed.includes('commitsError')
+          || changed.includes('branches')
+          || changed.includes('historySearchActive')
+          || changed.includes('historySearchCount');
+        const selectionFieldsChanged = changed.includes('selectedCommit') || changed.includes('selectedCommits');
+        if (!dataFieldsChanged && selectionFieldsChanged) {
+          // 仅选中态变化：只更新行选中 class / aria 与工具栏按钮，不重建列表 DOM
+          syncSelectionClasses();
+          syncCherryPickAvailability();
+          return;
+        }
         if (
           changed.includes('filteredCommits') ||
           changed.includes('commitsHasMore') ||
@@ -1094,6 +1201,7 @@ export function createCommitListPanel(
           }
           console.debug(JSON.stringify({ prefix: '[commit-list]', event: 'render_list', count: getState().filteredCommits.length }));
           renderList();
+          syncCherryPickAvailability();
         }
       }
     );

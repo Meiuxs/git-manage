@@ -229,6 +229,7 @@ export function createWorkspaceFileList(
     const row = html`
       <div class="gm-workspace-file gm-file-diff-item${selected ? ' gm-file-diff-item-selected' : ''}${multiSelected && !selected ? ' gm-workspace-file--multi' : ''}"
         id="${rowId}" data-path="${diff.path}" role="option" aria-selected="${selected || multiSelected ? 'true' : 'false'}"
+        draggable="true"
         style="padding-left: ${TREE_BASE_INDENT + depth * TREE_INDENT_STEP}px" title="${title}">
         <span class="gm-file-diff-status ${statusClass}">${statusText}</span>
         <span class="gm-file-diff-path">${name}</span>

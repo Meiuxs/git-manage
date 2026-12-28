@@ -2220,6 +2220,8 @@ export interface MergeConflictDialogOptions {
   onOpenFile?: (path: string) => void;
   /** 逐文件解决回调（当前版本 / 传入版本 / 标记已解决）；成功后该行从列表移除 */
   onResolve?: (path: string, action: 'ours' | 'theirs' | 'mark-resolved') => Promise<void>;
+  /** 打开三方合并编辑器回调（逐块选择 ours/theirs/both 并预览结果） */
+  onOpenMergeEditor?: (path: string) => void;
 }
 
 /**
@@ -2298,6 +2300,19 @@ export function showMergeConflictDialog(options: MergeConflictDialogOptions): vo
       if (options.onResolve) {
         const actionsEl = document.createElement('span');
         actionsEl.className = 'gm-conflict-actions';
+        if (options.onOpenMergeEditor) {
+          const mergeButton = document.createElement('button');
+          mergeButton.type = 'button';
+          mergeButton.className = 'gm-conflict-action gm-conflict-action--merge';
+          mergeButton.dataset.conflictAction = 'merge-editor';
+          mergeButton.textContent = t('merge.open');
+          mergeButton.addEventListener('click', () => {
+            const path = file;
+            close();
+            options.onOpenMergeEditor?.(path);
+          });
+          actionsEl.appendChild(mergeButton);
+        }
         const actionDefs: Array<{ action: 'ours' | 'theirs' | 'mark-resolved'; labelKey: string }> = [
           { action: 'ours', labelKey: 'workspace.useOurs' },
           { action: 'theirs', labelKey: 'workspace.useTheirs' },
@@ -2710,7 +2725,13 @@ export function showShortcutsDialog(): void {
     ['Ctrl/Cmd + F', t('shortcuts.search')],
     ['F5 / Ctrl/Cmd + R', t('shortcuts.refresh')],
     ['Ctrl/Cmd + L', t('shortcuts.goto')],
+    ['c', t('shortcuts.openCommit')],
     ['Ctrl/Cmd + Enter', t('shortcuts.commit')],
+    ['↑ / ↓ / Home / End', t('shortcuts.listNav')],
+    ['Shift + ↑/↓ · Ctrl/Cmd + Click', t('shortcuts.rangeSelect')],
+    ['Ctrl/Cmd + A', t('shortcuts.selectAll')],
+    ['Shift + F10 / ContextMenu', t('shortcuts.contextMenu')],
+    ['← / →', t('shortcuts.branchTree')],
     ['Space / Enter / Delete', t('shortcuts.workspace')],
     ['Alt + ↑ / ↓', `${t('file.prevFile')} / ${t('file.nextFile')}`],
     ['F7 / Shift+F7', `${t('file.nextChange')} / ${t('file.prevChange')}`],
