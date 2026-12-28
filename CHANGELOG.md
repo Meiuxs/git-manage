@@ -2,6 +2,32 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的格式约定，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。本文件基于本仓库提交历史整理。
 
+## [Unreleased]
+
+### 新增
+
+- 状态栏进行中操作条：merge / rebase / cherry-pick / revert 常驻展示（含变基进度、序列剩余数与冲突提示），点击进入本地更改；首次打开无文件改动但存在进行中操作时直接落地本地更改视图
+- 推送失败恢复动作通知：被拒推送提供「拉取」「拉取并变基」「强制推送（`--force-with-lease`，二次确认）」，无 upstream 提供「推送并设置 upstream」；提交并推送与状态栏推送共用，失败保留卡片可重试
+- 提交对话框顶部展示「将提交 N 个文件」已暂存文件只读清单（状态标签 + 路径，空暂存显示说明）
+- 命令面板新增「切换分支」（二级面板复用搜索与键盘导航）、打开提交对话框、全部暂存、全部取消暂存、弹出最新贮藏；写操作纳入全局进行中防重入
+- 快捷键帮助补齐列表导航、Shift/多选范围、全选、右键菜单、分支树折叠与本地更改 `c` 打开提交对话框；输入态与模态遮罩下 `c` 不触发
+- 提交列表键盘增强：纯选中态变化只同步行 class / `aria-selected` / `aria-activedescendant` 不重建 DOM；`Shift+↑/↓/Home/End` 从锚点扩展范围；`Space` 切换当前行多选、`Enter` 单选并打开详情；无选中时工具栏 Cherry-pick 置灰并说明原因
+- 工作区跨区选中跟随：外部轮询后选中文件在未暂存 / 已暂存之间移动时保持同路径并加载对应侧差异；历史视图每 15 秒低频刷新工作区状态，左栏「本地更改」徽标跟随外部改动
+- 新建 worktree 默认填入同级 `<repo>-worktree` 路径，并支持填写起点分支 / 提交
+- 推送 / 获取远程选项对话框：选择目标远程与本地/目标分支、设置 upstream、推送所有标签（`--tags`）、prune、获取标签、全部远程与 dry-run；强推使用 `--force-with-lease` 并在执行前二次确认与说明租约语义
+- 分支同步与后台刷新：service 文件系统 watcher 长轮询（`/git-watch`，Windows 短路径自动解析长路径规避 libuv 断言，降级时仍保留指纹轮询）；面板打开后与每 5 分钟后台静默 fetch（`--all --prune`），全部分支 ahead/behind 箭头实时更新，分支面板与状态栏展示 last fetch 时间
+- 逐行 / 按块暂存：工作区差异 gutter 提供按行（`+`/`−`）与按 hunk 的暂存/取消暂存按钮，core 通过重构部分 patch 并 `git apply --cached --recount`（已暂存侧 `--reverse`）应用选中改动；统一与并排视图均支持
+- 三方合并编辑器：冲突文件读取 base/ours/theirs/working，逐冲突块选择当前版本 / 传入版本 / 两者保留并实时预览结果，应用后写入文件并 `git add` 标记已解决；冲突对话框与工作区操作横幅提供入口（二进制、无冲突标记场景有明确提示与整文件回退）
+- 拖拽交互：分支拖到另一分支上弹出 Merge / Rebase 选择并执行（合并到目标分支或把源分支变基到目标分支）；未暂存/已暂存文件行可拖到另一侧分区触发暂存/取消暂存，贯穿拖拽态与落点高亮
+- 交互式变基 UI：提交右键与命令面板可从所选提交开始交互式变基，调整顺序并设置 pick / reword / edit / squash / fixup / drop（reword 可编辑提交信息）；core 用非交互 `GIT_SEQUENCE_EDITOR`/`GIT_EDITOR` 队列执行，冲突时暂停并交由冲突处理流程
+- 设计系统与无障碍补全：新增 `--gm-danger-soft` / `--gm-warn-soft` 柔和底色 token 并用于对话框错误条、工作区刷新失败条与进行中横幅；新控件统一语义 class、`focus-visible` 焦点环、`aria-pressed` 与窄宽布局折叠，补齐新 i18n 文案全部 12 种语言
+
+### 变更
+
+- 提交右键菜单与工作区批量操作的 cherry-pick / revert / uncommit / reword / drop 统一接入 `beginOperation` 防重入与进行中提示
+- 状态栏 Push / Fetch 按钮改为打开选项对话框（保留原 pull/refresh 直接执行）；命令面板新增「交互式变基」「三方合并编辑器」，「获取」命令改为打开获取选项对话框
+- 同步更新 [`docs/ux-design-rules.md`](docs/ux-design-rules.md)、[`docs/spec-coverage.md`](docs/spec-coverage.md)、[`docs/ux-audit-2026-12-27.md`](docs/ux-audit-2026-12-27.md) 与 [`packages/openchamber/I18N.md`](packages/openchamber/I18N.md)
+
 ## [0.0.13] - 2026-12-28
 
 ### 新增

@@ -14,16 +14,16 @@
 
 | 功能域 | 已实现 ✅ | 部分实现 🟡 | 未实现 ❌ | 说明 |
 | --- | --- | --- | --- | --- |
-| 分支面板与侧栏工具栏 | 15 | 5 | 5 | 含比较、我的分支、fetch、分支更新（含 worktree/未检出分支 fast-forward）、Pull into Current、删除批量、定位、展开/折叠 |
-| 分支树与 Worktrees | 13 | 3 | 1 | 多项目切换、worktree 增删清理、三层缩进、标签与 Stashes 分组 |
+| 分支面板与侧栏工具栏 | 17 | 4 | 4 | 含比较、我的分支、fetch 选项、分支更新（含 worktree/未检出分支 fast-forward）、Pull into Current、删除批量、定位、展开/折叠、全部分支同步/last fetch |
+| 分支树与 Worktrees | 14 | 3 | 1 | 多项目切换、worktree 增删清理、三层缩进、标签与 Stashes 分组、分支拖拽 merge/rebase |
 | 提交历史与过滤 | 13 | 4 | 9 | 搜索簇、过滤浮层、多条件过滤、图线、加载更多 |
-| 提交右键操作 | 12 | 2 | 8 | cherry-pick/revert/reset/reword/uncommit/drop/push up to |
-| 本地更改工作区 | 11 | 2 | 3 | 分区、文件级暂存/丢弃、Amend、提交/提交并推送 |
+| 提交右键操作 | 15 | 2 | 6 | cherry-pick/revert/reset/reword/uncommit/drop/push up to、交互式变基 |
+| 本地更改工作区 | 16 | 2 | 2 | 分区、文件级与逐行/按块暂存/丢弃、三方合并编辑器、Push/Fetch 选项、拖拽暂存、Amend、提交/提交并推送 |
 | 提交详情与差异对比 | 12 | 3 | 4 | 元信息表、并排/统一、换行、大窗口、文件历史 |
 | 文件右键与编辑器 | 12 | 2 | 3 | 12 项操作全部接入真实 Git，编辑源文件支持语法高亮 |
 | 底部栏与控制台 | 5 | 2 | 2 | Git / 控制台页签、可调高度、命令日志 |
-| 全局快捷键与拖拽 | 4 | 3 | 6 | 列表/面板快捷键、命令面板、帮助与焦点管理已实现；IDEA 专属导航键、用户自定义快捷键与拖拽未做 |
-| 主题、无障碍与 i18n | 10 | 2 | 1 | 宿主令牌、焦点环、aria、12 语言、命令面板语义 |
+| 全局快捷键与拖拽 | 6 | 3 | 4 | 列表/面板快捷键、命令面板、帮助与焦点管理、分支/文件拖拽；IDEA 专属导航键与用户自定义快捷键未做 |
+| 主题、无障碍与 i18n | 13 | 1 | 1 | 宿主令牌、柔和错误/警告 token、焦点环、aria、12 语言、命令面板语义 |
 
 ## 各区域现状与缺口
 
@@ -42,7 +42,7 @@
 - ✅ Pull 的 merge/rebase 模式选择：远程分支右键 Pull into Current；Update Branch 默认按 `branch.<name>.rebase` → `pull.rebase` → merge 解析，冲突对话框支持合并/变基分派与继续变基
 - ✅ 新建分支/从提交新建：默认以当前 HEAD 为起点，提交右键 New Branch 以选中提交为起点（`startPoint` 传入服务路由）
 - ❌ Checkout and Rebase onto current
-- ❌ 分支拖拽 merge/rebase
+- ✅ 分支拖拽到另一分支触发 Merge / Rebase（落点高亮 + 选择对话框）
 - ✅ Tags 分组：浏览、按标签过滤日志、右键检出/复制/删除；提交右键支持新建标签并在提交列表显示引用徽标
 
 ### 分支树与 Worktrees（§2.3–§2.5）
@@ -81,7 +81,9 @@
 - ✅ 冲突处理：rebase / merge / cherry-pick 冲突弹出对话框，可查看冲突文件并继续、跳过或中止（放弃合并/变基、继续变基）
 - 🟡 失败反馈：非冲突错误以 toast 与错误文案提示；冲突统一进入冲突对话框
 - 🟡 提交多选批量操作仅 cherry-pick / 复制哈希
-- ❌ Checkout Revision、Interactive Rebase、Fixup/Squash、Go to Parent/Child、View in Browser
+- ✅ 交互式变基（提交右键 / 命令面板）：从所选提交开始重排 pick / reword / edit / squash / fixup / drop，reword 行内消息，冲突暂停交冲突处理
+- 🟡 Fixup/Squash 已包含在交互式变基动作中，未单独提供右键快捷项
+- ❌ Checkout Revision、Go to Parent/Child、View in Browser
 - ❌ Create Patch（提交级；文件级已支持）
 
 ### 本地更改工作区（§4.1 / §4.2 / §8）
@@ -90,12 +92,17 @@
 - ✅ 文件列表树状 / 平铺切换，目录折叠与键盘操作，连续单子目录紧凑显示
 - ✅ 文件级暂存 / 取消暂存 / 丢弃（未跟踪文件强确认）
 - ✅ 提交表单：Subject / Description / Amend（含警告）、提交 / 提交并推送；可见标签、禁用原因提示与快捷键提示，无远程/分离 HEAD 时预检禁用提交并推送，提交成功通知可撤销提交
-- ✅ 无 upstream 时确认后 `push -u`；推送被拒/hook 失败有可读反馈
+- ✅ 无 upstream 时确认后 `push -u`；推送被拒/hook 失败有可读反馈；推送失败恢复动作通知（拉取/拉取并变基/force-with-lease 强推/设置 upstream）
+- ✅ Push / Fetch 选项对话框：目标远程/分支、设置 upstream、推送所有标签、获取标签、prune、全部远程、dry-run；强推前确认与 force-with-lease 说明
+- ✅ 逐行/按块暂存：差异 gutter 行级按钮与 hunk 操作条，统一/并排视图均支持，已暂存侧反向取消暂存；未跟踪/二进制/冲突文件禁用
+- ✅ 三方合并编辑器：读取 base/ours/theirs/working，逐块选择当前/传入/两者保留，实时结果预览，应用写回并 `git add`；冲突对话框/工作区横幅/命令面板入口
+- ✅ 文件拖拽到另一侧分区触发暂存/取消暂存；全部分支 ahead/behind 持续更新，后台静默 fetch 与 last fetch 提示
+- ✅ 文件系统 watcher：service 监听 .git 与工作区并经 `/git-watch` 长轮询唤醒面板，替代固定 4s 指纹轮询（带短路径保护与指纹降级）
 - ✅ 变更文件汇总条（文件数、增删行数）；工作区干净时收起右栏预览
 - ✅ 变更文件右键全部真实接入：显示差异、新窗口差异、与本地/改动前比较、编辑源文件、打开仓库版本、回滚、按文件摘取、创建补丁、从版本获取、文件历史
 - ✅ 状态轮询 + 聚焦/操作后刷新；连续失败才显示错误条并可重试；显式刷新按钮、退避上限 10s；干净态「查看所有提交」入口；差异预览头部复制路径/编辑源文件快捷操作；差异支持忽略空白与文件间快捷跳转
 - 🟡 文件状态由 patch 头部识别 A/D/M/R/C，但列表图标仅状态字母，无按文件类型图标
-- 🟡 文件拖拽 cherry-pick 未实现
+- 🟡 文件拖拽到提交做 cherry-pick 未实现（已支持拖拽到暂存区与分支拖拽）
 
 ### 差异对比与文件历史（§4.4 / §5）
 
@@ -123,7 +130,7 @@
 - ✅ 进行中操作全量识别：merge / rebase / cherry-pick / revert；冲突对话框统一四种操作并提供继续 / 跳过（rebase、cherry-pick）/ 放弃，逐文件「使用当前版本 / 使用传入版本 / 标记为已解决」；工作区横幅显示变基第 n/m 进度与 edit 停步提示；冲突文件路径可点击跳转本地更改
 - ✅ 贮藏（Stash）面板：左栏 Stashes 分组（列表 / 空态 / 折叠 / 搜索过滤 / 失败重试）、创建对话框（消息 / 包含未跟踪 / 保留已暂存）、应用 / 应用并删除 / 删除（二次确认）/ 复制消息；本地更改工具栏与命令面板入口
 - ✅ Reset 对话框统一带壳实现（hard 二次确认、本地化按钮、焦点陷阱）
-- ❌ 提交详情跳转操作、拖拽交互、文件系统监听
+- ❌ 提交详情跳转操作（Go to Parent/Child/Checkout Revision）、文件系统监听已由 service watcher 补齐
 
 ## 当前主要缺口（按优先级）
 
@@ -131,20 +138,29 @@
 
 ### P0/P1（影响核心工作流）
 
-1. 逐行暂存与更细粒度差异操作（A/M/L 勾选与逐行暂存）
-2. 交互式变基、Fixup / Squash Commits 与拖拽 merge / rebase
-3. 文件系统 watcher 自动刷新（当前仓库指纹轮询 + 聚焦/操作后刷新已覆盖常规场景）
-4. Blame（Annotate）视图与提交详情补强（所属分支 / 可点击引用 / 提交级创建补丁 / 跳转父提交）
-5. 引用管理 UI：远程管理、Track / Untrack、标签推送与重命名、管理远程对话框
+1. Blame（Annotate）视图与提交详情补强（所属分支 / 可点击引用 / 提交级创建补丁 / 跳转父提交）
+2. 引用管理 UI：远程管理、Track / Untrack、标签推送与重命名、管理远程对话框
+3. 提交详情/提交右键剩余操作（Checkout Revision、Go to Parent/Child、View in Browser、提交级 Create Patch）
+4. 提交内文件逐行暂存/反向暂存与文件拖拽到提交 cherry-pick
 
 ### P2（体验完善）
 
-1. 线性分支折叠 / 提交图连续轨道；提交列表键盘选中不重建 DOM、Shift 范围选择
-2. 分支 / 文件拖拽操作
-3. 提交内逐行暂存与更多文件级批处理
+1. 🟡 提交列表键盘选中不重建 DOM、Shift 范围选择与 Space/Enter 多选已实现；线性分支折叠 / 提交图连续轨道未做
+2. ✅ 分支拖拽 merge/rebase 与文件拖拽到暂存/取消暂存已实现；文件拖拽 cherry-pick 未做
+3. 🟡 提交内逐行暂存未做（工作区逐行/按块暂存已实现）；更多文件级批处理未做
 4. 单文件丢弃等操作的通用撤销窗口
 5. ✅ 共享 tooltip 原语（替代原生 `title`）、自绘菜单 APG 补全（焦点移入、Tab 关闭、`aria-disabled`、触发器 `aria-haspopup/aria-expanded`）
 6. ✅ 控件高度 / 关键列宽改 rem 与 `min-height`，支持 200% 文本缩放；`.gm-menu` / `.gm-icon-btn` 原语与 `--gm-z-*` 层级刻度合并（空态/历史按钮样式继续收口）
+
+> 2026-12-29 体验审查第二轮已落地：冲突收尾与三方合并编辑器、多选批量操作（提交 cherry-pick/revert/复制、分支删除/更新/比较/收藏、工作区暂存/取消暂存/丢弃、拖拽暂存）、Push/Fetch 选项（标签/prune/远程分支/dry-run/force-with-lease 说明确认）、全部分支同步状态 + 后台 fetch + last fetch 提示、逐行/按块暂存 gutter、交互式变基 UI、分支与文件拖拽、service 文件系统 watcher、设计系统柔和错误/警告 token 与无障碍补全。
+>
+> 仍存缺口：
+> - 逐行暂存仅覆盖工作区；提交内文件逐行暂存/反向暂存未做
+> - Blame（Annotate）视图与提交详情补强（所属分支 / 可点击引用 / 提交级创建补丁 / 跳转父提交/子提交）
+> - 引用管理 UI：远程管理对话框、Track / Untrack、标签推送/重命名/删除远程标签（标签推送可通过 Push 对话框 `--tags` 间接完成）
+> - 提交图线性分支折叠 / 连续轨道
+> - 单文件丢弃等操作的通用撤销窗口；长任务真正取消（AbortSignal）；授权失败打开宿主设置入口；首用 3 步引导卡；窄宽差异展开临时模式
+> - 文件拖拽到提交做 cherry-pick；Checkout Revision / View in Browser / Create Patch（提交级）
 
 ## 维护约定
 
