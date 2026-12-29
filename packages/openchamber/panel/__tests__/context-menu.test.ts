@@ -88,6 +88,7 @@ function createMockService(): ServiceClient {
     updateBranches: vi.fn().mockResolvedValue({ results: [] }),
     pullIntoCurrent: vi.fn().mockResolvedValue({ results: [] }),
     pull: vi.fn().mockResolvedValue(undefined),
+    fetch: vi.fn().mockResolvedValue(undefined),
     push: vi.fn().mockResolvedValue(undefined),
     saveFavorites: vi.fn().mockResolvedValue(undefined),
     deleteBranch: vi.fn().mockResolvedValue(deleteOk),
@@ -401,6 +402,9 @@ describe('context-menu', () => {
       await flush();
 
       expect(service.checkoutBranch).toHaveBeenCalledWith(DIRECTORY, 'dev');
+      // 切换分支只做签出与本地数据刷新，不自动 pull / fetch
+      expect(service.pull).not.toHaveBeenCalled();
+      expect(service.fetch).not.toHaveBeenCalled();
       expect(service.getBranches).toHaveBeenCalledWith(DIRECTORY);
       expect(getState().branches).toEqual([
         { name: 'feature', isCurrent: false, isRemote: false },

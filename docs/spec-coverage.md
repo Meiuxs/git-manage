@@ -98,7 +98,7 @@
 - ✅ Push / Fetch 选项对话框：目标远程/分支、设置 upstream、推送所有标签、获取标签、prune、全部远程、dry-run；强推前确认与 force-with-lease 说明
 - ✅ 逐行/按块暂存：差异 gutter 行级按钮与 hunk 操作条，统一/并排视图均支持，已暂存侧反向取消暂存；未跟踪/二进制/冲突文件禁用
 - ✅ 三方合并编辑器：读取 base/ours/theirs/working，逐块选择当前/传入/两者保留，实时结果预览，应用写回并 `git add`；冲突对话框/工作区横幅/命令面板入口
-- ✅ 文件拖拽到另一侧分区触发暂存/取消暂存；全部分支 ahead/behind 持续更新，后台静默 fetch 与 last fetch 提示
+- ✅ 文件拖拽到另一侧分区触发暂存/取消暂存；全部分支 ahead/behind 按现有跟踪引用持续更新，last fetch 提示，获取远程由用户手动触发（无后台自动 fetch）
 - ✅ 文件系统 watcher：service 监听 .git 与工作区并经 `/git-watch` 长轮询唤醒面板，替代固定 4s 指纹轮询（带短路径保护与指纹降级）
 - ✅ 变更文件汇总条（文件数、增删行数）；工作区干净时收起右栏预览
 - ✅ 变更文件右键全部真实接入：显示差异、新窗口差异、与本地/改动前比较、编辑源文件、打开仓库版本、回滚、按文件摘取、创建补丁、从版本获取、文件历史
@@ -154,7 +154,7 @@
 5. ✅ 共享 tooltip 原语（替代原生 `title`）、自绘菜单 APG 补全（焦点移入、Tab 关闭、`aria-disabled`、触发器 `aria-haspopup/aria-expanded`）
 6. ✅ 控件高度 / 关键列宽改 rem 与 `min-height`，支持 200% 文本缩放；`.gm-menu` / `.gm-icon-btn` 原语与 `--gm-z-*` 层级刻度合并（空态/历史按钮样式继续收口）
 
-> 2026-12-29 体验审查第二轮已落地：冲突收尾与三方合并编辑器、多选批量操作（提交 cherry-pick/revert/复制、分支删除/更新/比较/收藏、工作区暂存/取消暂存/丢弃、拖拽暂存）、Push/Fetch 选项（标签/prune/远程分支/dry-run/force-with-lease 说明确认）、全部分支同步状态 + 后台 fetch + last fetch 提示、逐行/按块暂存 gutter、交互式变基 UI、分支与文件拖拽、service 文件系统 watcher、设计系统柔和错误/警告 token 与无障碍补全。
+> 2026-12-29 体验审查第二轮已落地：冲突收尾与三方合并编辑器、多选批量操作（提交 cherry-pick/revert/复制、分支删除/更新/比较/收藏、工作区暂存/取消暂存/丢弃、拖拽暂存）、Push/Fetch 选项（标签/prune/远程分支/dry-run/force-with-lease 说明确认）、全部分支同步状态 + 手动 fetch + last fetch 提示、逐行/按块暂存 gutter、交互式变基 UI、分支与文件拖拽、service 文件系统 watcher、设计系统柔和错误/警告 token 与无障碍补全。
 >
 > 仍存缺口：
 > - 逐行暂存仅覆盖工作区；提交内文件逐行暂存/反向暂存未做

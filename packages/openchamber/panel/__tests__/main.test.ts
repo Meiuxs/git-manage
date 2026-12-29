@@ -287,6 +287,21 @@ describe('main 底部页签（Kit mountTabs）', () => {
     }));
   });
 
+  it('打开面板后不自动后台 fetch，获取远程更新等待用户手动触发', async () => {
+    const syncMock = vi.fn().mockResolvedValue({ lastFetchAt: null, branches: [] });
+    serviceMock.fetch.mockClear();
+    (serviceMock as unknown as { getBranchSyncStatuses?: unknown }).getBranchSyncStatuses = syncMock;
+    try {
+      hostHooks.onDirectory?.('/repo');
+      await flush();
+      // 旧实现会在面板打开 2.5 秒后静默执行一次后台 fetch
+      await new Promise(r => setTimeout(r, 2700));
+      expect(serviceMock.fetch).not.toHaveBeenCalled();
+    } finally {
+      delete (serviceMock as unknown as { getBranchSyncStatuses?: unknown }).getBranchSyncStatuses;
+    }
+  });
+
   it('首次加载检测到改动时落地本地更改视图', async () => {
     workspaceRefreshMock.mockResolvedValueOnce({
       currentBranch: 'main',

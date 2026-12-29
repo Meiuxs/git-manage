@@ -720,27 +720,21 @@ async function render(): Promise<void> {
       syncStatusButtons();
     };
     const runStatusSync = async (
-      kind: 'pull' | 'push' | 'fetch' | 'refresh',
+      kind: 'pull' | 'push' | 'refresh',
       action: () => Promise<void>,
       successKey?: string,
     ): Promise<void> => {
       if (statusBusy) return;
       statusBusy = true;
       syncStatusButtons();
-      if (kind !== 'fetch') progress.start();
+      progress.start();
       // 纳入全局进行中状态：期间其它写操作置灰并播报，避免与状态栏同步操作并发
       const labelKey = kind === 'pull'
         ? 'branch.pull'
         : kind === 'push'
           ? 'branch.push'
-          : kind === 'fetch'
-            ? 'sidebar.fetch'
-            : 'sidebar.refresh';
-      // fetch 由 runSidebarFetch 自己管理全局操作状态与防重入；
-      // 这里不能再提前 beginOperation，否则 runSidebarFetch 的 isOperationActive() 会把自己拦下
-      const endOperation = kind === 'fetch'
-        ? null
-        : beginOperation(t('op.inProgress', { action: t(labelKey) }));
+          : 'sidebar.refresh';
+      const endOperation = beginOperation(t('op.inProgress', { action: t(labelKey) }));
       try {
         await action();
         if (successKey) {
@@ -762,8 +756,8 @@ async function render(): Promise<void> {
         }
         showOperationError(e, 'op.failed', '[status-bar]', `${kind}_error`);
       } finally {
-        endOperation?.();
-        if (kind !== 'fetch') progress.done();
+        endOperation();
+        progress.done();
         statusBusy = false;
         syncStatusButtons();
       }
@@ -1186,28 +1180,6 @@ async function render(): Promise<void> {
         void checkRepoChanges().finally(scheduleChangePoll);
       }
     }
-
-    // 后台 fetch（每 5 分钟，静默更新远程引用；不可见/忙时跳过），让全部分支 ahead/behind 与 last fetch 保持新鲜
-    const AUTO_FETCH_INTERVAL_MS = 5 * 60 * 1000;
-    const canBackgroundFetch = (): boolean => (
-      typeof service.fetch === 'function'
-      && typeof service.getBranchSyncStatuses === 'function'
-    );
-    const autoFetchTimer = window.setInterval(() => {
-      if (typeof document === 'undefined' || document.visibilityState !== 'visible') return;
-      if (getState().fetching || isOperationActive() || loadingData || rendering) return;
-      if (!canBackgroundFetch()) return;
-      void runSidebarFetch({ background: true });
-    }, AUTO_FETCH_INTERVAL_MS);
-    disposables.push({ dispose: () => window.clearInterval(autoFetchTimer) });
-    // 打开面板后延迟一次后台 fetch，尽快刷新全部分支的 ahead/behind 与 last fetch
-    const initialAutoFetchTimer = window.setTimeout(() => {
-      if (typeof document === 'undefined' || document.visibilityState !== 'visible') return;
-      if (getState().fetching || isOperationActive() || loadingData || rendering) return;
-      if (!canBackgroundFetch()) return;
-      void runSidebarFetch({ background: true });
-    }, 2500);
-    disposables.push({ dispose: () => window.clearTimeout(initialAutoFetchTimer) });
 
     // B 区域: 提交列表 (中间 - 占大部分空间)
     const commitListPanel = html`
@@ -2545,81 +2517,6 @@ export function classifyFetchError(message: string): string {
   }
   // 其余归为通用失败
   return 'sidebar.fetchFailed';
-}
-
-async function runSidebarFetch(options: { background?: boolean } = {}): Promise<void> {
-  const background = options.background === true;
-  // 防重入：进行中再次点击直接忽略
-  if (getState().fetching) {
-    console.debug(JSON.stringify({ prefix: '[sidebar]', event: 'fetch_skipped_running' }));
-    return;
-  }
-  if (isOperationActive()) {
-    if (!background) {
-      void host.toast({ kind: 'info', message: t('op.inProgressBusy') }).catch(() => {});
-    }
-    return;
-  }
-  setState(s => { s.fetching = true; });
-  const endFetchOperation = beginOperation(t('op.inProgress', { action: t('sidebar.fetch') }));
-  const startedAt = Date.now();
-  console.debug(JSON.stringify({ prefix: '[sidebar]', event: 'fetch_start' }));
-
-  try {
-    await service.fetch(getDir());
-    await loadBranches();
-    setState(s => { s.lastFetchAt = Date.now(); });
-
-    // 统计 fetch 后存在待拉取提交的分支数量，用于成功提示
-    const unpulledBranches = getState().branches
-      .filter(b => b.hasUnpulled && (b.unpulledCount ?? 0) > 0)
-      .map(b => b.name);
-    console.debug(JSON.stringify({
-      prefix: '[sidebar]',
-      event: 'fetch_done',
-      elapsedMs: Date.now() - startedAt,
-      unpulledCount: unpulledBranches.length,
-      background,
-    }));
-
-    // 成功提示：区分「有新提交待拉取」与「已是最新」；后台静默 fetch 不打扰用户
-    if (!background) {
-      void host.toast({
-        kind: 'success',
-        message: unpulledBranches.length > 0
-          ? t('sidebar.fetchSuccessUpdates', { count: unpulledBranches.length })
-          : t('sidebar.fetchSuccessNoUpdates'),
-      }).catch((toastErr) => {
-        console.error(JSON.stringify({ prefix: '[sidebar]', event: 'fetch_toast_error', error: String(toastErr) }));
-      });
-    } else if (unpulledBranches.length > 0) {
-      window.dispatchEvent(new Event(WORKSPACE_REFRESH_EVENT));
-    }
-  } catch (e) {
-    const message = e instanceof Error ? e.message : String(e);
-    const reasonKey = classifyFetchError(message);
-    console.error(JSON.stringify({
-      prefix: '[sidebar]',
-      event: 'fetch_error',
-      elapsedMs: Date.now() - startedAt,
-      reasonKey,
-      error: message,
-    }));
-    // 只展示归类后的友好文案；原始错误放入复制内容，避免把整段 git/SSH 输出直接甩给用户
-    if (!background) {
-      void host.toast({
-        kind: 'error',
-        message: t(reasonKey),
-        copy: { text: message },
-        dismiss: true,
-      }).catch((toastErr) => {
-        console.error(JSON.stringify({ prefix: '[sidebar]', event: 'fetch_toast_error', error: String(toastErr) }));
-      });
-    }
-  } finally {
-    endFetchOperation();
-    setState(s => { s.fetching = false; });
-  }
 }
 
 /**
