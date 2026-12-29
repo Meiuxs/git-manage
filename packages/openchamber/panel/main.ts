@@ -61,7 +61,7 @@ import { filterCommits, refreshCommits } from './components/commit-list';
 import { fetchCommitPageWithRecovery } from './commits';
 import { beginOperation, isOperationActive, subscribeOperation } from './operation-status';
 import { loadFavorites as loadFavoritesFromStorage, saveFavorites as saveFavoritesToStorage } from './favorites';
-import { applyRefSnapshot } from './stale-recovery';
+import { applyRefSnapshot, areBranchListsEqual } from './stale-recovery';
 import {
   loadPanelPreferences,
   savePanelPreferences,
@@ -2800,20 +2800,35 @@ async function loadBranches(): Promise<void> {
     if (typeof service.getBranchSyncStatuses === 'function') {
       void service.getBranchSyncStatuses(dir).then((sync) => {
         if (getDir() !== dir) return;
+        const current = getState();
+        const byName = new Map(sync.branches.map(item => [item.name, item]));
+        const nextBranches = current.branches.map(branch => {
+          const status = byName.get(branch.name);
+          if (!status || branch.isRemote) return branch;
+          const hasUnpushed = status.ahead > 0;
+          const hasUnpulled = status.behind > 0;
+          if (
+            branch.hasUnpushed === hasUnpushed
+            && (branch.unpushedCount ?? 0) === status.ahead
+            && branch.hasUnpulled === hasUnpulled
+            && (branch.unpulledCount ?? 0) === status.behind
+          ) {
+            return branch;
+          }
+          return {
+            ...branch,
+            hasUnpushed,
+            unpushedCount: status.ahead,
+            hasUnpulled,
+            unpulledCount: status.behind,
+          };
+        });
+        const branchesChanged = !areBranchListsEqual(current.branches, nextBranches);
+        const fetchAtChanged = current.lastFetchAt !== sync.lastFetchAt;
+        if (!branchesChanged && !fetchAtChanged) return;
         setState(s => {
-          s.lastFetchAt = sync.lastFetchAt;
-          const byName = new Map(sync.branches.map(item => [item.name, item]));
-          s.branches = s.branches.map(branch => {
-            const status = byName.get(branch.name);
-            if (!status || branch.isRemote) return branch;
-            return {
-              ...branch,
-              hasUnpushed: status.ahead > 0,
-              unpushedCount: status.ahead,
-              hasUnpulled: status.behind > 0,
-              unpulledCount: status.behind,
-            };
-          });
+          if (fetchAtChanged) s.lastFetchAt = sync.lastFetchAt;
+          if (branchesChanged) s.branches = nextBranches;
         });
       }).catch(() => {});
     }
@@ -3190,5 +3205,5 @@ void init().catch((error) => {
 // 调试日志：页面加载新 bundle 即上报（日志文件中出现此条 = 页面已刷新为新版 JS）
 void service.debugLog('panel-loaded', { ts: new Date().toISOString() });
 
-// 导出内部加载函数供乱序响应单元测试直接驱动
-export { loadCommitDetail, loadCommitsForBranch, clearBranchFilter, toggleMyBranches };
+// 导出内部加载函数供乱序响应与引用刷新单元测试直接驱动
+export { loadBranches, loadCommitDetail, loadCommitsForBranch, clearBranchFilter, toggleMyBranches };

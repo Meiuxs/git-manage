@@ -66,6 +66,8 @@ export function createBranchPanel(
   let searchHandle: SearchFieldHandle | null = null;
   /** 大分支列表分批渲染预算（每次追加 200 项，滚动到底部或点击「显示更多」继续加载） */
   let branchRenderLimit = 200;
+  /** 上次实际渲染对应的可见数据指纹：忽略只改提交信息等不可见字段的后台刷新 */
+  let renderedSignature = '';
 
   const findBranchFromEvent = (e: Event): Branch | null => {
     const target = e.target as HTMLElement;
@@ -292,7 +294,6 @@ export function createBranchPanel(
         if (tagName) {
           setState(s => { s.selectedBranch = null; s.selectedBranches = new Set<string>(); });
           onTagSelect?.(tagName);
-          renderList();
         }
         return;
       }
@@ -321,7 +322,6 @@ export function createBranchPanel(
               ? s.branches.find(b => b.name === names[0]) ?? branch
               : null;
           });
-          renderList();
           return;
         }
 
@@ -339,7 +339,6 @@ export function createBranchPanel(
           // 普通点击清空多选集合，与 IDEA 单选语义一致
           s.selectedBranches = new Set<string>();
         });
-        renderList();
         return;
       }
 
@@ -534,20 +533,81 @@ export function createBranchPanel(
     // 订阅状态字段，变化时局部更新分支列表
     if (unsubscribe) unsubscribe();
     unsubscribe = subscribeFields(
-      ['branches', 'tags', 'branchesError', 'branchFilter', 'favorites', 'selectedBranch', 'showOnlyMyBranches', 'myBranches', 'lastFetchAt'],
+      ['branches', 'tags', 'branchesError', 'branchFilter', 'favorites', 'selectedBranch', 'selectedBranches', 'showOnlyMyBranches', 'myBranches', 'lastFetchAt'],
       (changed) => {
         if (disposed) return;
-        if (changed.length === 1 && changed[0] === 'lastFetchAt') {
-          updateLastFetchLabel();
+        if (changed.includes('lastFetchAt')) updateLastFetchLabel();
+        // 仅选中项变化：原地更新样式，避免点击时销毁重建整棵分支树
+        if (changed.every(f => f === 'selectedBranch' || f === 'selectedBranches')) {
+          syncBranchSelection();
           return;
         }
-        if (changed.some(f => f === 'branchFilter' || f === 'showOnlyMyBranches' || f === 'branches')) {
-          branchRenderLimit = 200;
+        const filterChanged = changed.includes('branchFilter') || changed.includes('showOnlyMyBranches');
+        if (!filterChanged && changed.includes('branches') && branchViewSignature() === renderedSignature) {
+          // 后台刷新只改了不可见字段（如 commit/message）：保留 DOM 与已加载的分批预算
+          return;
         }
+        if (filterChanged || changed.includes('branches')) branchRenderLimit = 200;
+        if (branchViewSignature() === renderedSignature) return;
         renderList();
       }
     );
   };
+
+  /**
+   * 分支列表可见数据指纹：只包含渲染会用到的字段，
+   * 后台刷新仅改变 commit/message 等不展示字段时跳过整树重建
+   */
+  function branchViewSignature(): string {
+    const state = getState();
+    const filteredBranches = state.branches.filter(branch => {
+      if (state.showOnlyMyBranches && !state.myBranches.has(branch.name)) return false;
+      return matchesSearch(branch.name, state.branchFilter);
+    });
+    const filteredTags = (state.tags ?? []).filter(tag => matchesSearch(tag.name, state.branchFilter));
+    const visibleBranches = filteredBranches.slice(0, branchRenderLimit);
+    const visibleTags = filteredTags.slice(0, Math.max(0, branchRenderLimit - visibleBranches.length));
+    return JSON.stringify([
+      state.branchFilter,
+      state.showOnlyMyBranches,
+      [...state.myBranches].sort(),
+      [...state.favorites].sort(),
+      state.branchesError,
+      state.selectedBranches.size > 0
+        ? [...state.selectedBranches].sort()
+        : state.selectedBranch?.name ?? null,
+      filteredBranches.length,
+      filteredTags.length,
+      visibleBranches.map(branch => [
+        branch.name,
+        branch.isCurrent,
+        branch.isRemote,
+        branch.remote ?? '',
+        branch.worktreePath ?? '',
+        Boolean(branch.hasUnpushed),
+        branch.unpushedCount ?? 0,
+        Boolean(branch.hasUnpulled),
+        branch.unpulledCount ?? 0,
+      ]),
+      visibleTags.map(tag => [tag.name, tag.commit]),
+    ]);
+  }
+
+  /** 原地同步分支行选中/当前样式（不重建 DOM） */
+  function syncBranchSelection(): void {
+    if (disposed || !groupsHost) return;
+    const state = getState();
+    for (const el of Array.from(groupsHost.querySelectorAll<HTMLElement>('[data-branch]'))) {
+      const name = el.getAttribute('data-branch');
+      if (!name) continue;
+      const branch = state.branches.find(b => b.name === name);
+      const selected = state.selectedBranches.has(name)
+        || (state.selectedBranches.size === 0 && state.selectedBranch?.name === name);
+      el.classList.toggle('gm-branch-item-selected', selected);
+      el.classList.toggle('gm-branch-item-current', !selected && Boolean(branch?.isCurrent));
+      el.setAttribute('aria-selected', selected ? 'true' : 'false');
+    }
+  }
 
   const renderList = () => {
     if (disposed || !groupsHost) return;
@@ -655,6 +715,7 @@ export function createBranchPanel(
         }
       }
     }
+    renderedSignature = branchViewSignature();
   };
 
   /**

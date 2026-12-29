@@ -542,6 +542,45 @@ describe('branch-panel', () => {
     expect(container.querySelector('input')).toBe(searchInput);
   });
 
+  it('点击分支应原地更新选中态，不重建分支行 DOM', () => {
+    setState(s => { s.branches = makeBranches(); });
+    const onBranchSelect = vi.fn();
+    createPanel(onBranchSelect);
+    const mainRow = branchItem('main');
+    const developRow = branchItem('develop');
+    const searchInput = container.querySelector('input');
+
+    developRow.click();
+
+    expect(onBranchSelect).toHaveBeenCalledWith(expect.objectContaining({ name: 'develop' }));
+    expect(branchItem('main')).toBe(mainRow);
+    expect(branchItem('develop')).toBe(developRow);
+    expect(container.querySelector('input')).toBe(searchInput);
+    expect(developRow.classList.contains('gm-branch-item-selected')).toBe(true);
+    expect(developRow.getAttribute('aria-selected')).toBe('true');
+    expect(mainRow.classList.contains('gm-branch-item-selected')).toBe(false);
+    expect(mainRow.classList.contains('gm-branch-item-current')).toBe(true);
+  });
+
+  it('后台刷新只改 commit/message 等不可见字段时不重建分支行', () => {
+    setState(s => { s.branches = makeBranches(); });
+    createPanel();
+    const mainRow = branchItem('main');
+    const developRow = branchItem('develop');
+
+    setState(s => {
+      s.branches = s.branches.map(branch => ({
+        ...branch,
+        commit: '0123456789abcdef',
+        message: '后台刷新只更新提交摘要',
+      }));
+    });
+
+    expect(branchItem('main')).toBe(mainRow);
+    expect(branchItem('develop')).toBe(developRow);
+    expect(mainRow.classList.contains('gm-branch-item-current')).toBe(true);
+  });
+
   it('dispose 后状态变化不应再更新列表', () => {
     setState(s => { s.branches = makeBranches(); });
     createPanel();

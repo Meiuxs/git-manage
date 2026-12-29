@@ -2,9 +2,11 @@
  * 过期引用恢复工具测试：错误识别、快照清理、刷新与写前保护
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { createInitialState, getState, setState, WORKTREES_REFRESH_EVENT } from '../state';
+import { createInitialState, getState, setState, WORKTREES_REFRESH_EVENT, type Branch } from '../state';
 import {
   applyRefSnapshot,
+  areBranchListsEqual,
+  areTagListsEqual,
   ensureFreshRefs,
   hasKnownRef,
   isStaleRefError,
@@ -34,6 +36,43 @@ describe('isStaleRefError', () => {
 });
 
 describe('applyRefSnapshot', () => {
+  it('内容一致的刷新保留 branches 与 tags 引用', () => {
+    setState(s => {
+      s.branches = [
+        { name: 'main', isCurrent: true, isRemote: false, commit: 'aaa', message: 'init' },
+        { name: 'develop', isCurrent: false, isRemote: false, hasUnpushed: true, unpushedCount: 2 },
+      ];
+      s.tags = [{ name: 'v1.0', commit: 'aaa' }];
+    });
+    const branchesRef = getState().branches;
+    const tagsRef = getState().tags;
+    const branches = [
+      { name: 'main', isCurrent: true, isRemote: false, commit: 'aaa', message: 'init' },
+      { name: 'develop', isCurrent: false, isRemote: false, hasUnpushed: true, unpushedCount: 2 },
+    ];
+    const tags = [{ name: 'v1.0', commit: 'aaa' }];
+
+    applyRefSnapshot(branches, tags);
+
+    expect(getState().branches).toBe(branchesRef);
+    expect(getState().tags).toBe(tagsRef);
+  });
+
+  it('内容变化时更新引用并保留仍存在的选中分支', () => {
+    setState(s => {
+      s.branches = [{ name: 'main', isCurrent: true, isRemote: false, commit: 'aaa' }];
+      s.selectedBranch = s.branches[0]!;
+    });
+    const branchesRef = getState().branches;
+    const next = [{ name: 'main', isCurrent: true, isRemote: false, commit: 'bbb' }];
+
+    applyRefSnapshot(next, null);
+
+    expect(getState().branches).toBe(next);
+    expect(getState().branches).not.toBe(branchesRef);
+    expect(getState().selectedBranch?.name).toBe('main');
+  });
+
   it('清理已删除的选中分支/多选集合/日志过滤，并更新时间戳', () => {
     setState(s => {
       s.branches = [
@@ -59,6 +98,52 @@ describe('applyRefSnapshot', () => {
     setState(s => { s.logBranch = 'v1.0'; });
     applyRefSnapshot([], [{ name: 'v1.0', commit: 'aaa' }]);
     expect(getState().logBranch).toBe('v1.0');
+  });
+});
+
+describe('areBranchListsEqual / areTagListsEqual', () => {
+  it('内容一致时忽略数组与分支对象引用差异', () => {
+    const left: Branch[] = [
+      { name: 'main', isCurrent: true, isRemote: false, hasUnpushed: false, unpushedCount: 0 },
+      { name: 'origin/main', isCurrent: false, isRemote: true, remote: 'origin', upstream: 'origin/main' },
+    ];
+    const right = left.map(branch => ({ ...branch }));
+    expect(areBranchListsEqual(left, right)).toBe(true);
+    expect(areTagListsEqual([{ name: 'v1', commit: 'a' }], [{ name: 'v1', commit: 'a' }])).toBe(true);
+  });
+
+  it('任意字段变化都判定为不一致', () => {
+    const base: Branch = {
+      name: 'develop',
+      isCurrent: false,
+      isRemote: false,
+      upstream: 'origin/develop',
+      commit: 'aaa',
+      message: 'one',
+      hasUnpushed: false,
+      unpushedCount: 0,
+      hasUnpulled: false,
+      unpulledCount: 0,
+    };
+    const variants: Branch[] = [
+      { ...base, name: 'feature' },
+      { ...base, isCurrent: true },
+      { ...base, isRemote: true },
+      { ...base, remote: 'upstream' },
+      { ...base, upstream: 'origin/main' },
+      { ...base, worktreePath: '/worktree' },
+      { ...base, commit: 'bbb' },
+      { ...base, message: 'two' },
+      { ...base, hasUnpushed: true },
+      { ...base, unpushedCount: 1 },
+      { ...base, hasUnpulled: true },
+      { ...base, unpulledCount: 1 },
+    ];
+    for (const variant of variants) {
+      expect(areBranchListsEqual([base], [variant])).toBe(false);
+    }
+    expect(areBranchListsEqual([base], [base, { ...base, name: 'second' }])).toBe(false);
+    expect(areTagListsEqual([{ name: 'v1', commit: 'a' }], [{ name: 'v1', commit: 'b' }])).toBe(false);
   });
 });
 

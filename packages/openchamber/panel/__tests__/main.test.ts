@@ -1101,6 +1101,48 @@ describe('main 底部页签（Kit mountTabs）', () => {
     expect(state.getState().allCommits).toHaveLength(1);
   });
 
+  it('分支与同步状态内容未变化时复用 branches 引用', async () => {
+    const main = await import('../main');
+    const state = await import('../state');
+    const makeBranches = () => [
+      { name: 'main', isCurrent: true, isRemote: false },
+      { name: 'develop', isCurrent: false, isRemote: false },
+    ];
+    const syncStatuses = {
+      lastFetchAt: 1_700_000_000_000,
+      branches: [
+        { name: 'main', isRemote: false, upstream: 'origin/main', ahead: 0, behind: 0 },
+        { name: 'develop', isRemote: false, upstream: 'origin/develop', ahead: 0, behind: 0 },
+      ],
+    };
+    const syncMock = vi.fn().mockResolvedValue(syncStatuses);
+    try {
+      // 前序用例可能留下未消费的一次性返回值，先清空队列再设置稳定的默认实现
+      serviceMock.getBranches.mockReset();
+      serviceMock.getBranches.mockImplementation(async () => makeBranches());
+      (serviceMock as unknown as { getBranchSyncStatuses?: unknown }).getBranchSyncStatuses = syncMock;
+      hostHooks.onDirectory?.('/repo');
+      await flush();
+      await flush();
+      const branchesRef = state.getState().branches;
+      const fetchAtRef = state.getState().lastFetchAt;
+      expect(branchesRef).toHaveLength(2);
+      expect(fetchAtRef).toBe(syncStatuses.lastFetchAt);
+      const callsBeforeReload = syncMock.mock.calls.length;
+
+      await main.loadBranches();
+      await flush();
+
+      expect(syncMock.mock.calls.length).toBeGreaterThan(callsBeforeReload);
+      expect(state.getState().branches).toBe(branchesRef);
+      expect(state.getState().lastFetchAt).toBe(fetchAtRef);
+    } finally {
+      serviceMock.getBranches.mockReset();
+      serviceMock.getBranches.mockResolvedValue([]);
+      delete (serviceMock as unknown as { getBranchSyncStatuses?: unknown }).getBranchSyncStatuses;
+    }
+  });
+
   it('状态栏命令面板入口接线并生成当前视图相关命令', async () => {
     workspaceRefreshMock.mockResolvedValueOnce({
       currentBranch: 'main',

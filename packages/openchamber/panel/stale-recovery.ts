@@ -13,6 +13,56 @@ import type { ServiceClient } from './service';
 const STALE_THRESHOLD_MS = 60_000;
 
 /**
+ * 比较两份分支列表内容是否一致（忽略数组引用）
+ * @param left 旧分支列表
+ * @param right 新分支列表
+ * @returns 内容一致返回 true
+ */
+export function areBranchListsEqual(left: readonly Branch[], right: readonly Branch[]): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    const a = left[i]!;
+    const b = right[i]!;
+    if (
+      a.name !== b.name
+      || a.isCurrent !== b.isCurrent
+      || a.isRemote !== b.isRemote
+      || a.remote !== b.remote
+      || a.upstream !== b.upstream
+      || a.worktreePath !== b.worktreePath
+      || a.commit !== b.commit
+      || a.message !== b.message
+      || Boolean(a.hasUnpushed) !== Boolean(b.hasUnpushed)
+      || (a.unpushedCount ?? 0) !== (b.unpushedCount ?? 0)
+      || Boolean(a.hasUnpulled) !== Boolean(b.hasUnpulled)
+      || (a.unpulledCount ?? 0) !== (b.unpulledCount ?? 0)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * 比较两份标签列表内容是否一致
+ * @param left 旧标签列表
+ * @param right 新标签列表
+ * @returns 内容一致返回 true
+ */
+export function areTagListsEqual(
+  left: readonly { name: string; commit: string }[],
+  right: readonly { name: string; commit: string }[],
+): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  return left.every((tag, index) => {
+    const other = right[index]!;
+    return tag.name === other.name && tag.commit === other.commit;
+  });
+}
+
+/**
  * 判断错误是否属于「本地引用/分支已过期或不存在」
  * @param message git 原始错误文本
  * @returns 是否需要自动刷新引用
@@ -66,8 +116,9 @@ export function applyRefSnapshot(
   tags: Array<{ name: string; commit: string }> | null,
 ): void {
   setState(s => {
-    s.branches = branches;
-    if (tags) s.tags = tags;
+    // 刷新时内容未变化则复用旧引用，避免订阅组件（分支树/提交列表）被无谓重建
+    if (!areBranchListsEqual(s.branches, branches)) s.branches = branches;
+    if (tags && !areTagListsEqual(s.tags ?? [], tags)) s.tags = tags;
     if (s.selectedBranch && !branches.some(b => b.name === s.selectedBranch!.name)) {
       s.selectedBranch = null;
     }
