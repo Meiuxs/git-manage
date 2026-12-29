@@ -19,6 +19,8 @@ import { treeCaret } from './tree-caret';
 /** 工作区树行距列表边缘的起始缩进与每层增量（与分支面板 16px/层一致） */
 const TREE_BASE_INDENT = 10;
 const TREE_INDENT_STEP = 16;
+/** 文件行额外缩进：状态标记移到行末后，补偿原状态列宽度，使文件名仍与父文件夹名对齐 */
+const TREE_FILE_ALIGN_INDENT = 20;
 /** 超过该可见行数启用窗口化渲染，避免数千文件一次性创建 DOM */
 const VIRTUAL_THRESHOLD = 200;
 /** 虚拟窗口上下各多渲染的行数 */
@@ -229,7 +231,7 @@ export function createWorkspaceFileList(
       <div class="gm-workspace-file gm-file-diff-item${selected ? ' gm-file-diff-item-selected' : ''}${multiSelected && !selected ? ' gm-workspace-file--multi' : ''}"
         id="${rowId}" data-path="${diff.path}" role="option" aria-selected="${selected || multiSelected ? 'true' : 'false'}"
         draggable="true"
-        style="padding-left: ${TREE_BASE_INDENT + depth * TREE_INDENT_STEP}px" title="${title}">
+        style="padding-left: ${TREE_BASE_INDENT + depth * TREE_INDENT_STEP + TREE_FILE_ALIGN_INDENT}px" title="${title}">
         <span class="gm-file-diff-path">${name}</span>
         <span class="gm-file-diff-status ${statusClass}">${statusText}</span>
         ${otherSide ? html`<span class="gm-workspace-both" title="${t('workspace.bothSides')}">•</span>` : ''}

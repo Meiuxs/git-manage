@@ -32,6 +32,9 @@ export interface FileTreeFile {
 /** 树节点 */
 export type FileTreeNode = FileTreeDir | FileTreeFile;
 
+/** 文件行相对目录层级的额外缩进：补偿状态标记移到行尾后少掉的列宽，使文件名与父目录名对齐 */
+const FILE_ROW_ALIGN_OFFSET = 20;
+
 /** 按当前折叠状态展开后的可见行（渲染、虚拟滚动与键盘导航共用） */
 export type FlatFileTreeRow =
   | {
@@ -284,7 +287,7 @@ export function createFileTreeRow(
         role="treeitem"
         aria-level="${row.depth + 1}"
         aria-selected="${selected ? 'true' : 'false'}"
-        style="padding-left: ${6 + row.depth * 16}px"
+        style="padding-left: ${6 + row.depth * 16 + FILE_ROW_ALIGN_OFFSET}px"
       >
         <span class="gm-file-diff-path">${row.node.name}${diff.listSuffix ?? ''}</span>
         <span class="gm-file-diff-status ${statusClass}">${statusLabel}</span>

@@ -113,7 +113,9 @@ describe('renderFileTree', () => {
     expect(container.querySelector('[data-dir-path="packages/ui"]')).toBeNull();
     expect(dir.getAttribute('title')).toBe('packages/ui/src/components/panel');
     expect(container.querySelectorAll('[data-path]')).toHaveLength(2);
-    expect((container.querySelector('[data-path="packages/ui/src/components/panel/a.ts"]') as HTMLElement).style.paddingLeft).toBe('22px');
+    // 文件行补偿状态列宽度后与父目录名对齐（目录名起点 = 6 + 12 + 2 + 14 + 8 = 42px）
+    expect((container.querySelector('[data-path="packages/ui/src/components/panel/a.ts"]') as HTMLElement).style.paddingLeft).toBe('42px');
+    expect(dir.style.paddingLeft).toBe('6px');
 
     dir.click();
     expect(onToggleDir).toHaveBeenCalledWith('packages/ui/src/components/panel');
