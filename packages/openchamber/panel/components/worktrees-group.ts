@@ -112,6 +112,13 @@ export function createWorktreesGroup(
   const collapsedPaths = new Set<string>();
   /** 状态订阅取消函数（分支搜索框过滤工作树） */
   let unsubscribe: (() => void) | null = null;
+  /** 单击折叠判定延迟：窗口内出现第二次点击（双击）时取消折叠，避免打开时误收起工作树 */
+  const SINGLE_CLICK_TOGGLE_DELAY_MS = 280;
+  /** 待执行的单击折叠定时器与目标路径 */
+  let pendingToggleTimer: number | null = null;
+  let pendingTogglePath: string | null = null;
+  /** 上次实际渲染的可见内容指纹：列表内容未变化时不重建行，避免闪烁与焦点丢失 */
+  let renderedSignature = '';
 
   const listId = `gm-worktree-list-${++groupSeq}`;
 
@@ -200,6 +207,45 @@ export function createWorktreesGroup(
     if (branchLine) branchLine.hidden = !rowExpanded;
   };
 
+  const cancelPendingToggle = (): void => {
+    if (pendingToggleTimer !== null) {
+      window.clearTimeout(pendingToggleTimer);
+      pendingToggleTimer = null;
+    }
+    pendingTogglePath = null;
+  };
+
+  /** 切换某个工作树绑定分支的折叠状态，并同步当前已渲染的同路径行 */
+  const togglePath = (path: string): void => {
+    const nextExpanded = collapsedPaths.has(path);
+    if (nextExpanded) collapsedPaths.delete(path);
+    else collapsedPaths.add(path);
+    for (const row of Array.from(listEl.querySelectorAll<HTMLElement>('[data-path]'))) {
+      if (row.dataset.path === path) applyRowExpanded(row, nextExpanded);
+    }
+  };
+
+  /** 延迟执行单击折叠：区分双击打开与单击折叠，避免双击时先折叠改变行高度 */
+  const scheduleRowToggle = (path: string): void => {
+    if (pendingToggleTimer !== null) {
+      if (pendingTogglePath === path) {
+        cancelPendingToggle();
+        return;
+      }
+      const previousPath = pendingTogglePath;
+      cancelPendingToggle();
+      if (previousPath) togglePath(previousPath);
+    }
+    pendingTogglePath = path;
+    pendingToggleTimer = window.setTimeout(() => {
+      const targetPath = pendingTogglePath;
+      pendingToggleTimer = null;
+      pendingTogglePath = null;
+      if (disposed || !targetPath) return;
+      togglePath(targetPath);
+    }, SINGLE_CLICK_TOGGLE_DELAY_MS);
+  };
+
   /** 请求打开工作树本地更改：bare 仓库无工作区，给出可见原因反馈 */
   const requestOpenWorktree = (worktree: WorktreeInfo): void => {
     if (!onOpenWorktree || worktree.bare) {
@@ -212,10 +258,29 @@ export function createWorktreesGroup(
     onOpenWorktree(worktree);
   };
 
+  /** 工作树可见内容指纹：内容一致时跳过整表重建 */
+  const worktreeViewSignature = (visible: WorktreeInfo[]): string => JSON.stringify([
+    loaded,
+    loadError,
+    items.length,
+    visible.map(item => [
+      item.path,
+      item.head,
+      item.branch,
+      item.bare,
+      item.detached,
+      item.locked,
+      item.isMain,
+    ]),
+  ]);
+
   /** 渲染列表行（受搜索词过滤） */
   const renderList = (): void => {
     const filter = currentFilter();
     const visible = items.filter(item => matches(item, filter));
+    const signature = worktreeViewSignature(visible);
+    if (signature === renderedSignature) return;
+    renderedSignature = signature;
     countEl.textContent = loaded ? `(${visible.length})` : '';
     listEl.innerHTML = '';
 
@@ -267,15 +332,19 @@ export function createWorktreesGroup(
         </div>
       `;
       applyRowExpanded(row, rowExpanded);
-      const toggleRow = (): void => {
-        const nextExpanded = row.getAttribute('aria-expanded') !== 'true';
-        if (nextExpanded) collapsedPaths.delete(item.path);
-        else collapsedPaths.add(item.path);
-        applyRowExpanded(row, nextExpanded);
-      };
       row.addEventListener('click', (event) => {
         if ((event.target as HTMLElement).closest('[data-action="worktree-menu"]')) return;
-        toggleRow();
+        if (event.detail > 1) {
+          cancelPendingToggle();
+          return;
+        }
+        // 程序触发的 click（detail=0）与点击 caret 保持即时折叠；普通行点击延迟判定双击
+        if (event.detail === 0 || (event.target as HTMLElement).closest('.gm-tree-caret')) {
+          cancelPendingToggle();
+          togglePath(item.path);
+          return;
+        }
+        scheduleRowToggle(item.path);
       });
       row.querySelector('[data-action="worktree-menu"]')?.addEventListener('click', (event) => {
         event.preventDefault();
@@ -294,11 +363,14 @@ export function createWorktreesGroup(
         if ((event.target as HTMLElement).closest('[data-action="worktree-menu"]')) return;
         if (event.key !== 'Enter' && event.key !== ' ') return;
         event.preventDefault();
-        toggleRow();
+        cancelPendingToggle();
+        togglePath(item.path);
       });
       if (onOpenWorktree) {
         // 双击行是打开本地更改的快捷入口；bare 行不触发打开，仅给出原因提示
-        row.addEventListener('dblclick', () => {
+        row.addEventListener('dblclick', (event) => {
+          cancelPendingToggle();
+          if ((event.target as HTMLElement).closest('[data-action="worktree-menu"], .gm-tree-caret')) return;
           requestOpenWorktree(item);
         });
       }
@@ -520,6 +592,7 @@ export function createWorktreesGroup(
     dispose: () => {
       if (disposed) return;
       disposed = true;
+      cancelPendingToggle();
       window.removeEventListener(WORKTREES_REFRESH_EVENT, onWorktreesRefresh);
       unsubscribe?.();
       unsubscribe = null;

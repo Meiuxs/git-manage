@@ -251,4 +251,18 @@ describe('stash-group', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]!.textContent).toContain('docs update');
   });
+
+  it('刷新内容未变化时保留贮藏行 DOM', async () => {
+    const service = createService();
+    service.listStashes.mockImplementation(async () => [entry()]);
+    create(service);
+    await flush();
+
+    const row = container.querySelector<HTMLElement>('[data-stash-index="0"]')!;
+    window.dispatchEvent(new Event(STASHES_REFRESH_EVENT));
+    await flush();
+
+    expect(service.listStashes.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(container.querySelector('[data-stash-index="0"]')).toBe(row);
+  });
 });

@@ -701,6 +701,7 @@ input[type="radio"]:focus-visible,
   padding: 5px 8px 5px 44px;
   border-radius: var(--gm-small-radius);
   cursor: pointer;
+  user-select: none;
   font-size: var(--gm-text-sm);
   transition: background-color var(--gm-dur-fast) ease-out, color var(--gm-dur-fast) ease-out;
 }
@@ -4630,6 +4631,7 @@ body.gm-resizing-v {
   font-size: var(--gm-text-sm);
   color: var(--gm-fg);
   cursor: pointer;
+  user-select: none;
   transition: background-color var(--gm-dur-fast) ease-out;
   outline: none;
 }

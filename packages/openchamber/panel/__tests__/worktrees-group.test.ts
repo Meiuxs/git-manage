@@ -399,6 +399,77 @@ describe('worktrees-group', () => {
     expect(branchLine().hidden).toBe(true);
   });
 
+  it('刷新内容未变化时保留工作树行 DOM 与焦点，忽略仅数组/对象引用变化', async () => {
+    const listWorktrees = vi.fn().mockImplementation(async () => [
+      wt(),
+      wt({ path: '/repo-feat', branch: 'refs/heads/feat', isMain: false }),
+    ]);
+    const service = { listWorktrees } as unknown as ServiceClient;
+
+    create(service);
+    await flush();
+    const row = container.querySelector<HTMLElement>('[data-path="/repo"]')!;
+    row.focus();
+    expect(document.activeElement).toBe(row);
+
+    window.dispatchEvent(new Event(WORKTREES_REFRESH_EVENT));
+    await flush();
+
+    expect(listWorktrees).toHaveBeenCalledTimes(2);
+    expect(container.querySelector('[data-path="/repo"]')).toBe(row);
+    expect(document.activeElement).toBe(row);
+  });
+
+  it('真实双击序列不会先折叠工作树，并只触发一次打开本地更改', async () => {
+    const onOpenWorktree = vi.fn();
+    const service = {
+      listWorktrees: vi.fn().mockResolvedValue([
+        wt(),
+        wt({ path: '/repo-feat', branch: 'refs/heads/feat', isMain: false }),
+      ]),
+    } as unknown as ServiceClient;
+
+    create(service, undefined, onOpenWorktree);
+    await flush();
+    const feat = container.querySelector<HTMLElement>('[data-path="/repo-feat"]')!;
+    const branchLine = feat.querySelector<HTMLElement>('.gm-worktree-line-branch')!;
+    vi.useFakeTimers();
+    try {
+      // 第一次 click(detail=1) 不立即折叠，等待是否形成双击
+      feat.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+      expect(feat.getAttribute('aria-expanded')).toBe('true');
+
+      // 第二次 click(detail=2) 取消待执行的折叠，随后 dblclick 打开本地更改
+      feat.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+      feat.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, detail: 2 }));
+      vi.advanceTimersByTime(400);
+
+      expect(feat.getAttribute('aria-expanded')).toBe('true');
+      expect(branchLine.hidden).toBe(false);
+      expect(onOpenWorktree).toHaveBeenCalledTimes(1);
+      expect(onOpenWorktree).toHaveBeenLastCalledWith(expect.objectContaining({ path: '/repo-feat' }));
+
+      // 真正的单击（detail=1）在判定窗口后才折叠
+      feat.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+      expect(feat.getAttribute('aria-expanded')).toBe('true');
+      vi.advanceTimersByTime(300);
+      expect(feat.getAttribute('aria-expanded')).toBe('false');
+
+      // 点击 caret 保持即时折叠，不等待双击判定
+      const caret = feat.querySelector<HTMLElement>('.gm-tree-caret')!;
+      caret.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+      expect(feat.getAttribute('aria-expanded')).toBe('true');
+
+      // 双击行内菜单按钮不触发打开
+      const menuButton = feat.querySelector<HTMLElement>('[data-action="worktree-menu"]')!;
+      menuButton.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+      menuButton.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, detail: 2 }));
+      expect(onOpenWorktree).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('折叠状态在搜索过滤重绘后保留', async () => {
     const service = {
       listWorktrees: vi.fn().mockResolvedValue([

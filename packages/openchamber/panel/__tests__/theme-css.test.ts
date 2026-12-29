@@ -268,6 +268,8 @@ describe('面板样式：跟随 OpenChamber 主题', () => {
     expect(css).toMatch(/\.gm-console-section-title\s*\{[^}]*justify-content:\s*space-between/);
     expect(css).toMatch(/\.gm-worktree-info\s*\{[^}]*flex-direction:\s*column/);
     expect(css).toMatch(/\.gm-worktree-row\s*\{[^}]*cursor:\s*pointer/);
+    expect(css).toMatch(/\.gm-worktree-row\s*\{[^}]*user-select:\s*none/);
+    expect(css).toMatch(/\.gm-branch-item\s*\{[^}]*user-select:\s*none/);
     expect(css).toMatch(/\.gm-worktree-row:focus-visible\s*\{[^}]*outline:/);
     expect(css).toMatch(/\.gm-worktree-line\[hidden\]\s*\{[^}]*display:\s*none/);
     expect(css).toMatch(/\.gm-worktree-name\s*\{[^}]*text-overflow:\s*ellipsis/);
