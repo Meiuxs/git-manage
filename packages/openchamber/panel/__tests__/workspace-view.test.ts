@@ -308,7 +308,7 @@ describe('createWorkspaceView', () => {
     ).toBe('true');
     const stagedRow = document.querySelector('.gm-workspace-section--staged [data-path="staged/dir/s.ts"]') as HTMLElement;
     expect(stagedRow.querySelector('.gm-file-diff-path')?.textContent).toBe('staged/dir/s.ts');
-    expect(stagedRow.style.paddingLeft).toBe('30px');
+    expect(stagedRow.style.paddingLeft).toBe('10px');
   });
 
   it('单侧为空时不显示「工作区是干净的」，整个工作区干净时才显示', async () => {

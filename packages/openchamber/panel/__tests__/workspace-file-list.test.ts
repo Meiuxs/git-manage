@@ -161,8 +161,8 @@ describe('createWorkspaceFileList', () => {
     expect(dir.querySelector('.gm-group-icon svg')).not.toBeNull();
     expect(dir.textContent).not.toContain('▾');
     expect(dir.style.paddingLeft).toBe('10px');
-    // 文件行缩进补偿状态列宽度：10 + 16 + 20 = 46px，与父目录名起点对齐
-    expect((container.querySelector('[data-path="dir/b.ts"]') as HTMLElement).style.paddingLeft).toBe('46px');
+    // 文件夹名起点 = 10 + 12 + 4 + 16 + 4 = 46px；子文件比文件夹名再缩进一级（16px）→ 62px
+    expect((container.querySelector('[data-path="dir/b.ts"]') as HTMLElement).style.paddingLeft).toBe('62px');
   });
 
   it('目录行可用键盘展开/折叠并同步 aria-expanded', () => {
@@ -208,7 +208,7 @@ describe('createWorkspaceFileList', () => {
     expect(agents.querySelector('.gm-workspace-dir-count')).toBeNull();
     expect(agents.querySelector('.gm-tree-caret svg')).not.toBeNull();
     expect(container.querySelector('[data-dir-path=".agents"]')).toBeNull();
-    expect((container.querySelector('[data-path=".agents/skills/a.md"]') as HTMLElement).style.paddingLeft).toBe('46px');
+    expect((container.querySelector('[data-path=".agents/skills/a.md"]') as HTMLElement).style.paddingLeft).toBe('62px');
     // dir/sub 同样合并，且仍可折叠
     const nested = container.querySelector('[data-dir-path="dir/sub"]') as HTMLElement;
     expect(nested.querySelector('.gm-workspace-dir-count')).toBeNull();
@@ -235,7 +235,7 @@ describe('createWorkspaceFileList', () => {
     expect(container.querySelector('[data-dir-path]')).toBeNull();
     const row = container.querySelector('[data-path="dir/b.ts"]') as HTMLElement;
     expect(row.querySelector('.gm-file-diff-path')?.textContent).toBe('dir/b.ts');
-    expect(row.style.paddingLeft).toBe('30px');
+    expect(row.style.paddingLeft).toBe('10px');
     expect((container.querySelector('[data-view="flat"]') as HTMLButtonElement).getAttribute('aria-pressed')).toBe('true');
     expect((container.querySelector('[data-view="tree"]') as HTMLButtonElement).getAttribute('aria-pressed')).toBe('false');
     // 列表模式仍可键盘选中与触发行内动作

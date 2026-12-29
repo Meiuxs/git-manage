@@ -32,8 +32,8 @@ export interface FileTreeFile {
 /** 树节点 */
 export type FileTreeNode = FileTreeDir | FileTreeFile;
 
-/** 文件行相对目录层级的额外缩进：补偿状态标记移到行尾后少掉的列宽，使文件名与父目录名对齐 */
-const FILE_ROW_ALIGN_OFFSET = 20;
+/** 文件行缩进补偿文件夹行 caret + 图标宽度（14+22=36px）：同级文件名对齐文件夹名，子文件比父文件夹名再缩进一级 */
+const FILE_ROW_ALIGN_OFFSET = 36;
 
 /** 按当前折叠状态展开后的可见行（渲染、虚拟滚动与键盘导航共用） */
 export type FlatFileTreeRow =
